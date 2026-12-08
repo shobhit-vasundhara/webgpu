@@ -1,0 +1,119 @@
+import { clamp, clamp01, lerp, smoothstep } from '../../shared/math';
+import type { Track } from '../../shared/track';
+import { fbm, noise, ridged } from './noise';
+
+export const CELL = 5;
+/** Terrain heights on a grid. The land is shaped around the road: carved under it, rising or falling beside it. */
+export class Heightfield {
+  readonly n: number; readonly size: number; readonly x0: number; readonly z0: number;
+  readonly h: Float32Array; readonly dist: Float32Array;
+  private bridge: Float32Array; private tunnel: Float32Array;
+
+  constructor(readonly track: Track) {
+    const c = track.count, coast = track.def.theme === 'coast';
+    let minX = 1e9, maxX = -1e9, minZ = 1e9, maxZ = -1e9;
+    for (let i = 0; i < c; i++) {
+      minX = Math.min(minX, track.px[i]); maxX = Math.max(maxX, track.px[i]);
+      minZ = Math.min(minZ, track.pz[i]); maxZ = Math.max(maxZ, track.pz[i]);
+    }
+    this.size = Math.ceil((Math.max(maxX - minX, maxZ - minZ) + 700) / CELL) * CELL;
+    this.n = this.size / CELL + 1;
+    this.x0 = (minX + maxX) / 2 - this.size / 2; this.z0 = (minZ + maxZ) / 2 - this.size / 2;
+    this.h = new Float32Array(this.n * this.n); this.dist = new Float32Array(this.n * this.n);
+    this.bridge = this.mask('bridge', 14); this.tunnel = this.mask('tunnel', 0);
+
+    const near = new Int32Array(this.n * this.n);
+    this.nearest(near);
+    for (let zi = 0; zi < this.n; zi++) for (let xi = 0; xi < this.n; xi++) {
+      const k = zi * this.n + xi, x = this.x0 + xi * CELL, z = this.z0 + zi * CELL, i = near[k];
+      const dx = x - track.px[i], dz = z - track.pz[i];
+      const lat = dx * track.lx[i] + dz * track.lz[i], d = Math.hypot(dx, dz), side = Math.sign(lat);
+      this.dist[k] = d * side;
+      const wall = track.wall[i], roadY = track.py[i] + clamp(lat, -wall - 2, wall + 2) * track.bank[i];
+      const out = Math.max(0, d - wall - 2);
+      let y = coast ? this.coast(x, z, i, out, side, roadY) : this.mountain(x, z, out, side, roadY, track.py[i]);
+      const B = this.bridge[i], T = this.tunnel[i];
+      if (B > 0) {
+        const floor = coast ? -9 : track.py[i] - 34 + noise(x / 30, z / 30) * 8;
+        const reach = side > 0 ? 1 - smoothstep(70, 190, d) : 1;
+        y = lerp(y, floor, smoothstep(0, 1, B) * reach);
+      }
+      if (T > 0.5) {
+        const hump = track.py[i] + 13 + noise(x / 18, z / 18) * 9 + Math.min(d, 60) * 0.25;
+        y = Math.max(y, lerp(hump, y, smoothstep(25, side > 0 ? 160 : 75, d)));
+      } else {
+        const carve = 1 - smoothstep(0, 9, out);
+        if (B < 0.5) y = lerp(y, roadY - 0.45 - (out > 0 ? 0 : 0.25), out <= 0 ? 1 : carve);
+      }
+      this.h[k] = y;
+    }
+  }
+
+  private mask(kind: string, feather: number) {
+    const { track } = this, c = track.count, m = new Float32Array(c);
+    for (let i = 0; i < c; i++) m[i] = track.kindAt(i / c) === kind ? 1 : 0;
+    if (!feather) return m;
+    // Feathers inward only, so solid ground still carries both abutments.
+    const o = m.slice();
+    for (let i = 0; i < c; i++) if (m[i]) {
+      let e = feather;
+      for (let k = 1; k <= feather; k++) if (!m[(i + k) % c] || !m[(i - k + c) % c]) { e = k - 1; break; }
+      o[i] = e / feather;
+    }
+    return o;
+  }
+
+  private nearest(out: Int32Array) {
+    const { track, n } = this, coarse = 6, bins: number[] = [];
+    for (let i = 0; i < track.count; i += coarse) bins.push(i);
+    for (let zi = 0; zi < n; zi++) for (let xi = 0; xi < n; xi++) {
+      const x = this.x0 + xi * CELL, z = this.z0 + zi * CELL;
+      let b = 0, bd = Infinity;
+      for (const i of bins) { const d = (track.px[i] - x) ** 2 + (track.pz[i] - z) ** 2; if (d < bd) { bd = d; b = i; } }
+      let f = b;
+      for (let k = -coarse; k <= coarse; k++) {
+        const i = (b + k + track.count) % track.count, d = (track.px[i] - x) ** 2 + (track.pz[i] - z) ** 2;
+        if (d < bd) { bd = d; f = i; }
+      }
+      out[zi * n + xi] = f;
+    }
+  }
+
+  private coast(x: number, z: number, i: number, out: number, side: number, roadY: number) {
+    if (side <= 0) {
+      const width = 26 + 110 * Math.pow(fbm(i / 45, 3.3, 2), 2.2);
+      const t = out / width, rock = (ridged(x / 38, z / 38, 4) - 0.35) * 11 * smoothstep(0.02, 0.35, t) * (1 - smoothstep(0.9, 1.6, t));
+      const y = lerp(roadY - 0.6, -2.5, Math.pow(smoothstep(0, 1.15, t), 0.8)) + rock;
+      return lerp(y, -14, smoothstep(1.1, 3.2, t));
+    }
+    const cut = fbm(i / 30, 8.1, 2);
+    const bank = smoothstep(0, 10 + 22 * (1 - cut), out) * (3 + 19 * smoothstep(0.38, 0.75, cut));
+    const rise = smoothstep(10, 420, out);
+    return roadY + bank + (fbm(x / 60, z / 60) - 0.4) * 10 * clamp01(out / 25)
+      + rise * (45 + 190 * ridged(x / 520 + 3.1, z / 520 + 7.4)) + ridged(x / 130, z / 130, 4) * 26 * smoothstep(20, 120, out);
+  }
+
+  private mountain(x: number, z: number, out: number, side: number, roadY: number, y0: number) {
+    // Uphill side follows a slow noise field, so cliffs and drops swap sides along the road.
+    const s = side * (fbm(x / 260 + 5, z / 260 + 9, 2) > 0.5 ? 1 : -1);
+    const slope = s > 0 ? 0.95 : -0.62;
+    const local = Math.min(out, 46) * slope * (0.6 + 0.8 * fbm(x / 34, z / 34, 3));
+    const far = smoothstep(50, 480, out);
+    const peaks = 40 + 330 * Math.pow(ridged(x / 620 + 1.7, z / 620 + 4.2), 1.25);
+    return lerp(roadY + local + (ridged(x / 42, z / 42, 4) - 0.3) * 9 * clamp01(out / 12), Math.max(y0 * 0.3, 0) + peaks, far);
+  }
+
+  at(x: number, z: number) {
+    const fx = clamp((x - this.x0) / CELL, 0, this.n - 1.001), fz = clamp((z - this.z0) / CELL, 0, this.n - 1.001);
+    const xi = Math.floor(fx), zi = Math.floor(fz), u = fx - xi, v = fz - zi, k = zi * this.n + xi;
+    return lerp(lerp(this.h[k], this.h[k + 1], u), lerp(this.h[k + this.n], this.h[k + this.n + 1], u), v);
+  }
+  slope(x: number, z: number) {
+    const gx = (this.at(x + 3, z) - this.at(x - 3, z)) / 6, gz = (this.at(x, z + 3) - this.at(x, z - 3)) / 6;
+    return 1 / Math.hypot(gx, 1, gz); // 1 flat .. 0 vertical
+  }
+  roadDistance(x: number, z: number) {
+    const xi = Math.round(clamp((x - this.x0) / CELL, 0, this.n - 1)), zi = Math.round(clamp((z - this.z0) / CELL, 0, this.n - 1));
+    return this.dist[zi * this.n + xi];
+  }
+}

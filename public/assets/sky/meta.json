@@ -1,0 +1,46 @@
+{
+ "kloofendal_48d_partly_cloudy_puresky": {
+  "rows": 0.53125,
+  "sunU": 0.595,
+  "sunElevation": 47.93,
+  "peak": 74911.5,
+  "horizon": [
+   0.45,
+   0.483,
+   0.587
+  ]
+ },
+ "qwantani_night_puresky": {
+  "rows": 0.53125,
+  "sunU": 0.5579,
+  "sunElevation": 50.36,
+  "peak": 557.2,
+  "horizon": [
+   1.545,
+   1.99,
+   1.987
+  ]
+ },
+ "qwantani_sunset_puresky": {
+  "rows": 0.53125,
+  "sunU": 0.5999,
+  "sunElevation": 6.14,
+  "peak": 60437,
+  "horizon": [
+   2.56,
+   1.92,
+   1.299
+  ]
+ },
+ "table_mountain_2_puresky": {
+  "rows": 0.53125,
+  "sunU": 0.6382,
+  "sunElevation": 7.31,
+  "peak": 68363,
+  "horizon": [
+   0.698,
+   0.773,
+   0.668
+  ]
+ }
+}

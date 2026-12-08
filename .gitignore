@@ -1,0 +1,5 @@
+node_modules
+dist
+assets-src/**/raw
+.DS_Store
+*.log

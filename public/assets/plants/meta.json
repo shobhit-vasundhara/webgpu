@@ -1,0 +1,51 @@
+{
+ "broad_a": {
+  "radius": 13.179,
+  "height": 19.709,
+  "cols": 4,
+  "rows": 2,
+  "views": 8
+ },
+ "broad_b": {
+  "radius": 2.968,
+  "height": 4.623,
+  "cols": 4,
+  "rows": 2,
+  "views": 8
+ },
+ "broad_c": {
+  "radius": 2.635,
+  "height": 5.107,
+  "cols": 4,
+  "rows": 2,
+  "views": 8
+ },
+ "fir_a": {
+  "radius": 2.775,
+  "height": 8.913,
+  "cols": 4,
+  "rows": 2,
+  "views": 8
+ },
+ "fir_b": {
+  "radius": 2.269,
+  "height": 7.831,
+  "cols": 4,
+  "rows": 2,
+  "views": 8
+ },
+ "bush_a": {
+  "radius": 0.877,
+  "height": 2.016,
+  "cols": 4,
+  "rows": 1,
+  "views": 4
+ },
+ "bush_b": {
+  "radius": 0.805,
+  "height": 1.692,
+  "cols": 4,
+  "rows": 1,
+  "views": 4
+ }
+}

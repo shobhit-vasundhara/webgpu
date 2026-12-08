@@ -1,0 +1,118 @@
+import * as THREE from 'three/webgpu';
+import { attribute, texture, vec2, vec3, float, mix, smoothstep, fract, abs, step, positionWorld, mx_noise_float, normalMap, fwidth, max, positionView, uniform, min } from 'three/tsl';
+import type { Track } from '../../shared/track';
+import type { PbrSet } from '../render/assets';
+import { chunks, sweep } from './sweep';
+
+/** 1 outdoors, dropping to a floor value deep inside tunnels. Drives ambient light on everything near the road. */
+export function skyVisibility(track: Track) {
+  const n = track.count, a = new Float32Array(n).fill(1);
+  for (let i = 0; i < n; i++) if (track.kindAt(i / n) === 'tunnel') {
+    let e = 14;
+    for (let k = 1; k < 14; k++) if (track.kindAt((i + k) / n) !== 'tunnel' || track.kindAt((i - k + n) / n) !== 'tunnel') { e = k; break; }
+    a[i] = Math.max(0.06, 1 - e / 11);
+  }
+  return a;
+}
+export function withSky(g: THREE.BufferGeometry, track: Track, sky: Float32Array) {
+  const road = g.getAttribute('road'), out = new Float32Array(road.count);
+  for (let i = 0; i < road.count; i++) out[i] = sky[Math.round(road.getX(i) / track.step + track.count) % track.count];
+  g.setAttribute('sky', new THREE.BufferAttribute(out, 1));
+  return g;
+}
+
+/** Kerbs only where drivers use them: bends and their approaches. */
+export function kerbMask(track: Track) {
+  const n = track.count, m = new Float32Array(n), reach = 14;
+  for (let i = 0; i < n; i++) for (let k = -reach; k <= reach; k++) if (Math.abs(track.curvature[(i + k + n) % n]) > 0.0052) { m[i] = 1; break; }
+  return m;
+}
+
+export interface RoadOptions { asphalt: PbrSet; shoulder: PbrSet; tint: number; shoulderTint: number; reflection?: any; centreLine: number }
+
+export function buildRoad(track: Track, sky: Float32Array, o: RoadOptions): THREE.Group {
+  const group = new THREE.Group(), hw = track.def.halfWidth;
+  const kerb = kerbMask(track);
+  const asphalt = asphaltMaterial(track, o), shoulder = shoulderMaterial(o);
+  for (const [a, b] of chunks([0, track.count])) {
+    // Slightly past the kerb, split across so that banking interpolates well.
+    const r = new THREE.Mesh(withSky(sweep(track, a, b, () => [[hw + 0.9, 0.0, hw + 0.9], [hw, 0.0, hw], [0, 0.0, 0], [-hw, 0.0, -hw], [-hw - 0.9, 0.0, -hw - 0.9]]), track, sky), asphalt);
+    const rd = r.geometry.getAttribute('road'), kb = new Float32Array(rd.count);
+    for (let i = 0; i < rd.count; i++) kb[i] = kerb[Math.round(rd.getX(i) / track.step) % track.count];
+    r.geometry.setAttribute('kerb', new THREE.BufferAttribute(kb, 1));
+    const edge = (s: number) => (i: number) => {
+      const w = track.wall[i] + 0.5, p: [number, number, number][] = [[s * (hw + 0.88), -0.01, hw + 0.9], [s * w, -0.02, w], [s * (w + 1.6), -0.9, w + 1.8]];
+      return s > 0 ? p.reverse() : p;
+    };
+    const l = new THREE.Mesh(withSky(sweep(track, a, b, edge(1)), track, sky), shoulder);
+    const q = new THREE.Mesh(withSky(sweep(track, a, b, edge(-1)), track, sky), shoulder);
+    for (const m of [r, l, q]) { m.receiveShadow = true; m.matrixAutoUpdate = false; group.add(m); }
+  }
+  return group;
+}
+
+const tunnelLight = (s: any, sky: any): any => {
+  // Warm pools under ceiling lamps every 18 m.
+  const d = abs(fract(s.div(18)).sub(0.5)).mul(18);
+  return smoothstep(9, 0, d).mul(0.9).add(0.35).mul(float(1).sub(sky));
+};
+export { tunnelLight };
+
+function asphaltMaterial(track: Track, o: RoadOptions) {
+  const m = new THREE.MeshStandardNodeMaterial({ metalness: 0 });
+  const r: any = attribute('road', 'vec2'), sky: any = attribute('sky', 'float');
+  const s = r.x, lat = r.y, hw = track.def.halfWidth, uvw = vec2(lat, s).mul(0.22);
+  const far = smoothstep(25, 140, positionView.z.negate());
+  const base = mix(texture(o.asphalt.diff, uvw).rgb, texture(o.asphalt.diff, uvw.mul(0.17)).rgb, far.mul(0.6).add(0.2));
+  const patch = mx_noise_float(vec2(lat.mul(0.35), s.mul(0.028))).mul(0.5).add(0.5);
+  // Darker, polished wheel tracks in each lane.
+  const lane = abs(fract(lat.add(hw).div(hw)).sub(0.5)).mul(hw);
+  const worn = smoothstep(1.0, 0.1, abs(lane.sub(1.05)));
+  let color: any = base.mul(new THREE.Color(o.tint).toArray()[0]).mul(mix(float(0.82), float(1.14), patch)).mul(float(1).sub(worn.mul(0.2)));
+  // Painted lines, anti-aliased analytically so that they stay crisp at any distance.
+  const aa = max(fwidth(lat), 0.004), as = max(fwidth(s), 0.01);
+  const band = (c: number, w: number) => smoothstep(aa.add(w), float(w).sub(aa), abs(lat.sub(c)));
+  const period = float(12), dash = smoothstep(float(2.5).add(as), float(2.5).sub(as), abs(fract(s.div(period)).sub(0.5)).mul(period));
+  const wearLine = smoothstep(0.18, 0.5, mx_noise_float(vec2(lat.mul(5), s.mul(2.2))).mul(0.5).add(0.62));
+  const lines = max(band(hw - 0.35, 0.09), band(-hw + 0.35, 0.09)).mul(0.95).toVar();
+  const centre = band(0, 0.08).mul(dash);
+  const paint = vec3(0.78, 0.77, 0.72);
+  color = mix(color, paint, lines.mul(wearLine));
+  color = mix(color, vec3(...new THREE.Color(o.centreLine).toArray()), centre.mul(wearLine));
+  // Start / finish line and grid boxes.
+  const ls = s.sub(track.length / 2).abs().sub(track.length / 2).abs(); // distance to the line, wrapped
+  const check = step(0.5, fract(lat.div(1.5))).sub(step(0.5, fract(s.div(1.5)))).abs();
+  color = mix(color, vec3(0.75).mul(check).add(0.02), smoothstep(1.52, 1.48, ls).mul(step(abs(lat), hw - 0.4)));
+  // Kerbs.
+  const overEdge = smoothstep(float(hw).sub(aa), aa.add(hw), abs(lat));
+  const kerb = mix(vec3(0.5, 0.025, 0.02), vec3(0.72, 0.71, 0.68), smoothstep(float(0.5).sub(as.div(3)), as.div(3).add(0.5), abs(fract(s.div(3)).sub(0.5)).mul(2)));
+  const hasKerb = step(0.5, attribute('kerb', 'float') as any);
+  color = mix(color, kerb.mul(patch.mul(0.3).add(0.75)), overEdge.mul(hasKerb));
+
+  const wet = uniform(track.def.wetness);
+  const puddle = smoothstep(0.42, 0.7, mx_noise_float(positionWorld.xz.mul(0.13)).mul(0.5).add(0.5)).mul(wet);
+  const tunnelDry = sky;
+  const w = min(wet.mul(0.55).add(puddle.mul(0.6)), 1).mul(tunnelDry);
+  const final = color.mul(float(1).sub(w.mul(0.5)));
+  m.colorNode = final;
+  const arm = texture(o.asphalt.arm, uvw).rgb;
+  m.roughnessNode = mix(mix(arm.g.mul(0.9).add(0.08), float(0.62), worn.mul(0.5).add(lines.mul(0.4))), float(0.06), w);
+  m.aoNode = sky.mul(mix(arm.r, float(1), far));
+  m.normalNode = normalMap(texture(o.asphalt.nor, uvw), vec2(float(1).sub(far).mul(float(1).sub(w.mul(0.85))).mul(0.9)));
+  let glow: any = final.mul(vec3(1.0, 0.72, 0.42)).mul(tunnelLight(s, sky)).mul(2.6);
+  if (o.reflection) glow = glow.add(o.reflection.rgb.mul(w.mul(0.62).add(puddle.mul(0.25))));
+  m.emissiveNode = glow;
+  return m;
+}
+
+function shoulderMaterial(o: RoadOptions) {
+  const m = new THREE.MeshStandardNodeMaterial({ metalness: 0, roughness: 0.95 });
+  const r: any = attribute('road', 'vec2'), sky: any = attribute('sky', 'float'), uvw = vec2(r.y, r.x).mul(0.35);
+  const patch = mx_noise_float(positionWorld.xz.mul(0.4)).mul(0.5).add(0.5);
+  const ground: any = texture(o.shoulder.diff, uvw).rgb.mul(vec3(...new THREE.Color(o.shoulderTint).toArray())).mul(patch.mul(0.5).add(0.7));
+  m.colorNode = ground;
+  m.normalNode = normalMap(texture(o.shoulder.nor, uvw));
+  m.aoNode = sky;
+  m.emissiveNode = ground.mul(vec3(1.0, 0.72, 0.42)).mul(tunnelLight(r.x, sky)).mul(2);
+  return m;
+}

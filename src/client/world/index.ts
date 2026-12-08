@@ -1,0 +1,147 @@
+import * as THREE from 'three/webgpu';
+import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js';
+import { rng } from '../../shared/math';
+import type { Track, TrackTheme } from '../../shared/track';
+import type { Assets } from '../render/assets';
+import type { Quality } from '../render/quality';
+import { createSky, type SkyOptions } from '../render/sky';
+import { Heightfield } from './heightfield';
+import { fbm, ridged } from './noise';
+import { buildOcean } from './ocean';
+import { plantMesh, type PlantSpot } from './plants';
+import { buildRoad, skyVisibility } from './road';
+import { boxUv, buildStructures, instances } from './structures';
+import { buildTerrain } from './terrain';
+
+interface Look {
+  sky: SkyOptions; sun: number; sunPower: number; sunHeight: number; env: number; exposure: number;
+  fog: number; fogNear: number; fogDensity: number; night: boolean;
+  ground: string; rock: string; low: string; groundTint: number; rockTint: number; lowLine: number; lowBlend: number;
+  asphalt: string; asphaltTint: number; shoulder: string; shoulderTint: number; centreLine: number;
+  trees: [name: string, share: number, min: number, max: number][]; bushes: [string, number, number][]; treeTint: number;
+}
+export const LOOKS: Partial<Record<TrackTheme, Look>> = {
+  coast: {
+    sky: { id: 'qwantani_sunset_puresky', azimuth: 2.75, gain: 0.62, ground: 0x25221f, haze: 0xff9a55, hazeAmount: 0.45 },
+    sun: 0xffb777, sunPower: 5, sunHeight: 0.3, env: 1.35, exposure: 0.9, fog: 0xd08a5f, fogNear: 0, fogDensity: 0.00042, night: false,
+    ground: 'aerial_grass_rock', rock: 'rock_face_03', low: 'coast_sand_rocks_02', groundTint: 0xd8d0a8, rockTint: 0xffffff, lowLine: 2.5, lowBlend: 4,
+    asphalt: 'asphalt_04', asphaltTint: 0xa4a4a4, shoulder: 'gravel_floor_02', shoulderTint: 0xc7ae93, centreLine: 0xd8a526,
+    trees: [['broad_c', 0.5, 1.2, 2.1], ['broad_b', 0.35, 1.3, 2.2], ['broad_a', 0.15, 0.45, 0.75]],
+    bushes: [['bush_a', 0.7, 1.5], ['bush_b', 0.7, 1.4]], treeTint: 0xffffff,
+  },
+};
+
+export interface World { scene: THREE.Scene; track: Track; hf: Heightfield; look: Look; sky: Float32Array; sun: THREE.DirectionalLight; update(camera: THREE.Camera): void; dispose(): void }
+
+const breathe = () => new Promise<void>((r) => setTimeout(r));
+
+export async function buildWorld(track: Track, renderer: THREE.WebGPURenderer, assets: Assets, q: Quality): Promise<World> {
+  const look = LOOKS[track.def.theme] ?? LOOKS.coast!, scene = new THREE.Scene();
+  const [sky, ground, rock, low, asphalt, shoulder, concrete] = await Promise.all([
+    createSky(renderer, assets, look.sky), assets.pbr(look.ground), assets.pbr(look.rock), assets.pbr(look.low),
+    assets.pbr(look.asphalt), assets.pbr(look.shoulder), assets.pbr('concrete_wall_008'),
+  ]);
+  await breathe();
+  const hf = new Heightfield(track), vis = skyVisibility(track);
+  await breathe();
+  scene.add(sky.mesh);
+  scene.environment = sky.env; scene.environmentIntensity = look.env;
+  scene.fog = new THREE.FogExp2(look.fog, look.fogDensity);
+
+  const dir = sky.sunDir.clone(); dir.y = Math.max(dir.y, look.sunHeight); dir.normalize();
+  const sun = new THREE.DirectionalLight(look.sun, look.sunPower);
+  sun.position.copy(dir).multiplyScalar(300); scene.add(sun, sun.target);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(q.shadowSize, q.shadowSize);
+  sun.shadow.camera.near = 1; sun.shadow.camera.far = 900;
+  sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.04; sun.shadow.radius = 2;
+  let csm: CSMShadowNode | undefined;
+  if (q.cascades > 1) {
+    csm = new CSMShadowNode(sun, { cascades: q.cascades, maxFar: q.shadowFar, mode: 'practical', lightMargin: 160 });
+    csm.fade = true;
+    (sun.shadow as any).shadowNode = csm;
+  } else {
+    Object.assign(sun.shadow.camera, { left: -38, right: 38, top: 38, bottom: -38 });
+  }
+
+  scene.add(buildTerrain(hf, { ground, rock, low, groundTint: look.groundTint, rockTint: look.rockTint, lowLine: look.lowLine, lowBlend: look.lowBlend, snow: track.def.theme === 'mountain' }));
+  await breathe();
+  scene.add(buildRoad(track, vis, { asphalt, shoulder, tint: look.asphaltTint, shoulderTint: look.shoulderTint, centreLine: look.centreLine }));
+  scene.add(buildStructures(track, vis, hf, concrete, look.night));
+  await breathe();
+  if (track.def.theme === 'coast') { scene.add(buildOcean(hf, dir, new THREE.Color(look.sun))); scene.add(islands(rock)); }
+  await scatter(scene, track, hf, look, assets, q);
+
+  return {
+    scene, track, hf, look, sky: vis, sun,
+    update(camera) {
+      if (csm) return;
+      // Single map: follow the camera on a texel grid to avoid shimmer.
+      const f = new THREE.Vector3(); camera.getWorldDirection(f).multiplyScalar(22).add(camera.position);
+      const t = 76 / q.shadowSize; f.set(Math.round(f.x / t) * t, Math.round(f.y / t) * t, Math.round(f.z / t) * t);
+      sun.target.position.copy(f); sun.position.copy(f).addScaledVector(dir, 300);
+    },
+    dispose() {
+      sky.dispose(); csm?.dispose(); sun.dispose();
+      scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.geometry.dispose(); for (const x of [m.material].flat()) x.dispose(); } });
+      scene.clear();
+    },
+  };
+}
+
+async function scatter(scene: THREE.Scene, track: Track, hf: Heightfield, look: Look, assets: Assets, q: Quality) {
+  const r = rng(77), spots = new Map<string, PlantSpot[]>(), rocks: THREE.Matrix4[] = [];
+  const put = (n: string, s: PlantSpot) => { const l = spots.get(n); if (l) l.push(s); else spots.set(n, [s]); };
+  const coast = track.def.theme === 'coast', tunnel = (i: number) => track.kindAt(i / track.count) === 'tunnel';
+  const tries = Math.round(track.count * 26 * q.plants);
+  for (let k = 0; k < tries; k++) {
+    const i = Math.floor(r() * track.count), side = r() < 0.72 ? 1 : -1, near = r();
+    const d = track.wall[i] + 2.4 + Math.pow(near, 2.4) * 230, lat = side * d;
+    const x = track.px[i] + track.lx[i] * lat + (r() - 0.5) * 3, z = track.pz[i] + track.lz[i] * lat + (r() - 0.5) * 3;
+    const pick = r(), size = r(), seed = r();
+    const rd = Math.abs(hf.roadDistance(x, z));
+    if (rd < track.wall[i] + 2 || (tunnel(i) && rd < 26)) continue;
+    const y = hf.at(x, z), sl = hf.slope(x, z);
+    if (coast && y < 3) { if (y > -1.5 && pick < 0.5) rocks.push(rockAt(x, y, z, 0.6 + size * size * 3.4, r)); continue; }
+    // Keep the sea in view: trees on that side only grow in occasional groves.
+    const open = coast && hf.roadDistance(x, z) < 0 && fbm(i / 26, 4.4, 2) < 0.62;
+    if (open && (rd < 14 || pick > 0.35)) continue;
+    if (sl < 0.62) { if (pick < 0.12) rocks.push(rockAt(x, y, z, 0.5 + size * 2, r)); continue; }
+    const tree = !open && rd > track.wall[i] + 5 && pick > (rd < 40 ? 0.62 : 0.3);
+    if (tree) {
+      let u = r(); const t = look.trees.find(([, s]) => (u -= s) <= 0) ?? look.trees[0];
+      put(t[0], { x, y: y - 0.25, z, scale: t[2] + (t[3] - t[2]) * size, seed });
+    } else if (rd < 75) {
+      const b = look.bushes[Math.floor(r() * look.bushes.length)];
+      put(b[0], { x, y: y - 0.12, z, scale: (b[1] + (b[2] - b[1]) * size) * (rd < 18 ? 0.7 : 1), seed });
+    }
+  }
+  scene.add(...(await Promise.all([...spots].map(([n, s]) => plantMesh(assets, n, s, look.treeTint)))));
+  const { scene: boulder } = await assets.model('/assets/props/namaqualand_boulder_05.glb');
+  boulder.updateMatrixWorld(true);
+  boulder.traverse((o) => {
+    const m = o as THREE.Mesh; if (!m.isMesh) return;
+    const src = m.material as THREE.MeshStandardMaterial;
+    const im = instances(m.geometry, new THREE.MeshStandardNodeMaterial({ map: src.map, normalMap: src.normalMap, roughness: 0.92, color: coast ? 0xb9a692 : 0x9a9a9a }), rocks.map((x) => x.clone().multiply(m.matrixWorld)));
+    im.frustumCulled = false; im.castShadow = false; scene.add(im);
+  });
+}
+const rockAt = (x: number, y: number, z: number, s: number, r: () => number) =>
+  new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(r() * 0.8, r() * 6.28, r() * 0.8)), new THREE.Vector3(s, s * (0.7 + r() * 0.8), s));
+
+/** Distant headlands on the horizon, softened by the fog. */
+function islands(rock: { diff: THREE.Texture }) {
+  const g = new THREE.Group(), r = rng(5), mat = new THREE.MeshStandardNodeMaterial({ color: 0x8d8a72, map: rock.diff, roughness: 1 });
+  for (let k = 0; k < 9; k++) {
+    const a = (k / 9) * 6.28 + r() * 0.4, d = 2300 + r() * 1300, w = 420 + r() * 620, h = 90 + r() * 230;
+    const geo = new THREE.PlaneGeometry(w * 2, w, 60, 26).rotateX(-Math.PI / 2), p = geo.getAttribute('position');
+    const o = r() * 100;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i) / w, z = (p.getZ(i) / w) * 2, e = Math.max(0, 1 - x * x - z * z);
+      p.setY(i, -8 + h * Math.pow(e, 0.7) * (0.35 + 0.95 * ridged(x * 2.4 + o, z * 1.6 + o)));
+    }
+    geo.computeVertexNormals(); boxUv(geo); const uv = geo.getAttribute('uv'); for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / 70, uv.getY(i) / 70);
+    const m = new THREE.Mesh(geo, mat); m.position.set(Math.cos(a) * d, 0, Math.sin(a) * d); m.rotation.y = -a + Math.PI / 2; g.add(m);
+  }
+  return g;
+}

@@ -1,0 +1,53 @@
+import { CarModel } from '../car/model';
+import { CarView } from '../car/view';
+import { Particles } from '../fx/particles';
+import { Skids } from '../fx/skids';
+import type { Assets } from '../render/assets';
+import type { Engine } from '../render/engine';
+import { buildWorld, type World } from '../world';
+import { ChaseCamera } from './camera';
+import type { Session } from './session';
+import type { Settings } from './settings';
+
+/** Everything visible in a race. Reads the session, never changes the simulation. */
+export class RaceView {
+  readonly camera = new ChaseCamera();
+  readonly views: CarView[] = [];
+  private fx: Particles; private skids = new Skids();
+
+  static async create(engine: Engine, assets: Assets, session: Session, settings: Settings, cached?: World) {
+    const world = cached ?? (await buildWorld(session.sim.track, engine.renderer, assets, engine.quality));
+    const models = await Promise.all(session.racers.map((r) => CarModel.create(assets, r.car, r.paint)));
+    const v = new RaceView(engine, world, session, settings);
+    session.sim.cars.forEach((c) => {
+      const i = session.racers.findIndex((r) => r.id === c.id);
+      world.scene.add(models[i].root); v.views.push(new CarView(c, models[i]));
+    });
+    session.onTick = () => { for (const x of v.views) x.capture(); };
+    return v;
+  }
+  private constructor(readonly engine: Engine, readonly world: World, readonly session: Session, private settings: Settings) {
+    this.fx = new Particles(engine.quality.particles, world.look.night ? 0.28 : 0.85);
+    world.scene.add(this.fx.group, this.skids.mesh);
+    engine.renderer.toneMappingExposure = world.look.exposure;
+  }
+  get local() { return this.views.find((v) => v.car.id === this.session.localId)!; }
+
+  update(dt: number, lookBack: boolean) {
+    const me = this.local, cam = this.engine.camera, { fx } = this.engine;
+    for (const v of this.views) v.update(dt, this.session.alpha, this.session.offset?.(v.car), this.world, this.fx, this.skids, v === me || v.pos.distanceToSquared(me.pos) < 120 ** 2);
+    this.fx.update(dt);
+    const vel = me.car.body.linvel(), speed = Math.hypot(vel.x, vel.z);
+    this.camera.shakeScale = this.settings.shake;
+    this.camera.update(cam, me.pos, me.rot, me.car.tel, vel, me.boost, lookBack, dt);
+    fx.speedBlur.value = this.settings.speedBlur ? Math.min(1.5, Math.max(0, (speed - 38) / 60) + me.boost * 0.45) : 0;
+    fx.nitro.value = me.boost;
+    this.world.update(cam);
+    for (const v of this.views) v.car.tel.impact = 0;
+  }
+  dispose(keepWorld = false) {
+    for (const v of this.views) v.model.dispose();
+    this.fx.group.removeFromParent(); this.skids.mesh.removeFromParent();
+    if (!keepWorld) this.world.dispose();
+  }
+}

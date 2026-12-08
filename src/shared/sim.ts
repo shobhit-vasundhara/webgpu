@@ -1,0 +1,175 @@
+import RAPIER from '@dimforge/rapier3d-compat';
+import { BODY, getCar, type CarSpec } from './cars';
+import { CHECKPOINTS, DT, GRAVITY } from './constants';
+import { F_RECOVER, NEUTRAL, type DriverInput } from './input';
+import { clamp01, rotate, vec } from './math';
+import type { Track } from './track';
+import { inertia, newTelemetry, newVehicleState, stepVehicle, type Telemetry, type VehicleState } from './vehicle';
+
+let ready: Promise<void> | undefined;
+export const initPhysics = () => (ready ??= RAPIER.init());
+
+export interface Progress {
+  lap: number; // 0 before the start line is first crossed, then 1..n
+  next: number; // next checkpoint index
+  s: number; // metres along the lap
+  finish: number; // race time in ticks (fractional), 0 while racing
+  stuck: number; // seconds flipped
+  cooldown: number; // seconds until recovery is allowed again
+}
+export class SimCar {
+  state: VehicleState = newVehicleState();
+  tel: Telemetry = newTelemetry();
+  progress: Progress = { lap: 0, next: 0, s: 0, finish: 0, stuck: 0, cooldown: 0 };
+  input: DriverInput = NEUTRAL;
+  spec: CarSpec;
+  active = true;
+  constructor(readonly id: number, readonly body: RAPIER.RigidBody, specId: string) { this.spec = getCar(specId); }
+}
+/** Full per-car state as a flat array, used by snapshots and rollback. */
+export const STATE_FLOATS = 28;
+
+/** The one race simulation. Runs in the browser for single player and prediction, and on the server as authority. */
+export class RaceSim {
+  readonly world: RAPIER.World;
+  readonly cars: SimCar[] = [];
+  tick = 0;
+  startTick = Infinity;
+
+  constructor(readonly track: Track, readonly laps: number) {
+    this.world = new RAPIER.World(vec(0, -GRAVITY, 0));
+    this.world.timestep = DT;
+  }
+
+  addCar(id: number, specId: string, slot: number): SimCar {
+    const spec = getCar(specId);
+    const body = this.world.createRigidBody(
+      RAPIER.RigidBodyDesc.dynamic().setCanSleep(false).setCcdEnabled(true).setAngularDamping(0.25)
+        .setAdditionalMassProperties(spec.mass, vec(), inertia(spec.mass), { x: 0, y: 0, z: 0, w: 1 }),
+    );
+    const len = (BODY.front + BODY.rear) / 2;
+    this.world.createCollider(
+      RAPIER.ColliderDesc.roundCuboid(BODY.halfWidth - 0.2, BODY.halfHeight - 0.15, len - 0.2, 0.15)
+        .setTranslation(0, 0.2, (BODY.front - BODY.rear) / 2 - BODY.comZ).setDensity(0).setFriction(0.12).setRestitution(0.18),
+      body,
+    );
+    const car = new SimCar(id, body, specId);
+    this.place(car, slot);
+    this.cars.push(car);
+    return car;
+  }
+
+  place(car: SimCar, slot: number) {
+    const { pos, rot } = this.track.gridPose(slot, BODY.comHeight);
+    car.body.setTranslation(pos, true); car.body.setRotation(rot, true);
+    car.body.setLinvel(vec(), true); car.body.setAngvel(vec(), true);
+    car.state = newVehicleState();
+    car.progress = { lap: 0, next: 0, s: this.track.length - 10 - slot * 7.5, finish: 0, stuck: 0, cooldown: 0 };
+  }
+
+  removeCar(id: number) {
+    const i = this.cars.findIndex((c) => c.id === id);
+    if (i >= 0) { this.world.removeRigidBody(this.cars[i].body); this.cars.splice(i, 1); }
+  }
+
+  recover(car: SimCar) {
+    const { pos, rot, fwd } = this.track.pose(car.progress.s, 0, BODY.comHeight + 0.1);
+    car.body.setTranslation(pos, true); car.body.setRotation(rot, true);
+    car.body.setLinvel(vec(fwd.x * 12, fwd.y * 12, fwd.z * 12), true); car.body.setAngvel(vec(), true);
+    Object.assign(car.state, { drift: 0, slide: 0, gear: 1, steer: 0, air: 0, hint: -1, boosting: 0 });
+    car.progress.stuck = 0; car.progress.cooldown = 2;
+  }
+
+  step() {
+    const locked = this.tick < this.startTick;
+    this.slipstream();
+    for (const c of this.cars) {
+      if (!c.active) continue;
+      const pr = c.progress;
+      pr.cooldown = Math.max(0, pr.cooldown - DT);
+      if (c.input.flags & F_RECOVER && !pr.cooldown && !locked) this.recover(c);
+      stepVehicle(c.body, c.state, c.spec, c.input, this.track, c.tel, locked);
+    }
+    this.world.step();
+    this.tick++;
+    for (const c of this.cars) if (c.active) this.advance(c, locked);
+  }
+
+  /** Cars tucked in behind another get less drag and extra nitro. */
+  private slipstream() {
+    for (const a of this.cars) {
+      let d = 0;
+      if (a.tel.speed > 30) {
+        const p = a.body.translation(), f = rotate(a.body.rotation(), vec(0, 0, 1));
+        for (const b of this.cars) {
+          if (a === b || !b.active) continue;
+          const o = b.body.translation(), x = o.x - p.x, z = o.z - p.z, ahead = x * f.x + z * f.z;
+          if (ahead > 4 && ahead < 32 && Math.abs(x * f.z - z * f.x) < 1.8) d = Math.max(d, clamp01((36 - ahead) / 18));
+        }
+      }
+      a.state.draft += (d - a.state.draft) * 0.05;
+    }
+  }
+
+  private advance(c: SimCar, locked: boolean) {
+    const { track } = this, pr = c.progress, p = c.body.translation();
+    const i = track.locate(p.x, p.z, c.state.hint);
+    c.state.hint = i;
+    const along = (p.x - track.px[i]) * track.tx[i] + (p.z - track.pz[i]) * track.tz[i];
+    const s = (i * track.step + along + track.length) % track.length;
+    // Gates are sequential: a lap only counts after every checkpoint was passed in order.
+    const gate = (pr.next / CHECKPOINTS) * track.length;
+    let past = s - gate;
+    if (past > track.length / 2) past -= track.length; else if (past < -track.length / 2) past += track.length;
+    if (!locked && past >= 0 && past < track.length / 8 && !pr.finish) {
+      if (pr.next === 0) {
+        if (pr.lap === this.laps) pr.finish = Math.max(0.01, this.tick - this.startTick - past / Math.max(5, Math.abs(c.tel.speed)) / DT);
+        else pr.lap++;
+      }
+      if (!pr.finish) pr.next = (pr.next + 1) % CHECKPOINTS;
+    }
+    pr.s = s;
+    const up = rotate(c.body.rotation(), vec(0, 1, 0));
+    const lost = Math.abs(c.tel.lateral) > track.wall[i] + 4 || p.y < track.py[i] - 6 || !Number.isFinite(p.x);
+    pr.stuck = up.y < 0.35 ? pr.stuck + DT : 0;
+    if (lost || pr.stuck > 1.6) this.recover(c);
+  }
+
+  /** Total metres raced; the basis for positions. Cars still behind the first line count as negative. */
+  distance(c: SimCar) {
+    const L = this.track.length, pr = c.progress;
+    if (pr.lap === 0) return pr.s - L;
+    // After the last gate but before the line, s is near L; just after a line crossing backwards it wraps as well.
+    const s = pr.next === 1 && pr.s > L / 2 ? pr.s - L : pr.s;
+    return (pr.lap - 1) * L + s;
+  }
+
+  ranking(): SimCar[] {
+    return [...this.cars].sort((a, b) => {
+      const fa = a.progress.finish, fb = b.progress.finish;
+      if (fa && fb) return fa - fb;
+      if (fa || fb) return fa ? -1 : 1;
+      return this.distance(b) - this.distance(a);
+    });
+  }
+
+  save(c: SimCar, out: Float32Array, o = 0) {
+    const p = c.body.translation(), q = c.body.rotation(), v = c.body.linvel(), w = c.body.angvel(), s = c.state, g = c.progress;
+    out.set([p.x, p.y, p.z, q.x, q.y, q.z, q.w, v.x, v.y, v.z, w.x, w.y, w.z,
+      s.steer, s.gear, s.shift, s.rpm, s.nitro, s.boosting, s.drift, s.slide, s.air, s.draft,
+      g.lap, g.next, g.finish, g.stuck, g.cooldown], o);
+  }
+  load(c: SimCar, a: ArrayLike<number>, o = 0) {
+    const ql = Math.hypot(a[o + 3], a[o + 4], a[o + 5], a[o + 6]) || 1;
+    c.body.setTranslation(vec(a[o], a[o + 1], a[o + 2]), true);
+    c.body.setRotation({ x: a[o + 3] / ql, y: a[o + 4] / ql, z: a[o + 5] / ql, w: a[o + 6] / ql }, true);
+    c.body.setLinvel(vec(a[o + 7], a[o + 8], a[o + 9]), true);
+    c.body.setAngvel(vec(a[o + 10], a[o + 11], a[o + 12]), true);
+    Object.assign(c.state, {
+      steer: a[o + 13], gear: a[o + 14], shift: a[o + 15], rpm: a[o + 16], nitro: a[o + 17], boosting: a[o + 18],
+      drift: a[o + 19], slide: a[o + 20], air: a[o + 21], draft: a[o + 22],
+    });
+    Object.assign(c.progress, { lap: a[o + 23], next: a[o + 24], finish: a[o + 25], stuck: a[o + 26], cooldown: a[o + 27] });
+  }
+  dispose() { this.world.free(); this.cars.length = 0; }
+}

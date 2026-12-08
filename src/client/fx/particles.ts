@@ -1,0 +1,64 @@
+import * as THREE from 'three/webgpu';
+import { attribute, cameraViewMatrix, cameraProjectionMatrix, positionGeometry, vec2, vec4, uv, smoothstep, mx_noise_float, varying, vec3, cos, sin } from 'three/tsl';
+
+export interface Emit { x: number; y: number; z: number; vx: number; vy: number; vz: number; size: number; grow: number; life: number; r: number; g: number; b: number; a: number; drag: number; gravity: number }
+
+/** Pooled billboards updated on the CPU and drawn in one call. No allocation after construction. */
+class Pool {
+  readonly mesh: THREE.Mesh;
+  private p: Float32Array; private c: Float32Array; private v: Float32Array; private k: Float32Array; private head = 0;
+  private ap: THREE.InstancedBufferAttribute; private ac: THREE.InstancedBufferAttribute;
+  constructor(readonly max: number, soft: boolean) {
+    this.p = new Float32Array(max * 4); this.c = new Float32Array(max * 4); this.v = new Float32Array(max * 4); this.k = new Float32Array(max * 6);
+    const g = new THREE.InstancedBufferGeometry(), q = new THREE.PlaneGeometry(1, 1);
+    g.setAttribute('position', q.getAttribute('position')); g.setAttribute('uv', q.getAttribute('uv')); g.setAttribute('normal', q.getAttribute('normal')); g.setIndex(q.getIndex());
+    g.setAttribute('pp', (this.ap = new THREE.InstancedBufferAttribute(this.p, 4))); g.setAttribute('pc', (this.ac = new THREE.InstancedBufferAttribute(this.c, 4)));
+    this.ap.setUsage(THREE.DynamicDrawUsage); this.ac.setUsage(THREE.DynamicDrawUsage);
+    g.instanceCount = max;
+    const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: soft ? THREE.NormalBlending : THREE.AdditiveBlending, fog: soft });
+    const pp: any = attribute('pp', 'vec4'), pc: any = attribute('pc', 'vec4');
+    const a = pp.x.mul(3.7).add(pp.z.mul(1.9)).mul(soft ? 0.08 : 0), rot = vec2(positionGeometry.x.mul(cos(a)).sub(positionGeometry.y.mul(sin(a))), positionGeometry.x.mul(sin(a)).add(positionGeometry.y.mul(cos(a))));
+    m.vertexNode = cameraProjectionMatrix.mul(cameraViewMatrix.mul(vec4(pp.xyz, 1)).add(vec4(rot.mul(pp.w), 0, 0)));
+    const col: any = varying(pc), d = uv().sub(0.5).length().mul(2);
+    const n = soft ? (mx_noise_float as any)((vec3 as any)(uv().x.mul(3.2), uv().y.mul(3.2), col.a.mul(2).add(col.r.mul(9)))).mul(0.5).add(0.62) : 1;
+    m.colorNode = col.rgb;
+    m.opacityNode = smoothstep(1, soft ? 0.0 : 0.3, d).mul(col.a).mul(n);
+    this.mesh = new THREE.Mesh(g, m); this.mesh.frustumCulled = false; this.mesh.renderOrder = 6;
+  }
+  emit(e: Emit) {
+    const i = this.head; this.head = (i + 1) % this.max;
+    this.p.set([e.x, e.y, e.z, e.size], i * 4); this.v.set([e.vx, e.vy, e.vz, e.life], i * 4);
+    this.c.set([e.r, e.g, e.b, e.a], i * 4); this.k.set([e.life, e.grow, e.a, e.drag, e.gravity, 0], i * 6);
+  }
+  update(dt: number) {
+    const { p, v, c, k } = this;
+    for (let i = 0, o = 0, q = 0; i < this.max; i++, o += 4, q += 6) {
+      if (v[o + 3] <= 0) { if (p[o + 3]) p[o + 3] = 0; continue; }
+      v[o + 3] -= dt;
+      const f = Math.max(0, v[o + 3] / k[q]), d = Math.exp(-k[q + 3] * dt);
+      v[o] *= d; v[o + 1] = v[o + 1] * d - k[q + 4] * dt; v[o + 2] *= d;
+      p[o] += v[o] * dt; p[o + 1] += v[o + 1] * dt; p[o + 2] += v[o + 2] * dt; p[o + 3] += k[q + 1] * dt;
+      c[o + 3] = k[q + 2] * f * Math.min(1, (1 - f) * 8 + 0.25);
+    }
+    this.ap.needsUpdate = this.ac.needsUpdate = true;
+  }
+}
+
+export class Particles {
+  readonly group = new THREE.Group();
+  private smoke: Pool; private sparks: Pool;
+  constructor(max: number, private ambient: number) {
+    this.smoke = new Pool(max, true); this.sparks = new Pool(Math.ceil(max / 2), false);
+    this.group.add(this.smoke.mesh, this.sparks.mesh);
+  }
+  tyre(x: number, y: number, z: number, vx: number, vz: number, k: number, dirt: boolean) {
+    const j = () => Math.random() - 0.5, l = this.ambient * (0.85 + Math.random() * 0.25);
+    const c = dirt ? [0.5 * l, 0.39 * l, 0.28 * l] : [0.86 * l, 0.85 * l, 0.86 * l];
+    this.smoke.emit({ x: x + j() * 0.2, y: y + 0.12, z: z + j() * 0.2, vx: vx * 0.22 + j() * 1.6, vy: 0.5 + Math.random() * 0.9, vz: vz * 0.22 + j() * 1.6, size: 0.45, grow: dirt ? 2.4 : 3.1, life: 0.7 + Math.random() * 0.7, r: c[0], g: c[1], b: c[2], a: (dirt ? 0.3 : 0.2) * k, drag: 1.7, gravity: dirt ? 0.8 : -0.25 });
+  }
+  spark(x: number, y: number, z: number, vx: number, vy: number, vz: number) {
+    const j = () => (Math.random() - 0.5) * 5;
+    this.sparks.emit({ x, y, z, vx: vx * 0.75 + j(), vy: vy + Math.random() * 4, vz: vz * 0.75 + j(), size: 0.07, grow: -0.05, life: 0.25 + Math.random() * 0.4, r: 9, g: 4.2, b: 1.1, a: 1, drag: 0.6, gravity: 12 });
+  }
+  update(dt: number) { this.smoke.update(dt); this.sparks.update(dt); }
+}

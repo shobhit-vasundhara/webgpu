@@ -1,0 +1,62 @@
+import { AiDriver, RacingLine } from '../../shared/ai';
+import { CARS, PAINTS } from '../../shared/cars';
+import { COUNTDOWN_TICKS, DT } from '../../shared/constants';
+import type { DriverInput } from '../../shared/input';
+import { RaceSim, type SimCar } from '../../shared/sim';
+import { getTrack } from '../../shared/tracks';
+
+export interface Racer { id: number; name: string; car: string; paint: string; human: boolean }
+/** What the race screen needs, whether the race is local or on a server. */
+export interface Session {
+  readonly sim: RaceSim;
+  readonly racers: Racer[];
+  readonly localId: number;
+  readonly online: boolean;
+  /** Fraction of the next tick that has elapsed, for render interpolation. */
+  readonly alpha: number;
+  readonly physicsMs: number;
+  onTick?: () => void;
+  update(dt: number, sample: () => DriverInput): void;
+  /** Visual error left over after a server correction, decaying to zero. */
+  offset?(car: SimCar): { x: number; y: number; z: number };
+  dispose(): void;
+}
+const NAMES = ['Mara Voss', 'Kenji Arai', 'Leo Brandt', 'Ines Duarte', 'Theo Quill', 'Sana Rahal', 'Niko Falk'];
+
+export class LocalSession implements Session {
+  readonly sim: RaceSim; readonly racers: Racer[] = []; readonly localId = 0; readonly online = false;
+  alpha = 0; physicsMs = 0; onTick?: () => void;
+  private ai: AiDriver[] = []; private acc = 0;
+  /** Lets the benchmark drive the player's car. */
+  autopilot?: AiDriver;
+
+  constructor(trackId: string, me: { name: string; car: string; paint: string }, rivals: number, difficulty: number) {
+    const track = getTrack(trackId), line = new RacingLine(track);
+    this.sim = new RaceSim(track, track.def.laps);
+    this.sim.startTick = COUNTDOWN_TICKS + 60;
+    const add = (r: Racer, slot: number) => { this.racers.push(r); return this.sim.addCar(r.id, r.car, slot); };
+    const mine = add({ id: 0, ...me, human: true }, rivals);
+    this.autopilot = new AiDriver(mine, line, 1);
+    const paints = PAINTS.filter((p) => p.id !== me.paint);
+    for (let i = 0; i < rivals; i++) {
+      const car = add({ id: i + 1, name: NAMES[i], car: CARS[i % CARS.length].id, paint: paints[i % paints.length].id, human: false }, i);
+      this.ai.push(new AiDriver(car, line, difficulty - i * 0.09, ((i % 3) - 1) * 0.9));
+    }
+  }
+  driveSelf = false;
+
+  update(dt: number, sample: () => DriverInput) {
+    this.acc = Math.min(this.acc + dt, 0.1);
+    while (this.acc >= DT) {
+      this.acc -= DT;
+      const me = this.sim.cars[0], t = performance.now(), pace = this.sim.distance(me);
+      me.input = this.driveSelf || me.progress.finish ? this.autopilot!.drive(this.sim, pace) : sample();
+      for (const a of this.ai) a.car.input = a.drive(this.sim, pace);
+      this.sim.step();
+      this.physicsMs += (performance.now() - t - this.physicsMs) * 0.05;
+      this.onTick?.();
+    }
+    this.alpha = this.acc / DT;
+  }
+  dispose() { this.sim.dispose(); }
+}

@@ -1,0 +1,61 @@
+import * as THREE from 'three/webgpu';
+import { BODY } from '../../shared/cars';
+import { damp } from '../../shared/math';
+import type { SimCar } from '../../shared/sim';
+import type { Particles } from '../fx/particles';
+import type { Skids } from '../fx/skids';
+import type { World } from '../world';
+import type { CarModel } from './model';
+
+const OFFSET = new THREE.Vector3(0, -BODY.comHeight, -BODY.comZ);
+
+/** Binds one simulated car to its model: interpolates between ticks and turns telemetry into motion and effects. */
+export class CarView {
+  readonly pos = new THREE.Vector3(); readonly rot = new THREE.Quaternion(); // centre of mass
+  boost = 0;
+  private p0 = new THREE.Vector3(); private p1 = new THREE.Vector3(); private q0 = new THREE.Quaternion(); private q1 = new THREE.Quaternion();
+  private spin = [0, 0, 0, 0]; private comp = [0, 0, 0, 0]; private steer = 0; private brake = 0; private smokeAcc = [0, 0, 0, 0];
+
+  constructor(readonly car: SimCar, readonly model: CarModel) { this.capture(); this.capture(); }
+
+  /** Call after every tick. */
+  capture() {
+    const p = this.car.body.translation(), q = this.car.body.rotation();
+    this.p0.copy(this.p1); this.q0.copy(this.q1);
+    this.p1.set(p.x, p.y, p.z); this.q1.set(q.x, q.y, q.z, q.w);
+    if (this.p0.distanceToSquared(this.p1) > 36) { this.p0.copy(this.p1); this.q0.copy(this.q1); } // respawn
+  }
+
+  update(dt: number, alpha: number, offset: { x: number; y: number; z: number } | undefined, world: World, fx: Particles, skids: Skids, near: boolean) {
+    const { tel, state } = this.car, v = this.car.body.linvel();
+    this.pos.lerpVectors(this.p0, this.p1, alpha); this.rot.slerpQuaternions(this.q0, this.q1, alpha);
+    if (offset) this.pos.add(offset as THREE.Vector3);
+    const root = this.model.root;
+    // Wheels live in the chassis frame and the suspension moves them, so body roll and squat come from physics.
+    root.quaternion.copy(this.rot); root.position.copy(OFFSET).applyQuaternion(this.rot).add(this.pos);
+    for (let i = 0; i < 4; i++) {
+      this.spin[i] = (this.spin[i] + tel.wheelSpeed[i] * dt) % (Math.PI * 2);
+      this.comp[i] = damp(this.comp[i], tel.contact[i] ? tel.compression[i] : -0.09, 40, dt);
+    }
+    this.steer = damp(this.steer, tel.steerAngle, 22, dt);
+    this.boost = damp(this.boost, state.boosting, state.boosting ? 14 : 8, dt);
+    this.brake = damp(this.brake, tel.brake > 0.08 ? 1 : 0, 30, dt);
+    this.model.sky.value = damp(this.model.sky.value, Math.max(0.12, world.sky[Math.max(0, state.hint)]), 10, dt);
+    this.model.travel.value = Math.max(0, state.hint) * world.track.step + (this.pos.x - world.track.px[Math.max(0, state.hint)]) * world.track.tx[Math.max(0, state.hint)] + (this.pos.z - world.track.pz[Math.max(0, state.hint)]) * world.track.tz[Math.max(0, state.hint)];
+    this.model.forward.value.set(0, 0, 1).applyQuaternion(this.rot);
+    this.model.setState({ steer: this.steer, compression: this.comp, spin: this.spin, brake: this.brake, boost: this.boost, lights: 1, airborne: state.air });
+    if (!near) return;
+
+    const left = new THREE.Vector3(1, 0, 0).applyQuaternion(this.rot), w = new THREE.Vector3();
+    for (let i = 0; i < 4; i++) {
+      const front = i < 2;
+      w.set(i % 2 ? -BODY.wheelX : BODY.wheelX, 0, (front ? BODY.frontZ : BODY.rearZ)).applyQuaternion(root.quaternion).add(root.position);
+      const slip = tel.contact[i] ? tel.slip[i] : 0, speed = Math.abs(tel.speed), dirt = tel.rough > 0.5;
+      skids.lay(this.car.id * 4 + i, w.x, w.y, w.z, left.x, left.y, left.z, dirt ? 0 : slip);
+      const rate = dirt ? Math.min(1, speed / 25) * 26 : slip > 0.3 && !front ? slip * 46 : 0;
+      this.smokeAcc[i] += rate * dt;
+      while (this.smokeAcc[i] > 1) { this.smokeAcc[i]--; fx.tyre(w.x, w.y, w.z, v.x, v.z, dirt ? 1 : Math.min(1, slip * 1.2), dirt); }
+    }
+    if (tel.scrape && Math.hypot(v.x, v.z) > 9) for (let k = 0; k < 2 + tel.impact * 14; k++) fx.spark(tel.contactPoint.x, tel.contactPoint.y, tel.contactPoint.z, v.x, v.y, v.z);
+  }
+}
