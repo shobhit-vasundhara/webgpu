@@ -1,7 +1,7 @@
 // Prepares the licensed real-world cars: one material scheme, separate straight wheels, three levels of detail.
 import { NodeIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
-import { weldPrimitive, weld, simplify, join, prune, dedup, meshopt, textureCompress, unpartition } from '@gltf-transform/functions';
+import { simplifyPrimitive, weldPrimitive, weld, simplify, join, prune, dedup, meshopt, textureCompress, unpartition } from '@gltf-transform/functions';
 import { MeshoptSimplifier, MeshoptEncoder, MeshoptDecoder } from 'meshoptimizer';
 import draco3d from 'draco3dgltf';
 import sharp from 'sharp';
@@ -14,7 +14,7 @@ const MID = (1.485 - 1.31) / 2; // midpoint between the simulated axles
 
 /** `part` returns [group, game material] for a source primitive, or null to leave it out. Groups: body, spin, caliper. */
 const CARS = {
-  m4: { scale: 1, x: 0, y: 0, part: (node, mat) => {
+  m4: { smooth: true, scale: 1, x: 0, y: 0, part: (node, mat) => {
     if (/P_eng/.test(node)) return null;
     if (/^P_brake/.test(node)) return ['caliper', 'Brake'];
     if (/^P_tyre/.test(node)) return ['spin', 'Tire'];
@@ -23,6 +23,13 @@ const CARS = {
     if (mat === 'Meshespiggrill1Mtl' && !/^P_headlights/.test(node)) return ['body', 'Grille'];
     if (mat === 'Mesheswhite41Mtl' && !/^P_taillights/.test(node)) return ['body', 'Grille'];
     return ['body', { Mesheszx1Mtl: 'Paint 1', Mesheslivery1Mtl: 'Paint 1', Meshesblack161Mtl: 'Paint 2 Black', Meshespillars1Mtl: 'Trim', Mesheswindows1Mtl: 'Glass', Meshesheadlight51Mtl: 'Lens', Meshesredlight1Mtl: 'Brakelight', Meshesled111Mtl: 'Headlight' }[mat]];
+  } },
+  r35: { smooth: true, scale: 1, x: 0, y: 0, part: (node, mat) => {
+    if (mat === 'Plate') return null;
+    if (/^DoorStep\.001/.test(node)) return ['body', 'Trim'];
+    if (/^Rear Bumper Light|^TailightsGlass_Glass_0/.test(node)) return ['body', 'Brakelight Side'];
+    if (/^Brakes_/.test(node)) return /^Material/.test(mat) ? ['caliper', mat === 'Material' ? 'Brake' : 'Brake Dark'] : ['spin', { 'Plastic.001': 'Tire', 'Metal.001': 'Wheel Rim', Metal: 'Disc' }[mat]];
+    return ['body', { CarPaint: 'Paint 1', Reflective_Plastic: 'Paint 2 Gloss', Window_Glass: 'Glass Dark', Glass: 'Lens', 'Glass.001': 'Lens', Headlight_Emitter: 'Headlight', Taillight_Emitter: 'Brakelight', Plastic: 'Trim', 'Plastic.001': 'Trim', Window_Shading: 'Trim' }[mat]];
   } },
   p911: { scale: 1, x: 0.015, y: 0.63, part: (node, mat) => {
     if (/^(coat|license)$/.test(mat)) return null;
@@ -56,9 +63,28 @@ function crease(doc, prim) {
   prim.setIndices(acc('SCALAR', Uint32Array.from(I, (_, i) => i))).setAttribute('POSITION', acc('VEC3', pos)).setAttribute('NORMAL', acc('VEC3', nor));
   weldPrimitive(prim);
 }
+/** Some sources spend hundreds of thousands of triangles on tread. */
+function thinTyres(root) {
+  let saved = 0;
+  for (const m of root.listMeshes()) for (const p of m.listPrimitives()) if (/^Tire/.test(p.getMaterial().getName())) { const n = p.getIndices().getCount() / 3; if (n > 12000) { simplifyPrimitive(p, { simplifier: MeshoptSimplifier, ratio: 5000 / n, error: 0.01 }); saved += n - p.getIndices().getCount() / 3; } }
+  return saved;
+}
+/** The M4 and R35 files store normals in 8 bits, which shows as ripples in glossy paint. Recompute them from the surface,
+ *  weighted by area, wherever the result agrees with the author's shading. */
+function smooth(v) {
+  const key = (p) => `${Math.round(p[0] * 2e4)},${Math.round(p[1] * 2e4)},${Math.round(p[2] * 2e4)}`, keys = v.map((q) => key(q.pos)), at = new Map(), face = [];
+  for (let t = 0; t < v.length; t += 3) {
+    const [a, b, c] = [v[t].pos, v[t + 1].pos, v[t + 2].pos], e = b.map((x, k) => x - a[k]), f = c.map((x, k) => x - a[k]), n = [e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]];
+    face.push({ n, l: Math.hypot(...n) || 1e-12 }); for (let k = 0; k < 3; k++) { const l = at.get(keys[t + k]); if (l) l.push(t / 3); else at.set(keys[t + k], [t / 3]); }
+  }
+  v.forEach((q, i) => {
+    const s = [0, 0, 0]; for (const j of at.get(keys[i])) { const o = face[j]; if ((o.n[0] * q.nor[0] + o.n[1] * q.nor[1] + o.n[2] * q.nor[2]) / o.l > 0.8) for (let k = 0; k < 3; k++) s[k] += o.n[k]; }
+    const l = Math.hypot(...s); if (l > 1e-14 && (s[0] * q.nor[0] + s[1] * q.nor[1] + s[2] * q.nor[2]) / l > 0.985) q.nor = s.map((x) => x / l);
+  });
+}
 const LODS = [{ name: 'lod0', target: 190000, error: 0.00025 }, { name: 'lod1', target: 26000, error: 0.006, far: true }, { name: 'lod2', target: 9000, error: 0.03, far: true }];
 
-for (const [id, car] of Object.entries(CARS)) for (const lod of LODS) {
+for (const [id, car] of Object.entries(CARS)) if (!process.argv[2] || process.argv[2] === id) for (const lod of LODS) {
   const doc = await io.read(`assets-src/cars/${id}.glb`), root = doc.getRoot(), scene = root.listScenes()[0], chunks = new Map();
   for (const e of root.listExtensionsUsed()) if (/draco/.test(e.extensionName)) e.dispose();
   // Every triangle goes into a bucket by destination part and material, in car space.
@@ -81,6 +107,7 @@ for (const [id, car] of Object.entries(CARS)) for (const lod of LODS) {
       let c = chunks.get(key); if (!c) chunks.set(key, (c = { group, name, src, v: [] })); c.v.push(...t);
     }
   }
+  if (car.smooth && !lod.far) for (const c of chunks.values()) if (c.name !== 'Tire') smooth(c.v);
   // Wheel centres from the tyres. A steered display pose is undone: a tyre is thinnest along its axle.
   const hubs = {};
   for (const c of chunks.values()) if (c.name === 'Tire') {
@@ -122,10 +149,14 @@ for (const [id, car] of Object.entries(CARS)) for (const lod of LODS) {
   }
   const total = [...chunks.values()].reduce((a, c) => a + c.v.length / 3, 0);
   await doc.transform(prune(), dedup({ keepUniqueNames: true }), weld());
-  await doc.transform(simplify({ simplifier: MeshoptSimplifier, ratio: Math.min(1, lod.target / total), error: lod.error, lockBorder: false }));
+  const rest = total - thinTyres(root);
+  const ratio = Math.min(1, lod.target / rest);
+  if (lod.far) await doc.transform(simplify({ simplifier: MeshoptSimplifier, ratio, error: lod.error, lockBorder: false }));
+  // Up close, painted panels keep every triangle: reflections show the slightest change. Only over-dense ones are thinned.
+  else for (const m of root.listMeshes()) for (const p of m.listPrimitives()) { const paint = /^(Paint|Glass)/.test(p.getMaterial().getName()), n = p.getIndices().getCount() / 3; if (!paint || n > 90000) simplifyPrimitive(p, { simplifier: MeshoptSimplifier, ratio: paint ? 90000 / n : ratio, error: paint ? 0.00005 : lod.error }); }
   if (lod.far) for (const m of root.listMeshes()) for (const p of m.listPrimitives()) crease(doc, p);
   await doc.transform(join({ keepNamed: false, keepMeshes: false }), prune({ keepAttributes: false }));
-  await doc.transform(textureCompress({ encoder: sharp, targetFormat: 'webp', resize: [1024, 1024], quality: 88 }), unpartition(), meshopt({ encoder: MeshoptEncoder, level: 'medium' }));
+  await doc.transform(textureCompress({ encoder: sharp, targetFormat: 'webp', resize: [1024, 1024], quality: 88 }), unpartition(), meshopt({ encoder: MeshoptEncoder, level: 'medium', quantizeNormal: 14 }));
   await mkdir(`public/assets/car/${id}`, { recursive: true }); await io.write(`public/assets/car/${id}/${lod.name}.glb`, doc);
   let tris = 0, draws = 0; for (const n of root.listNodes()) for (const p of n.getMesh()?.listPrimitives() ?? []) { tris += p.getIndices().getCount() / 3; draws++; }
   console.log(id, lod.name, 'from', total | 0, 'to', tris | 0, 'triangles,', draws, 'draws');

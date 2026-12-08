@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { pass, uniform, vec2, vec3, vec4, float, screenUV, smoothstep, mix, Loop, Fn, interleavedGradientNoise, screenCoordinate, renderOutput } from 'three/tsl';
+import { pass, uniform, vec2, vec3, vec4, float, screenUV, smoothstep, mix, Loop, Fn, interleavedGradientNoise, screenCoordinate, renderOutput, screenSize } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { fxaa } from 'three/addons/tsl/display/FXAANode.js';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
@@ -84,10 +84,21 @@ export class Engine {
       const depth = pass(scene, this.camera, { samples: 0 }); depth.setResolutionScale(0.5);
       const occlusion = ao(depth.getTextureNode('depth'), null as any, this.camera); occlusion.radius.value = 0.9; occlusion.resolutionScale = 1; this.nodes.push(depth, occlusion);
       const near = smoothstep(90, 30, depth.getViewZNode().negate());
-      color = vec4(color.rgb.mul(mix(float(1), (occlusion.getTextureNode() as any).r, near.mul(0.75))), 1);
+      // The raw result is grainy. Average 5 x 5 neighbours on the same surface; 1 - depth is proportional to 1 / distance.
+      const raw = occlusion.getTextureNode() as any, zed = depth.getTextureNode('depth') as any;
+      const clean = Fn(() => {
+        const here = float(1).sub(zed.sample(screenUV).r).max(1e-7).toVar(), texel = vec2(2).div(screenSize).toVar(), sum = float(0).toVar(), weight = float(0).toVar();
+        Loop(25, ({ i }: any) => {
+          const at = screenUV.add(vec2(float(i.mod(5)).sub(2), float(i.div(5)).sub(2)).mul(texel));
+          const w = smoothstep(0.04, 0, float(1).sub(zed.sample(at).r).div(here).sub(1).abs()).add(0.0001);
+          sum.addAssign(raw.sample(at).r.mul(w)); weight.addAssign(w);
+        });
+        return sum.div(weight);
+      })();
+      color = vec4(color.rgb.mul(mix(float(1), clean, near.mul(0.75))), 1);
     }
     if (q.bloom) {
-      const b = bloom(tex, 0.17, 0.45, 1.35);
+      const b = bloom(tex, 0.14, 0.4, 2);
       this.nodes.push(b); color = color.add(b);
     }
     const r = screenUV.sub(0.5).length();

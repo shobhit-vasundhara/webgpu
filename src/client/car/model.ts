@@ -1,12 +1,12 @@
 import * as THREE from 'three/webgpu';
-import { uniform, vec3, float, mix, normalView, positionViewDirection, positionLocal, pow, smoothstep, uv, time, sin, normalize, normalWorldGeometry, positionWorld, cameraPosition, reflect, fract, texture, color as tslColor } from 'three/tsl';
+import { uniform, vec3, float, mix, normalView, positionViewDirection, positionLocal, pow, smoothstep, uv, time, sin, normalWorldGeometry, positionWorld, cameraPosition, reflect, fract, texture, color as tslColor } from 'three/tsl';
 import { grain } from '../render/noise';
 import { detail } from '../render/quality';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { BODY, getCar, PAINTS, type CarSpec } from '../../shared/cars';
 import type { Assets } from '../render/assets';
 
-const EXHAUST: Record<CarSpec['model'], [number, number, number]> = { concept: [0.34, 0.36, -1.9], m4: [0.12, 0.32, -2.38], p911: [0.6, 0.22, -2.05], p930: [0.52, 0.2, -2.1] };
+const EXHAUST: Record<CarSpec['model'], [number, number, number]> = { concept: [0.34, 0.36, -1.9], m4: [0.12, 0.32, -2.38], p911: [0.6, 0.22, -2.05], p930: [0.52, 0.2, -2.1], r35: [0.62, 0.34, -2.18] };
 const WHEELS = ['WheelFrontL', 'WheelFrontR', 'WheelRearL', 'WheelRearR'];
 
 /** The visible car: three levels of detail, live wheels, lights and exhaust. Origin is on the ground between the wheels. */
@@ -99,10 +99,6 @@ export class CarModel {
     if (s.name.startsWith('Paint 1')) {
       const m = new THREE.MeshPhysicalNodeMaterial({ clearcoat: 1, clearcoatRoughness: 0.025, metalness: 0.62 });
       const facing = normalView.dot(positionViewDirection).clamp(0, 1);
-      // Metallic flake: tiny tilts of the base-coat normal, under a smooth clear coat.
-      const f = positionLocal.mul(420), flake = vec3(grain(f), grain(f.add(17)), grain(f.add(41)));
-      m.normalNode = normalize(normalView.add(flake.mul(0.1)));
-      m.clearcoatNormalNode = normalView;
       m.colorNode = mix(this.paintColor.mul(0.42), this.paintColor.mul(1.15), pow(facing, float(1.4)));
       m.roughnessNode = float(0.36);
       m.emissiveNode = this.lampGlow(this.paintColor.mul(1.4));
@@ -116,13 +112,15 @@ export class CarModel {
     if (s.name.startsWith('Glass')) {
       const m = new THREE.MeshPhysicalNodeMaterial({ color: 0x05070a, roughness: 0.1, metalness: 0, transparent: true, depthWrite: false, specularIntensity: 1 });
       const fres = pow(float(1).sub(normalView.dot(positionViewDirection).abs()), float(3));
-      m.opacityNode = mix(float(s.name === 'Glass Dark' ? 0.95 : 0.62), float(0.97), fres); m.emissiveNode = this.lampGlow(vec3(0.01)); m.aoNode = this.sky; return m;
+      m.opacityNode = s.name === 'Glass Dark' ? float(1) : mix(float(0.62), float(0.97), fres); if (s.name === 'Glass Dark') m.depthWrite = true; // nothing is modelled behind it
+      m.emissiveNode = this.lampGlow(vec3(0.01)); m.aoNode = this.sky; return m;
     }
     const m = new THREE.MeshStandardNodeMaterial({ ...base, name: s.name });
     m.aoNode = this.sky;
     m.emissiveNode = this.lampGlow(vec3(s.color.r, s.color.g, s.color.b), s.name.startsWith('Tire') ? 0 : 0.15);
     if ((s.name === 'Tail' || s.name === 'Lamp') && s.map) { const t = texture(s.map), c: any = t.rgb; m.colorNode = c; m.emissiveNode = c.mul(s.name === 'Tail' ? this.brake.mul(2.6).add(0.35) : this.head.mul(0.45)); m.metalness = 0; m.metalnessMap = null; m.roughness = 0.12; m.roughnessMap = null; }
     else if (s.name === 'Headglass') { m.map = m.normalMap = m.roughnessMap = m.metalnessMap = null; m.color.setHex(0x7d858b); m.metalness = 0.7; m.roughness = 0.14; m.emissiveNode = vec3(0.95, 0.97, 1).mul(pow(normalView.dot(positionViewDirection).clamp(0, 1), float(3))).mul(this.head.mul(0.3)); }
+    else if (s.name === 'Brakelight Side') { m.color.setHex(0x4a0303); m.roughness = 0.15; m.metalness = 0; m.emissiveNode = vec3(0.25, 0.005, 0.003).mul(this.brake.add(0.3)); }
     else if (s.name === 'Grille') { m.map = null; m.color.setHex(0x0c0d0e); m.metalness = 0.3; m.roughness = 0.35; m.metalnessMap = m.roughnessMap = null; }
     else if (s.name === 'Brakelight') m.emissiveNode = vec3(1, 0.02, 0.01).mul(this.brake.mul(4.5).add(0.9));
     else if (s.name === 'Headlight') m.emissiveNode = vec3(0.85, 0.93, 1).mul(this.head.mul(4));

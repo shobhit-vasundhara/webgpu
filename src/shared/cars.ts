@@ -17,7 +17,7 @@ export interface CarSpec {
   /** Garage bars, 0..1 */
   stats: { speed: number; acceleration: number; handling: number; drift: number; nitro: number };
   kit: 'gt' | 'street' | 'track';
-  model: 'concept' | 'm4' | 'p911' | 'p930';
+  model: 'concept' | 'm4' | 'p911' | 'p930' | 'r35';
   /** Collision footprint in metres, measured from the model. */
   hull: { halfWidth: number; front: number; rear: number };
 }
@@ -45,6 +45,13 @@ export const CARS: CarSpec[] = [
     drag: 0.6, downforce: 1.7, gripFront: 1.72, gripRear: 1.77, driveFront: 0.1,
     topSpeed: 218, nitroThrust: 7.7, driftAngle: 44 * deg,
     stats: { speed: 0.9, acceleration: 0.8, handling: 0.66, drift: 0.95, nitro: 0.86 },
+  },
+  {
+    id: 'r35', name: 'Nissan GT-R R35', tagline: 'Twin-turbo all-wheel drive. Launches like nothing else', kit: 'street', model: 'r35', hull: { halfWidth: 0.97, front: 2.43, rear: 2.26 },
+    mass: 1480, torque: 925, gears: [3.15, 2.22, 1.67, 1.32, 1.07, 0.89, 0.75], finalDrive: 3.5,
+    drag: 0.58, downforce: 2.3, gripFront: 1.78, gripRear: 1.9, driveFront: 0.45,
+    topSpeed: 222, nitroThrust: 7.4, driftAngle: 36 * deg,
+    stats: { speed: 0.93, acceleration: 0.95, handling: 0.84, drift: 0.6, nitro: 0.8 },
   },
   {
     id: 'vantara', name: 'Vantara S', tagline: 'Balanced all-wheel-drive grand tourer', kit: 'street', ...CONCEPT,

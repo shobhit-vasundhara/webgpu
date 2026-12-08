@@ -64,7 +64,7 @@ for (const lod of LODS) {
   if (lod.far) slim(doc);
   await doc.transform(join({ keepNamed: false, keepMeshes: false, filter: undefined }), prune({ keepAttributes: false }));
   await doc.transform(textureCompress({ encoder: sharp, targetFormat: 'webp', resize: lod.far ? [256, 256] : [1024, 1024], quality: 88 }));
-  await doc.transform(unpartition(), meshopt({ encoder: MeshoptEncoder, level: 'medium' }));
+  await doc.transform(unpartition(), meshopt({ encoder: MeshoptEncoder, level: 'medium', quantizeNormal: 14 }));
   await io.write(`${OUT}${lod.name}.glb`, doc);
   let tris = 0, prims = 0;
   for (const n of root.listNodes()) for (const p of n.getMesh()?.listPrimitives() ?? []) { tris += p.getIndices().getCount() / 3; prims++; }

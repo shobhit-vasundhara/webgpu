@@ -19,7 +19,7 @@ export const EVENTS: CareerEvent[] = [
   { id: 'crown', name: 'Falken Crown', track: 'mountain', mode: 'race', laps: 2, rivals: 7, difficulty: 1.05, goals: [3, 2, 1] },
 ];
 /** Stars needed before a car can be driven in solo events. Friends' rooms always offer every car. */
-export const CAR_STARS: Record<string, number> = { m4: 0, vantara: 0, p911: 2, kestrel: 4, p930: 7, ronin: 10 };
+export const CAR_STARS: Record<string, number> = { m4: 0, vantara: 0, p911: 2, kestrel: 4, p930: 7, ronin: 10, r35: 12 };
 const PRICES = [400, 800, 1400, 2200, 3200];
 /** Cost of the next level, or 0 when fully upgraded. */
 export const price = (s: Settings, k: UpgradeKind) => (s.upgrades[k] >= MAX_UPGRADE ? 0 : PRICES[s.upgrades[k]]);
