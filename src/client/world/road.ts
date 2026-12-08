@@ -1,16 +1,17 @@
 import * as THREE from 'three/webgpu';
-import { attribute, texture, vec2, vec3, float, mix, smoothstep, fract, abs, step, positionWorld, mx_noise_float, normalMap, fwidth, max, positionView, uniform, min } from 'three/tsl';
+import { attribute, texture, vec2, vec3, float, mix, smoothstep, fract, abs, step, positionWorld, mx_noise_float, normalMap, fwidth, max, positionView, uniform, min, normalWorldGeometry, cameraPosition } from 'three/tsl';
 import type { Track } from '../../shared/track';
 import type { PbrSet } from '../render/assets';
 import { chunks, sweep } from './sweep';
 
 /** 1 outdoors, dropping to a floor value deep inside tunnels. Drives ambient light on everything near the road. */
 export function skyVisibility(track: Track) {
-  const n = track.count, a = new Float32Array(n).fill(1);
+  // Night streets are lit by lamps rather than sky.
+  const n = track.count, city = track.def.theme === 'city', a = new Float32Array(n).fill(city ? 0.5 : 1);
   for (let i = 0; i < n; i++) if (track.kindAt(i / n) === 'tunnel') {
     let e = 14;
     for (let k = 1; k < 14; k++) if (track.kindAt((i + k) / n) !== 'tunnel' || track.kindAt((i - k + n) / n) !== 'tunnel') { e = k; break; }
-    a[i] = Math.max(0.06, 1 - e / 11);
+    a[i] = Math.max(0.06, (1 - e / 11) * (city ? 0.5 : 1));
   }
   return a;
 }
@@ -58,6 +59,15 @@ const tunnelLight = (s: any, sky: any): any => {
 };
 export { tunnelLight };
 
+/** Pools under the street lamps, which alternate sides. Spacing matches streetLamps(). */
+function streetLight(track: Track, s: any, lat: any): any {
+  const gap = Math.round(42 / track.step) * track.step, t = s.sub(4 * track.step).div(gap), pool = (phase: number, side: number) => {
+    const dx = fract(t.add(phase).div(2).add(0.5)).sub(0.5).mul(2 * gap), dy = lat.sub(side * (track.def.halfWidth - 0.5));
+    return float(1).div(dx.mul(dx).add(dy.mul(dy)).div(70).add(1).pow(2));
+  };
+  return pool(0, 1).add(pool(1, -1));
+}
+
 function asphaltMaterial(track: Track, o: RoadOptions) {
   const m = new THREE.MeshStandardNodeMaterial({ metalness: 0 });
   const r: any = attribute('road', 'vec2'), sky: any = attribute('sky', 'float');
@@ -91,7 +101,7 @@ function asphaltMaterial(track: Track, o: RoadOptions) {
 
   const wet = uniform(track.def.wetness);
   const puddle = smoothstep(0.42, 0.7, mx_noise_float(positionWorld.xz.mul(0.13)).mul(0.5).add(0.5)).mul(wet);
-  const tunnelDry = sky;
+  const tunnelDry = track.def.theme === 'city' ? smoothstep(0.1, 0.4, sky) : sky;
   const w = min(wet.mul(0.55).add(puddle.mul(0.6)), 1).mul(tunnelDry);
   const final = color.mul(float(1).sub(w.mul(0.5)));
   m.colorNode = final;
@@ -99,8 +109,17 @@ function asphaltMaterial(track: Track, o: RoadOptions) {
   m.roughnessNode = mix(mix(arm.g.mul(0.9).add(0.08), float(0.62), worn.mul(0.5).add(lines.mul(0.4))), float(0.06), w);
   m.aoNode = sky.mul(mix(arm.r, float(1), far));
   m.normalNode = normalMap(texture(o.asphalt.nor, uvw), (vec2 as any)(float(1).sub(far).mul(float(1).sub(w.mul(0.85))).mul(0.9)));
-  let glow: any = final.mul(vec3(1.0, 0.72, 0.42)).mul(tunnelLight(s, sky)).mul(2.6);
-  if (o.reflection) glow = glow.add(o.reflection.rgb.mul(w.mul(0.62).add(puddle.mul(0.25))));
+  const city = track.def.theme === 'city', tunnel = tunnelLight(s, city ? smoothstep(0, 0.5, sky) : sky).mul(2.6);
+  let glow: any = final.mul(city ? vec3(1.0, 0.8, 0.6).mul(tunnel.add(streetLight(track, s, lat).mul(2.4).add(0.2).mul(tunnelDry))) : vec3(1.0, 0.72, 0.42).mul(tunnel));
+  if (o.reflection) {
+    const ripple = vec2(mx_noise_float(positionWorld.xz.mul(1.9)), mx_noise_float(positionWorld.xz.mul(2.3).add(7))).mul(float(1).sub(puddle.mul(0.85)));
+    // Wet asphalt smears reflections toward the viewer; standing water keeps them sharp.
+    const base = o.reflection.uvNode, smear = float(1).sub(puddle).mul(0.05).add(0.004), grain = mx_noise_float(positionWorld.xz.mul(9)).mul(0.3);
+    let mirror: any = vec3(0);
+    for (let k = 0; k < 7; k++) mirror = mirror.add(o.reflection.sample(base.add(ripple.mul(vec2(0.006, 0.02))).add(vec2(0, smear.mul(float((k - 3) / 2).add(grain))))).rgb.min(vec3(4)).mul([0.07, 0.12, 0.19, 0.24, 0.19, 0.12, 0.07][k]));
+    const grazing = float(1).sub(normalWorldGeometry.dot(cameraPosition.sub(positionWorld).normalize()).clamp(0, 1)).pow(4).mul(0.8).add(0.06);
+    glow = glow.add(mirror.mul(grazing).mul(w));
+  }
   m.emissiveNode = glow;
   return m;
 }

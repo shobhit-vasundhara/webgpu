@@ -7,7 +7,7 @@ import type { Track } from './track';
 export class RacingLine {
   readonly offset: Float64Array;
   readonly speed: Float64Array;
-  constructor(readonly track: Track, grip = 23) {
+  constructor(readonly track: Track, grip = 25) {
     const n = track.count, off = (this.offset = new Float64Array(n));
     const lim = track.def.halfWidth - 1.7;
     const x = (i: number) => track.px[i] + track.lx[i] * off[i], z = (i: number) => track.pz[i] + track.lz[i] * off[i];
@@ -62,7 +62,7 @@ export class AiDriver {
     const angle = Math.atan2(tx * l.x + tz * l.z, tx * f.x + tz * f.z);
     // Pure pursuit, expressed against the lock available at this speed.
     const curve = (2 * Math.sin(angle)) / Math.max(look, 1);
-    const lock = Math.min(0.58, Math.atan((2.8 * 25) / Math.max(v * v, 20)) + 0.1);
+    const lock = Math.min(0.58, Math.atan((2.8 * 29) / Math.max(v * v, 20)) + 0.1);
     const steer = clamp((Math.atan(2.8 * curve) / lock) * 1.25, -1, 1);
 
     // Gentle catch-up: keeps the field together without teleporting speed.

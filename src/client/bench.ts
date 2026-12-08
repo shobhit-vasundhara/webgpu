@@ -41,4 +41,7 @@ export async function bench(canvas: HTMLCanvasElement) {
     }, pause: (p: boolean) => { paused = p; },
     stats: () => { const s = [...frames].sort((a, b) => a - b), c = [...cpu].sort((a, b) => a - b), i = engine.renderer.info.render as any; return { backend: engine.backend, loadMs: Math.round(loadMs), fps: Math.round(1000 / (frames.reduce((a, b) => a + b, 0) / frames.length)), p50: s[s.length >> 1], p99: s[Math.floor(s.length * 0.99)], cpu50: c[c.length >> 1], cpu99: c[Math.floor(c.length * 0.99)], draws: i.drawCalls, tris: i.triangles, physicsMs: session.physicsMs, size: [canvas.width, canvas.height], mem: engine.renderer.info.memory }; },
   };
+  // For browsers without automation: post the result to a local listener.
+  const report = q.get('report');
+  if (report) setTimeout(() => void fetch(`http://localhost:${Number(report)}`, { method: 'POST', mode: 'no-cors', body: JSON.stringify({ ua: navigator.userAgent, ...(window as any).__bench.stats() }) }).catch(() => undefined).finally(() => { engine.renderer.setAnimationLoop(null); location.replace('/?parked'); }), 14000);
 }

@@ -54,12 +54,12 @@ export class CarModel {
   setPaint(id: string) { this.paintColor.value.setHex((PAINTS.find((p) => p.id === id) ?? PAINTS[0]).color); }
 
   /** Tunnel lighting: diffuse light from above, plus the reflection of each ceiling lamp sweeping along the body. */
-  private lampGlow(albedo: any) {
+  private lampGlow(albedo: any, gloss = 0.4) {
     const n = normalWorldGeometry.normalize(), dark = float(1).sub(this.sky).max(0);
     const R = reflect(positionWorld.sub(cameraPosition).normalize(), n);
     const along = fract(positionLocal.z.add(R.dot(this.forward).div(R.y.max(0.12)).mul(6)).add(this.travel).div(18)).sub(0.5).abs().mul(18);
     const streak = smoothstep(2.2, 0.6, along).mul(smoothstep(0.12, 0.5, R.y));
-    return vec3(1, 0.74, 0.44).mul(dark).mul(albedo.mul(n.y.mul(0.5).add(0.62)).mul(0.42).add(streak.mul(0.4)));
+    return vec3(1, 0.74, 0.44).mul(dark).mul(albedo.mul(n.y.mul(0.5).add(0.62)).mul(0.42).add(streak.mul(gloss)));
   }
   readonly travel = uniform(0); readonly forward = uniform(new THREE.Vector3(0, 0, 1));
 
@@ -105,7 +105,7 @@ export class CarModel {
     }
     const m = new THREE.MeshStandardNodeMaterial({ ...base, name: s.name });
     m.aoNode = this.sky;
-    m.emissiveNode = this.lampGlow(vec3(s.color.r, s.color.g, s.color.b));
+    m.emissiveNode = this.lampGlow(vec3(s.color.r, s.color.g, s.color.b), s.name.startsWith('Tire') ? 0 : 0.15);
     if (s.name === 'Brakelight') m.emissiveNode = vec3(1, 0.02, 0.01).mul(this.brake.mul(9).add(1.6));
     else if (s.name === 'Headlight') m.emissiveNode = vec3(0.85, 0.93, 1).mul(this.head.mul(9));
     else if (s.name === 'Signallight') m.emissiveNode = vec3(1, 0.05, 0.01).mul(this.brake.mul(3).add(0.5));

@@ -1,3 +1,4 @@
+import { SpotLight } from 'three/webgpu';
 import { CarModel } from '../car/model';
 import { CarView } from '../car/view';
 import { Particles } from '../fx/particles';
@@ -13,6 +14,7 @@ import type { Settings } from './settings';
 export class RaceView {
   readonly camera = new ChaseCamera();
   readonly views: CarView[] = [];
+  private lamp?: SpotLight;
   private fx: Particles; private skids = new Skids();
 
   static async create(engine: Engine, assets: Assets, session: Session, settings: Settings, cached?: World) {
@@ -30,6 +32,7 @@ export class RaceView {
   private constructor(readonly engine: Engine, readonly world: World, readonly session: Session, private settings: Settings) {
     this.fx = new Particles(engine.quality.particles, world.look.night ? 0.28 : 0.85);
     world.scene.add(this.fx.group, this.skids.mesh);
+    if (world.look.night) { this.lamp = new SpotLight(0xdfeaff, 900, 95, 0.46, 0.75, 1.7); world.scene.add(this.lamp, this.lamp.target); }
     engine.renderer.toneMappingExposure = world.look.exposure;
   }
   get local() { return this.views.find((v) => v.car.id === this.session.localId)!; }
@@ -37,6 +40,7 @@ export class RaceView {
   update(dt: number, lookBack: boolean) {
     const me = this.local, cam = this.engine.camera, { fx } = this.engine;
     for (const v of this.views) { v.model.root.visible = v.car.active; if (v.car.active) v.update(dt, this.session.alpha, this.session.offset?.(v.car), this.world, this.fx, this.skids, v === me || v.pos.distanceToSquared(me.pos) < 120 ** 2); }
+    if (this.lamp) { this.lamp.position.set(0, 0.35, 2.3).applyQuaternion(me.rot).add(me.pos); this.lamp.target.position.set(0, -0.6, 24).applyQuaternion(me.rot).add(me.pos); this.lamp.target.updateMatrixWorld(); }
     this.fx.update(dt);
     const vel = me.car.body.linvel(), speed = Math.hypot(vel.x, vel.z);
     this.camera.shakeScale = this.settings.shake;
@@ -48,6 +52,7 @@ export class RaceView {
   }
   dispose(keepWorld = false) {
     for (const v of this.views) v.model.dispose();
+    this.lamp?.target.removeFromParent(); this.lamp?.removeFromParent(); this.lamp?.dispose();
     this.fx.group.removeFromParent(); this.skids.mesh.removeFromParent();
     if (!keepWorld) this.world.dispose();
   }

@@ -10,7 +10,7 @@ export class Heightfield {
   private bridge: Float32Array; private tunnel: Float32Array;
 
   constructor(readonly track: Track) {
-    const c = track.count, coast = track.def.theme === 'coast';
+    const c = track.count, theme = track.def.theme, coast = theme === 'coast';
     let minX = 1e9, maxX = -1e9, minZ = 1e9, maxZ = -1e9;
     for (let i = 0; i < c; i++) {
       minX = Math.min(minX, track.px[i]); maxX = Math.max(maxX, track.px[i]);
@@ -31,13 +31,14 @@ export class Heightfield {
       this.dist[k] = d * side;
       const wall = track.wall[i], roadY = track.py[i] + clamp(lat, -wall - 2, wall + 2) * track.bank[i];
       const out = Math.max(0, d - wall - 2);
-      let y = coast ? this.coast(x, z, i, out, side, roadY) : this.mountain(x, z, out, side, roadY, track.py[i]);
+      let y = coast ? this.coast(x, z, i, out, side, roadY) : theme === 'city' ? -0.25 : this.mountain(x, z, out, roadY, this.level(x, z));
       const B = this.bridge[i], T = this.tunnel[i];
       if (B > 0) {
         const floor = coast ? -9 : track.py[i] - 34 + noise(x / 30, z / 30) * 8;
         const reach = side > 0 ? 1 - smoothstep(70, 190, d) : 1;
         y = lerp(y, floor, smoothstep(0, 1, B) * reach);
       }
+      if (theme === 'city') { this.h[k] = out > 0 ? -0.25 : -0.7; continue; }
       if (T > 0.5) {
         const hump = track.py[i] + 13 + noise(x / 18, z / 18) * 9 + Math.min(d, 60) * 0.25;
         y = Math.max(y, lerp(hump, y, smoothstep(25, side > 0 ? 160 : 75, d)));
@@ -93,14 +94,19 @@ export class Heightfield {
       + rise * (45 + 190 * ridged(x / 520 + 3.1, z / 520 + 7.4)) + ridged(x / 130, z / 130, 4) * 26 * smoothstep(20, 120, out);
   }
 
-  private mountain(x: number, z: number, out: number, side: number, roadY: number, y0: number) {
-    // Uphill side follows a slow noise field, so cliffs and drops swap sides along the road.
-    const s = side * (fbm(x / 260 + 5, z / 260 + 9, 2) > 0.5 ? 1 : -1);
-    const slope = s > 0 ? 0.95 : -0.62;
-    const local = Math.min(out, 46) * slope * (0.6 + 0.8 * fbm(x / 34, z / 34, 3));
-    const far = smoothstep(50, 480, out);
-    const peaks = 40 + 330 * Math.pow(ridged(x / 620 + 1.7, z / 620 + 4.2), 1.25);
-    return lerp(roadY + local + (ridged(x / 42, z / 42, 4) - 0.3) * 9 * clamp01(out / 12), Math.max(y0 * 0.3, 0) + peaks, far);
+  /** Road elevation spread smoothly over the land, so neighbouring switchbacks join without steps. */
+  private level(x: number, z: number) {
+    const { track } = this; let s = 0, w = 0;
+    for (let i = 0; i < track.count; i += 9) { const d = (track.px[i] - x) ** 2 + (track.pz[i] - z) ** 2 + 60, k = 1 / (d * d); s += track.py[i] * k; w += k; }
+    return s / w;
+  }
+
+  private mountain(x: number, z: number, out: number, roadY: number, level: number) {
+    const near = smoothstep(0, 40, out), far = smoothstep(60, 520, out);
+    // Cuttings and drops alternate along the road.
+    const bias = (fbm(x / 120 + 5, z / 120 + 9, 2) - 0.47) * 120;
+    const local = lerp(roadY, level, near) + bias * smoothstep(0, 60, out) * (0.7 + 0.6 * fbm(x / 30, z / 30, 3)) + (ridged(x / 46, z / 46, 4) - 0.3) * 12 * clamp01(out / 14);
+    return local + far * (30 + 420 * Math.pow(ridged(x / 640 + 1.7, z / 640 + 4.2), 1.2));
   }
 
   at(x: number, z: number) {

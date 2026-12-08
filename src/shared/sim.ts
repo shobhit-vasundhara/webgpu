@@ -1,7 +1,8 @@
 import RAPIER from '@dimforge/rapier3d-compat';
-import { BODY, getCar, type CarSpec } from './cars';
+import { BODY, getCar, STOCK, tune, type TunedSpec, type Upgrades } from './cars';
 import { CHECKPOINTS, DT, GRAVITY } from './constants';
 import { F_RECOVER, NEUTRAL, type DriverInput } from './input';
+import { CANISTER, SURGE_TIME } from './items';
 import { clamp01, rotate, vec } from './math';
 import type { Track } from './track';
 import { inertia, newTelemetry, newVehicleState, stepVehicle, type Telemetry, type VehicleState } from './vehicle';
@@ -23,12 +24,12 @@ export class SimCar {
   tel: Telemetry = newTelemetry();
   progress: Progress = { lap: 0, next: 0, s: 0, finish: 0, stuck: 0, cooldown: 0 };
   input: DriverInput = NEUTRAL;
-  spec: CarSpec;
+  spec: TunedSpec;
   active = true;
-  constructor(readonly id: number, readonly body: RAPIER.RigidBody, specId: string) { this.spec = getCar(specId); }
+  constructor(readonly id: number, readonly body: RAPIER.RigidBody, specId: string, up: Upgrades) { this.spec = tune(getCar(specId), up); }
 }
 /** Full per-car state as a flat array, used by snapshots and rollback. */
-export const STATE_FLOATS = 28;
+export const STATE_FLOATS = 30;
 
 /** The one race simulation. Runs in the browser for single player and prediction, and on the server as authority. */
 export class RaceSim {
@@ -44,7 +45,7 @@ export class RaceSim {
     this.world.timestep = DT;
   }
 
-  addCar(id: number, specId: string, slot: number): SimCar {
+  addCar(id: number, specId: string, slot: number, up: Upgrades = STOCK): SimCar {
     const spec = getCar(specId);
     const body = this.world.createRigidBody(
       RAPIER.RigidBodyDesc.dynamic().setCanSleep(false).setCcdEnabled(true).setAngularDamping(0.25)
@@ -56,7 +57,7 @@ export class RaceSim {
         .setTranslation(0, 0.2, (BODY.front - BODY.rear) / 2 - BODY.comZ).setDensity(0).setFriction(0.12).setRestitution(0.18),
       body,
     );
-    const car = new SimCar(id, body, specId);
+    const car = new SimCar(id, body, specId, up);
     this.place(car, slot);
     this.cars.push(car);
     return car;
@@ -79,7 +80,7 @@ export class RaceSim {
     const { pos, rot, fwd } = this.track.pose(car.progress.s, 0, BODY.comHeight + 0.1);
     car.body.setTranslation(pos, true); car.body.setRotation(rot, true);
     car.body.setLinvel(vec(fwd.x * 12, fwd.y * 12, fwd.z * 12), true); car.body.setAngvel(vec(), true);
-    Object.assign(car.state, { drift: 0, slide: 0, gear: 1, steer: 0, air: 0, hint: -1, boosting: 0 });
+    Object.assign(car.state, { drift: 0, slide: 0, gear: 1, steer: 0, air: 0, hint: -1, boosting: 0, surge: 0 });
     car.progress.stuck = 0; car.progress.cooldown = 2;
   }
 
@@ -133,10 +134,24 @@ export class RaceSim {
       if (!pr.finish) pr.next = (pr.next + 1) % CHECKPOINTS;
     }
     pr.s = s;
+    if (!locked) this.useItems(c, s);
     const up = rotate(c.body.rotation(), vec(0, 1, 0));
     const lost = Math.abs(c.tel.lateral) > track.wall[i] + 4 || p.y < track.py[i] - 6 || !Number.isFinite(p.x);
     pr.stuck = up.y < 0.35 ? pr.stuck + DT : 0;
     if (lost || pr.stuck > 1.6) this.recover(c);
+  }
+
+  private useItems(c: SimCar, s: number) {
+    const L = this.track.length, st = c.state, reach = 2.2 + Math.abs(c.tel.speed) * DT;
+    let held = false;
+    for (const it of this.track.items) {
+      let d = Math.abs(s - it.s); if (d > L / 2) d = L - d;
+      if (it.group === st.item) { held ||= d < 60; continue; }
+      if (d > reach || it.kind === 'ramp' || Math.abs(c.tel.lateral - it.lat) > (it.kind === 'pad' ? 2.5 : 2)) continue;
+      if (it.kind === 'pad') { if (st.air > 0.05) continue; st.surge = SURGE_TIME; } else st.nitro = Math.min(1, st.nitro + CANISTER);
+      st.item = it.group; held = true;
+    }
+    if (!held) st.item = -1;
   }
 
   /** Total metres raced; the basis for positions. Cars still behind the first line count as negative. */
@@ -161,7 +176,7 @@ export class RaceSim {
     const p = c.body.translation(), q = c.body.rotation(), v = c.body.linvel(), w = c.body.angvel(), s = c.state, g = c.progress;
     out.set([p.x, p.y, p.z, q.x, q.y, q.z, q.w, v.x, v.y, v.z, w.x, w.y, w.z,
       s.steer, s.gear, s.shift, s.rpm, s.nitro, s.boosting, s.drift, s.slide, s.air, s.draft,
-      g.lap, g.next, g.finish, g.stuck, g.cooldown], o);
+      g.lap, g.next, g.finish, g.stuck, g.cooldown, s.surge, s.item], o);
   }
   load(c: SimCar, a: ArrayLike<number>, o = 0) {
     const ql = Math.hypot(a[o + 3], a[o + 4], a[o + 5], a[o + 6]) || 1;
@@ -171,7 +186,7 @@ export class RaceSim {
     c.body.setAngvel(vec(a[o + 10], a[o + 11], a[o + 12]), true);
     Object.assign(c.state, {
       steer: a[o + 13], gear: a[o + 14], shift: a[o + 15], rpm: a[o + 16], nitro: a[o + 17], boosting: a[o + 18],
-      drift: a[o + 19], slide: a[o + 20], air: a[o + 21], draft: a[o + 22],
+      drift: a[o + 19], slide: a[o + 20], air: a[o + 21], draft: a[o + 22], surge: a[o + 28], item: a[o + 29],
     });
     Object.assign(c.progress, { lap: a[o + 23], next: a[o + 24], finish: a[o + 25], stuck: a[o + 26], cooldown: a[o + 27] });
   }

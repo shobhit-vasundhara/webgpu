@@ -32,10 +32,10 @@ export class LocalSession implements Session {
   /** Lets the benchmark drive the player's car. */
   autopilot?: AiDriver;
 
-  constructor(trackId: string, me: { name: string; car: string; paint: string }, rivals: number, difficulty: number) {
+  constructor(trackId: string, me: { name: string; car: string; paint: string }, rivals: number, difficulty: number, laps?: number) {
     const track = getTrack(trackId), line = new RacingLine(track);
-    this.sim = new RaceSim(track, track.def.laps);
-    this.sim.startTick = COUNTDOWN_TICKS + 60;
+    this.sim = new RaceSim(track, laps ?? track.def.laps);
+    this.sim.startTick = COUNTDOWN_TICKS + 120;
     const add = (r: Racer, slot: number) => { this.racers.push(r); return this.sim.addCar(r.id, r.car, slot); };
     const mine = add({ id: 0, ...me, human: true }, rivals);
     this.autopilot = new AiDriver(mine, line, 1);

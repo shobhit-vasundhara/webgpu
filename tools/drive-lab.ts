@@ -17,13 +17,13 @@ for (const spec of CARS) {
   const reset = () => { sim.place(c, 0); run(60, {}); };
   run(60, {});
   const marks: Record<string, string> = {};
-  run(1500, { throttle: 1 }, (t) => { for (const k of [100, 200, 300]) if (c.tel.speed * 3.6 >= k) marks[k] ??= (t / 60).toFixed(2); });
+  run(1500, { throttle: 1 }, (t) => { for (const k of [100, 150, 200]) if (c.tel.speed * 3.6 >= k) marks[k] ??= (t / 60).toFixed(2); });
   const top = c.tel.speed * 3.6; c.state.nitro = 1; run(190, { throttle: 1, flags: F_NITRO }); const ntop = c.tel.speed * 3.6;
   reset(); run(500, { throttle: 1 });
   while (c.tel.speed > 27.78) run(1, { brake: 1 });
   let d = 0; while (c.tel.speed > 0.5) { run(1, { brake: 1 }); d += c.tel.speed / 60; }
   const corner: string[] = [];
-  for (const v of [15, 30, 50, 70]) {
+  for (const v of [15, 30, 50]) {
     reset(); while (c.tel.speed < v) run(1, { throttle: 1 });
     run(150, { throttle: 0.6, steer: 1 }); const w = c.body.angvel().y, p = c.body.linvel(), sp = Math.hypot(p.x, p.z);
     corner.push(`${v}->${sp.toFixed(0)}m/s R${(sp / w).toFixed(0)} ${(sp * w / 9.81).toFixed(1)}g b${(c.tel.slipAngle * 57.3).toFixed(0)}`);
@@ -32,7 +32,7 @@ for (const spec of CARS) {
   const dr: string[] = [`start ${(c.tel.speed * 3.6) | 0}`];
   for (const steer of [1, 0.3, 1]) { run(60, { throttle: 1, steer }); const p = c.body.linvel(), sp = Math.hypot(p.x, p.z); dr.push(`s${steer} ${(sp * 3.6) | 0}km/h b${(c.tel.slipAngle * 57.3) | 0} R${(sp / c.body.angvel().y) | 0} d${c.state.drift}`); }
   run(45, { throttle: 1, steer: -1 }); run(50, { throttle: 1 });
-  console.log(`${spec.name}: 0-100/200/300 ${marks[100]}/${marks[200]}/${marks[300]}s top ${top | 0} nitro ${ntop | 0} 100-0 ${d.toFixed(0)}m\n  grip ${corner.join(' | ')}\n  drift ${dr.join(' | ')} | exit b${(c.tel.slipAngle * 57.3).toFixed(1)} yaw ${c.body.angvel().y.toFixed(2)} ${(c.tel.speed * 3.6) | 0}km/h d${c.state.drift}`);
+  console.log(`${spec.name}: 0-100/150/200 ${marks[100]}/${marks[150]}/${marks[200]}s top ${top | 0} nitro ${ntop | 0} 100-0 ${d.toFixed(0)}m\n  grip ${corner.join(' | ')}\n  drift ${dr.join(' | ')} | exit b${(c.tel.slipAngle * 57.3).toFixed(1)} yaw ${c.body.angvel().y.toFixed(2)} ${(c.tel.speed * 3.6) | 0}km/h d${c.state.drift}`);
 }
 for (const id of Object.keys(TRACKS)) {
   const track = getTrack(id);

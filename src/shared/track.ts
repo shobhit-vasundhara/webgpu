@@ -1,4 +1,5 @@
 import { CHECKPOINTS } from './constants';
+import { buildItems, RAMP, type Item } from './items';
 import { clamp, lerp, lookRotation, normalize, vec, cross, type Quat, type Vec3 } from './math';
 
 export type TrackTheme = 'coast' | 'city' | 'mountain';
@@ -41,6 +42,9 @@ export class Track {
   readonly bank: Float64Array; // height gain per metre toward the left
   readonly curvature: Float64Array; // + turns left
   readonly wall: Float64Array; // barrier distance from centre, both sides
+
+  readonly items: Item[];
+  private ramps: Item[] = []; private rampAt: Int8Array; // ramp number per sample, -1 for none
 
   constructor(readonly def: TrackDef) {
     const dense = sampleCatmullRom(def.points, 60);
@@ -87,6 +91,8 @@ export class Track {
       this.wall[i] = def.halfWidth + (k === 'bridge' || k === 'tunnel' || k === 'narrow' ? 0.9 : def.shoulder);
     }
     smoothLoop(this.bank, 60); smoothLoop(this.wall, 30);
+    this.items = buildItems(this); this.ramps = this.items.filter((i) => i.kind === 'ramp'); this.rampAt = new Int8Array(n).fill(-1);
+    this.ramps.forEach((r, k) => { for (let i = Math.floor(r.s / this.step); i * this.step < r.s + RAMP.length; i++) this.rampAt[i % n] = k; });
   }
 
   kindAt(f: number): Section['kind'] | undefined {
@@ -126,9 +132,14 @@ export class Track {
     // Cubic elevation: continuous slope, so crests do not kick the suspension.
     const a = py[h], b = py[i], c = py[j], d = py[k];
     const y = b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)));
-    const slope = lerp((c - a) / 2, (d - b) / 2, t) / this.step;
+    let slope = lerp((c - a) / 2, (d - b) / 2, t) / this.step;
     const bank = lerp(this.bank[i], this.bank[j], t);
     out.height = y + lat * bank;
+    if (this.rampAt[i] >= 0) {
+      // Kicker: rises with a parabola and ends in a lip.
+      const r = this.ramps[this.rampAt[i]], u = ((i + t) * this.step - r.s) / RAMP.length, e = clamp((RAMP.half + 0.6 - Math.abs(lat - r.lat)) / 0.6, 0, 1);
+      if (u > 0 && u < 1 && e > 0) { out.height += RAMP.height * u * u * e; slope += ((2 * RAMP.height * u) / RAMP.length) * e; }
+    }
     // Normal of the plane spanned by forward (slope) and left (bank); forward = (az*-1, ax) rotated.
     const fx = -az, fz = ax;
     const nx = -slope * fx - bank * ax, nz = -slope * fz - bank * az, nl = Math.hypot(nx, 1, nz);

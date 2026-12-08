@@ -11,6 +11,8 @@ export class InputSystem {
   onPad?: (b: PadButton) => void;
   onPadChange?: (name: string | null) => void;
   padName: string | null = null;
+  /** Buttons held on the on-screen controls; null until they are used. Throttle is automatic. */
+  touch: Set<string> | null = null;
   private down = new Set<string>(); private pad = false; private prev: boolean[] = [];
 
   constructor(private settings: Settings) {
@@ -59,6 +61,10 @@ export class InputSystem {
           flags: (b(0) || b(5) ? F_HANDBRAKE : 0) | (b(1) || b(4) ? F_NITRO : 0) | (b(8) ? F_RECOVER : 0),
         });
       }
+    }
+    if (this.touch) {
+      const b = (k: string) => this.touch!.has(k);
+      return quantize({ throttle: b('brake') ? 0 : 1, brake: b('brake') ? 1 : 0, steer: (b('left') ? 0.85 : 0) - (b('right') ? 0.85 : 0), flags: (b('drift') ? F_HANDBRAKE : 0) | (b('nitro') ? F_NITRO : 0) });
     }
     this.lookBack = this.key('lookBack');
     return quantize({

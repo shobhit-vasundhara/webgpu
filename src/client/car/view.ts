@@ -46,7 +46,7 @@ export class CarView {
       this.comp[i] = damp(this.comp[i], tel.contact[i] ? tel.compression[i] : -0.09, 40, dt);
     }
     this.steer = damp(this.steer, tel.steerAngle, 22, dt);
-    this.boost = damp(this.boost, state.boosting, state.boosting ? 14 : 8, dt);
+    this.boost = damp(this.boost, state.boosting || state.surge > 0 ? 1 : 0, state.boosting || state.surge > 0 ? 14 : 8, dt);
     this.brake = damp(this.brake, tel.brake > 0.08 ? 1 : 0, 30, dt);
     this.model.sky.value = damp(this.model.sky.value, Math.max(0.12, world.sky[Math.max(0, state.hint)]), 10, dt);
     this.model.travel.value = Math.max(0, state.hint) * world.track.step + (this.pos.x - world.track.px[Math.max(0, state.hint)]) * world.track.tx[Math.max(0, state.hint)] + (this.pos.z - world.track.pz[Math.max(0, state.hint)]) * world.track.tz[Math.max(0, state.hint)];

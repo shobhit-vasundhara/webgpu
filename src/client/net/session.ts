@@ -1,4 +1,5 @@
 import type { Room } from '@colyseus/sdk';
+import { ROOM_TUNE } from '../../shared/cars';
 import { DT } from '../../shared/constants';
 import { NEUTRAL, type DriverInput } from '../../shared/input';
 import { clamp } from '../../shared/math';
@@ -26,7 +27,7 @@ export class NetSession implements Session {
     this.localId = s.players.get(room.sessionId)!.slot;
     players.forEach(([, p], i) => {
       this.racers.push({ id: p.slot, name: p.name, car: p.car, paint: p.paint, human: true });
-      this.sim.addCar(p.slot, p.car, i); this.offsets.set(p.slot, { x: 0, y: 0, z: 0 });
+      this.sim.addCar(p.slot, p.car, i, ROOM_TUNE); this.offsets.set(p.slot, { x: 0, y: 0, z: 0 });
     });
     this.off = room.onMessage(MSG_SNAPSHOT, (b: Uint8Array) => {
       const snap = decodeSnapshot(b);

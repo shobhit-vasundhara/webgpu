@@ -18,7 +18,7 @@ export function buildStructures(track: Track, sky: Float32Array, hf: Heightfield
   const steel = new THREE.MeshStandardNodeMaterial({ color: 0x9aa0a4, metalness: 0.85, roughness: 0.42, side: THREE.DoubleSide });
   steel.aoNode = attribute('sky', 'float') as any;
   steel.roughnessNode = mx_noise_float(positionWorld.mul(1.7)).mul(0.14).add(0.45);
-  const conc = concreteMaterial(concrete), kind = (i: number) => track.kindAt(i / n);
+  const conc = concreteMaterial(concrete, false, track.def.theme === 'city' ? 0.22 : 0), kind = (i: number) => track.kindAt(i / n);
 
   const barrier = (i: number, side: number): Kind => {
     const k = kind(i);
@@ -139,7 +139,7 @@ export function boxUv(g: THREE.BufferGeometry) {
   return g;
 }
 
-function concreteMaterial(t: PbrSet, lining = false) {
+function concreteMaterial(t: PbrSet, lining = false, lamps = 0) {
   const m = new THREE.MeshStandardNodeMaterial({ metalness: 0 });
   const uvw = (attribute('uv', 'vec2') as any).mul(0.28), sky: any = attribute('sky', 'float'), r: any = attribute('road', 'vec2');
   const grime = mx_noise_float(positionWorld.mul(vec3(0.5, 0.16, 0.5))).mul(0.5).add(0.5);
@@ -156,7 +156,7 @@ function concreteMaterial(t: PbrSet, lining = false) {
   m.roughnessNode = lining ? float(0.55) : texture(t.arm, uvw).g;
   m.normalNode = normalMap(texture(t.nor, uvw), vec2(lining ? 0.3 : 0.8));
   m.aoNode = sky;
-  m.emissiveNode = c.mul(vec3(1.0, 0.72, 0.42)).mul(tunnelLight(r.x, sky)).mul(lining ? 1.7 : 0);
+  m.emissiveNode = c.mul(vec3(1.0, 0.72, 0.42)).mul(tunnelLight(r.x, sky)).mul(lining ? 1.7 : 0).add(c.mul(vec3(1, 0.78, 0.58)).mul(lamps));
   return m;
 }
 
@@ -219,9 +219,10 @@ function gantry(track: Track) {
   const c = cv.getContext('2d')!;
   c.fillStyle = '#0b0d10'; c.fillRect(0, 0, 2048, 192);
   c.fillStyle = '#ff5a1f'; for (let i = 0; i < 9; i++) { c.beginPath(); c.moveTo(40 + i * 34, 192); c.lineTo(90 + i * 34, 0); c.lineTo(106 + i * 34, 0); c.lineTo(56 + i * 34, 192); c.fill(); c.beginPath(); c.moveTo(1660 + i * 34, 192); c.lineTo(1710 + i * 34, 0); c.lineTo(1726 + i * 34, 0); c.lineTo(1676 + i * 34, 192); c.fill(); }
-  c.fillStyle = '#fff'; c.font = 'italic 800 128px "Saira", "Arial Narrow", sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(track.def.name.toUpperCase(), 1024, 102);
+  c.fillStyle = '#fff'; c.font = '800 128px "Saira Variable", "Arial Narrow", sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(track.def.name.toUpperCase(), 1024, 102);
   const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
   const bm = new THREE.MeshStandardNodeMaterial({ map: t, roughness: 0.6, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: 0.35 });
+  bm.addEventListener('dispose', () => t.dispose());
   for (const s of [1, -1]) {
     const b = new THREE.Mesh(new THREE.PlaneGeometry(w * 2 - 0.6, 1.5), bm); b.position.set(0, H + 0.8, s * 0.6); if (s < 0) b.rotation.y = Math.PI; b.castShadow = s > 0; g.add(b);
   }

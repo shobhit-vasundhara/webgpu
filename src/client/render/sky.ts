@@ -2,7 +2,7 @@ import * as THREE from 'three/webgpu';
 import { texture, positionWorld, cameraPosition, vec2, vec3, float, atan, asin, mix, smoothstep, pow } from 'three/tsl';
 import type { Assets, SkyMeta } from './assets';
 
-export interface SkyOptions { id: string; azimuth: number; gain: number; ground: number; haze: number; hazeAmount: number; max?: number }
+export interface SkyOptions { id: string; azimuth: number; gain: number; ground: number; haze: number; hazeAmount: number; hazeTop?: number; max?: number }
 export interface Sky { mesh: THREE.Mesh; env: THREE.Texture; sunDir: THREE.Vector3; dispose(): void }
 
 /** Photographic sky stored as tone-compressed 8-bit, decoded to HDR in the shader. Also the source of image-based light. */
@@ -19,7 +19,7 @@ export async function createSky(renderer: THREE.WebGPURenderer, assets: Assets, 
     const e = texture(tex, (vec2 as any)(u, float(1).sub(v.div(meta.rows)))).level(float(0)).rgb;
     const p: any = pow(e, vec3(2.2));
     const hdr = p.div(float(1.004).sub(p)).min(float(o.max ?? (envOnly ? 14 : 40))).mul(o.gain);
-    const hazed = mix(hdr, vec3(...new THREE.Color(o.haze).toArray()), smoothstep(0.16, 0.0, dir.y).mul(o.hazeAmount));
+    const hazed = mix(hdr, vec3(...new THREE.Color(o.haze).toArray()), smoothstep(o.hazeTop ?? 0.16, 0.0, dir.y).mul(o.hazeAmount));
     const m = new THREE.MeshBasicNodeMaterial({ side: THREE.BackSide, depthWrite: false, fog: false });
     m.colorNode = envOnly ? mix(vec3(...new THREE.Color(o.ground).toArray()), hazed, smoothstep(-0.04, 0.015, dir.y)) : hazed;
     return m;

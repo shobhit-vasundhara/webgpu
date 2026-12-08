@@ -1,0 +1,157 @@
+import { CARS, getCar, PAINTS } from '../../shared/cars';
+import { MAX_PLAYERS } from '../../shared/constants';
+import type { PlayerState, RoomState } from '../../shared/protocol';
+import { getTrack, TRACKS } from '../../shared/tracks';
+import type { App } from '../app';
+import { brief, CAR_STARS, EVENTS, eventOpen, goalText, nextEvent, totalStars, unlocked, type CareerEvent } from '../game/career';
+import { DEFAULT_KEYS, type Action, type Settings } from '../game/settings';
+import { clock, h, ordinal, outline, svg } from './dom';
+
+const back = (app: App, to: () => void) => h('button.back', { onclick: () => { app.audio.ui('back'); to(); } }, 'Back');
+const head = (t: string, sub?: string) => h('header', {}, h('h1', {}, t), sub && h('p', {}, sub));
+const trackMap = (id: string) => { const t = getTrack(id); return svg('svg', { viewBox: '-6 -6 112 112', class: 'shape' }, svg('path', { d: outline(t.px, t.pz).path })) as unknown as HTMLElement; };
+const segmented = <T extends string | number>(items: [T, string][], value: T, set: (v: T) => void) => h('div.seg', { role: 'group' }, items.map(([v, label]) => h(v === value ? 'button.on' : 'button', { ariaPressed: String(v === value), onclick: (e: Event) => { for (const b of (e.currentTarget as HTMLElement).parentElement!.children) { b.classList.toggle('on', b === e.currentTarget); b.setAttribute('aria-pressed', String(b === e.currentTarget)); } set(v); } }, label)));
+
+const starRow = (n: number) => h('span.stars', { ariaLabel: `${n} of 3 stars` }, [0, 1, 2].map((i) => h(i < n ? 'i.on' : 'i', {}, '★')));
+
+export function menu(app: App) {
+  const next = nextEvent(app.settings);
+  const item = (label: string, note: string, go: () => void, cls = '') => h('button.item' + cls, { onclick: go }, h('b', {}, label), h('span', {}, note));
+  return h('section.menu', {}, h('div.logo', {}, h('b', {}, 'Apex'), h('b', {}, 'Horizon')), h('nav', {},
+    item(app.settings.races ? 'Continue' : 'Start racing', `${next.name}. ${brief(next)}`, () => void app.continueCareer(), '.first'), item('Play with friends', 'Open a room and share the link', () => app.go('online')), item('Career', `${totalStars(app.settings)} of ${EVENTS.length * 3} stars`, () => app.go('career')), item('Quick race', 'Any track, your rules', () => app.go('solo')), item('Tracks', 'Maps, jumps and boosts', () => app.go('tracks')),
+    item('Garage', getCar(app.settings.car).name, () => app.go('garage')),
+    item('Profile', app.settings.name, () => app.go('profile')), item('Settings', 'Graphics, sound, controls', () => app.go('settings'))));
+}
+
+export function solo(app: App) {
+  const track = trackPicker(app, app.track, (id) => app.setTrack(id));
+  return h('section.panel', {}, back(app, () => app.go('menu')), head('Quick race'), track,
+    h('label.row', {}, 'Rivals', segmented([[0, 'None'], [3, '3'], [5, '5'], [7, '7']], app.rivals, (v) => { app.rivals = v; })),
+    h('label.row', {}, 'Difficulty', segmented([[0.35, 'Relaxed'], [0.75, 'Skilled'], [1.05, 'Expert']], app.difficulty, (v) => { app.difficulty = v; })),
+    h('button.primary', { onclick: () => app.startQuick() }, 'Start race'));
+}
+const MODE = { race: 'Race', time: 'Time attack', drift: 'Drift' };
+export function career(app: App) {
+  const s = app.settings;
+  return h('section.panel.career', {}, back(app, () => app.go('menu')), head('Career', `${totalStars(s)} of ${EVENTS.length * 3} stars. Earn one to open the next event.`), h('ol', {}, EVENTS.map((e, i) => h('li', {}, h(nextEvent(s) === e ? 'button.next' : 'button', { disabled: !eventOpen(s, i), onclick: () => void app.startEvent(e) }, trackMap(e.track), h('div', {}, h('b', {}, e.name), h('span', {}, `${MODE[e.mode]}, ${TRACKS[e.track].name}`), h('span', {}, eventOpen(s, i) ? brief(e) : 'Locked')), starRow(s.stars[e.id] ?? 0))))));
+}
+export function award(e: CareerEvent, stars: number, value: number, unlock: string) {
+  return h('div.award', {}, starRow(stars), h('div', {}, h('b', {}, e.mode === 'drift' ? `${Math.round(value).toLocaleString('en')} drift points` : stars ? `${e.name} complete` : `${e.name}: not yet`), h('span', {}, `Goals: ${[0, 1, 2].map((i) => goalText(e, i)).join(', ')}`), unlock && h('strong', {}, `${unlock} unlocked`)));
+}
+
+/** Large annotated map with an elevation profile, over a live flight around the circuit. */
+export function tracks(app: App) {
+  const el = h('section.panel.atlas');
+  const draw = () => {
+    const t = getTrack(app.track), m = outline(t.px, t.pz), pin = (x: number, y: number, cls: string, r = 2.1) => svg('circle', { cx: x, cy: y, r, class: cls }), map = svg('svg', { viewBox: '-8 -8 116 116', class: 'bigmap' }, svg('path', { d: m.path, class: 'road' }), svg('path', { d: m.path, class: 'line' })), count = (k: string) => new Set(t.items.filter((i) => i.kind === k).map((i) => i.group)).size;
+    for (const sec of t.def.sections) if (sec.kind === 'tunnel' || sec.kind === 'bridge') { let d = ''; for (let f = sec.from; f <= sec.to; f += 0.004) { const p = t.pose(f * t.length).pos, [x, y] = m.at(p.x, p.z); d += `${d ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`; } map.append(svg('path', { d, class: sec.kind })); }
+    for (const i of t.items) if (i.kind !== 'nitro' || i.lat === 0) { const p = t.pose(i.s).pos, [x, y] = m.at(p.x, p.z); map.append(pin(x, y, i.kind, i.kind === 'nitro' ? 1.2 : 2.1)); }
+    const p0 = t.pose(0), [sx, sy] = m.at(p0.pos.x, p0.pos.z), a = (Math.atan2(-p0.fwd.z, -p0.fwd.x) * 180) / Math.PI; map.append(svg('path', { d: 'M-2.5 -4L5 0L-2.5 4Z', class: 'start', transform: `translate(${sx} ${sy}) rotate(${a})` }));
+    const me = pin(0, 0, 'me', 2.8); map.append(me); const move = () => { if (!me.isConnected && started) return; started ||= me.isConnected; const p = t.pose(app.flown * t.length).pos, [x, y] = m.at(p.x, p.z); me.setAttribute('transform', `translate(${x} ${y})`); requestAnimationFrame(move); }; let started = false;
+    let lo = Infinity, hi = -Infinity; for (const y of t.py) { lo = Math.min(lo, y); hi = Math.max(hi, y); } let d = 'M0 30'; for (let i = 0; i < t.count; i += 6) d += `L${((i / t.count) * 200).toFixed(1)} ${(28 - ((t.py[i] - lo) / Math.max(20, hi - lo)) * 24).toFixed(1)}`;
+    el.replaceChildren(back(app, () => app.go('menu')), head(t.def.name, t.def.subtitle), h('div.cars', {}, Object.values(TRACKS).map((x) => h(x.id === t.def.id ? 'button.on' : 'button', { onclick: () => void app.setTrack(x.id).then(() => { draw(); }) }, x.name))), map as unknown as HTMLElement,
+      h('ul.legend', {}, h('li.start', {}, 'Start, race direction'), h('li.pad', {}, `${count('pad')} boost pads`), h('li.ramp', {}, `${count('ramp')} jumps`), h('li.nitro', {}, `${count('nitro')} nitro stops`), t.def.sections.some((x) => x.kind === 'tunnel') && h('li.tunnel', {}, 'Tunnel'), t.def.sections.some((x) => x.kind === 'bridge') && h('li.bridge', {}, 'Bridge')),
+      hi - lo > 3 ? h('div.profile', {}, svg('svg', { viewBox: '0 0 200 30', preserveAspectRatio: 'none' }, svg('path', { d: d + 'L200 30Z' })) as unknown as HTMLElement, h('span', {}, `${(t.length / 1000).toFixed(1)} km lap, ${Math.round(hi - lo)} m of climb`)) : h('p.hint', {}, `${(t.length / 1000).toFixed(1)} km lap, flat`), h('button.primary', { onclick: () => app.startQuick() }, 'Race here'));
+    requestAnimationFrame(move);
+  };
+  draw(); return el;
+}
+
+const nameField = (app: App) => h('label.row', {}, 'Your name', h('input', { value: app.settings.name, maxLength: 16, oninput: (e: Event) => { app.settings.name = (e.target as HTMLInputElement).value.trim() || app.settings.name; app.save(); } }));
+const paintRow = (app: App, after: () => void) => h('div.paints', {}, PAINTS.map((p) => h(p.id === app.settings.paint ? 'button.on' : 'button', { title: p.name, ariaLabel: `${p.name} paint`, style: `--c:#${p.color.toString(16).padStart(6, '0')}`, onclick: () => { app.settings.paint = p.id; app.saveCar(); after(); } })));
+/** First visit: a name, a colour, how much help, then straight onto the road. */
+export function welcome(app: App) {
+  const el = h('section.panel.welcome'), s = app.settings;
+  const draw = () => el.replaceChildren(h('div.logo', {}, h('b', {}, 'Apex'), h('b', {}, 'Horizon')), h('p.lead', {}, 'Win races, hit the jumps, collect stars, unlock faster cars.'), nameField(app), h('label', {}, 'Pick your colour'), paintRow(app, draw),
+    h('label', {}, 'Driving'), segmented([['full', 'Easy'], ['brake', 'Normal'], ['off', 'Pro']], s.assist, (v) => { s.assist = v; app.save(); }),
+    h('button.primary', { onclick: () => void app.continueCareer() }, 'Start first race'), h('div.actions', {}, h('button.ghost', { onclick: () => { s.onboarded = true; app.save(); app.go('online'); } }, 'Play with friends'), h('button.ghost', { onclick: () => { s.onboarded = true; app.save(); app.go('menu'); } }, 'Skip to menu')));
+  draw(); return el;
+}
+function trackPicker(app: App, value: string, set?: (id: string) => void) {
+  return h('div.tracks', {}, Object.values(TRACKS).map((t) => h(t.id === value ? 'button.track.on' : 'button.track', { disabled: !set, onclick: (e: Event) => { for (const b of (e.currentTarget as HTMLElement).parentElement!.children) b.classList.toggle('on', b === e.currentTarget); set?.(t.id); } },
+    trackMap(t.id), h('b', {}, t.name), h('span', {}, t.subtitle), h('span', {}, `${(getTrack(t.id).length / 1000).toFixed(1)} km, ${t.laps} laps${app.settings.best[t.id] ? `. Best ${clock(app.settings.best[t.id])}` : ''}`))));
+}
+
+export function online(app: App, code = '') {
+  const input = h<HTMLInputElement>('input.code', { maxLength: 5, placeholder: 'CODE', value: code, autocomplete: 'off', spellcheck: false, ariaLabel: 'Room code' }), err = h('p.error', { role: 'alert' });
+  input.oninput = () => { input.value = input.value.toUpperCase().replace(/[^A-Z0-9]/g, ''); };
+  const run = async (b: HTMLButtonElement, f: () => Promise<string | void>) => { b.disabled = true; err.textContent = ''; err.textContent = (await f()) ?? ''; b.disabled = false; };
+  const joinBtn = h<HTMLButtonElement>('button.primary', { type: 'submit' }, 'Join room');
+  const host = h('button.primary.big', { onclick: (e: Event) => void run(e.currentTarget as HTMLButtonElement, () => app.createRoom()) }, 'Create room'), form = h('form.join', { onsubmit: (e: Event) => { e.preventDefault(); if (input.value.length === 5) void run(joinBtn, () => app.joinRoom(input.value)); else err.textContent = 'Room codes have five characters.'; } }, h('label', {}, code ? 'Room code' : 'Or join with a code'), h('div', {}, input, joinBtn));
+  // Arriving by invite link: joining is the only thing to do.
+  return h('section.panel.online', {}, back(app, () => app.go('menu')), head(code ? 'You are invited' : 'Play with friends', code ? 'Check your name, then join the room.' : 'Up to 8 drivers. Friends open your link in a browser, nothing to install.'), nameField(app), code ? form : host, code ? null : form, err);
+}
+
+export class LobbyScreen {
+  readonly el = h('section.panel.lobby'); private notice = h('p.error', { role: 'alert' }); private last = '';
+  constructor(private app: App, private me: string, private code: string) {}
+  say(t: string) { this.notice.textContent = t; }
+  render(s: RoomState) {
+    const list = ([...s.players.entries()] as [string, PlayerState][]).sort((a, b) => a[1].slot - b[1].slot), mine = s.players.get(this.me) as PlayerState | undefined, host = s.host === this.me;
+    // Re-render only on change, so focus and hover survive the patch stream.
+    const sig = JSON.stringify([s.host, s.track, this.app.lan[0], list.map(([id, p]) => [id, p.name, p.car, p.paint, p.ready, p.connected, Math.round(p.ping / 10)])]); if (sig === this.last || !mine) return; this.last = sig;
+    const home = /^(localhost|127\.)/.test(location.hostname) && this.app.lan.length > 0;
+    const focus = [...this.el.querySelectorAll('button')].indexOf(document.activeElement as HTMLButtonElement), link = `${home ? `http://${this.app.lan[0]}${location.port ? `:${location.port}` : ''}` : location.origin}/?room=${this.code}`;
+    const waiting = list.filter(([id, p]) => p.connected && !p.ready && id !== s.host).length, few = list.filter(([, p]) => p.connected).length < 2;
+    this.notice.textContent = '';
+    const copy = h('button.ghost', { onclick: async () => { try { if (navigator.share && matchMedia('(pointer:coarse)').matches) await navigator.share({ title: 'Apex Horizon', url: link }); else { await navigator.clipboard.writeText(link); copy.textContent = 'Link copied'; } } catch { this.say(link); } } }, 'Copy invite link');
+    this.el.replaceChildren(h('button.back', { onclick: () => this.app.leaveRoom() }, 'Leave room'),
+      h('div.codebar', {}, h('div', {}, h('label', {}, 'Room code'), h('strong', {}, this.code)), copy), h('p.hint.link', {}, link, home && h('span', {}, ' works for friends on your Wi-Fi.')), host ? trackPicker(this.app, s.track, (id) => this.app.lobby.room?.send('track', id)) : trackPicker(this.app, s.track),
+      h('div.grid-head', {}, h('label', {}, `Drivers ${list.length}/${MAX_PLAYERS}`)),
+      h('ul.drivers', {}, list.map(([id, p]) => h('li' + (p.connected ? '' : '.off'), {}, h('i', { style: `background:#${PAINTS.find((x) => x.id === p.paint)!.color.toString(16).padStart(6, '0')}` }), h('b', {}, p.name + (id === this.me ? ' (you)' : '')), h('span', {}, getCar(p.car).name), h('span.ping', {}, p.connected ? `${Math.round(p.ping / 10) * 10} ms` : 'Reconnecting'), h(p.ready || id === s.host ? 'em.ok' : 'em', {}, id === s.host ? 'Host' : p.ready ? 'Ready' : 'Not ready'),
+        host && id !== this.me && h('button.kick', { onclick: () => this.app.lobby.room?.send('kick', id), ariaLabel: `Remove ${p.name}` }, 'Remove')))),
+      h('div.actions', {}, host ? h('button.primary', { disabled: few || waiting > 0, onclick: () => this.app.lobby.room?.send('start') }, few ? 'Waiting for friends to join' : waiting ? `Waiting for ${waiting} to ready up` : 'Start race')
+        : h(mine.ready ? 'button.ghost' : 'button.primary', { onclick: () => this.app.lobby.room?.send('ready', !mine.ready) }, mine.ready ? 'Cancel ready' : 'Ready'), h('button.ghost', { onclick: () => this.app.go('garage') }, 'Change car')), this.notice);
+    if (focus >= 0) this.el.querySelectorAll('button')[focus]?.focus();
+  }
+}
+
+export function garage(app: App) {
+  const s = app.settings, el = h('section.panel.garage');
+  const draw = () => {
+    const car = getCar(s.car), bar = (l: string, v: number) => h('div.stat', {}, h('span', {}, l), h('div', {}, h('i', { style: `transform:scaleX(${v})` })));
+    const change = () => { app.saveCar(); draw(); };
+    el.replaceChildren(back(app, () => app.go(app.lobby.room ? 'lobby' : 'menu')), head(car.name, car.tagline),
+      h('div.cars', {}, CARS.map((c) => { const ok = !!app.lobby.room || unlocked(s, c.id); return h(c === car ? 'button.on' : 'button', { disabled: !ok, onclick: () => { s.car = c.id; change(); } }, c.name, !ok && h('small', {}, ` ${CAR_STARS[c.id]}★`)); })),
+      bar('Top speed', car.stats.speed), bar('Acceleration', car.stats.acceleration), bar('Handling', car.stats.handling), bar('Drift', car.stats.drift), bar('Nitro', car.stats.nitro),
+      h('dl', {}, h('dt', {}, 'Mass'), h('dd', {}, `${car.mass} kg`), h('dt', {}, 'Torque'), h('dd', {}, `${car.torque} Nm`), h('dt', {}, 'Drive'), h('dd', {}, car.driveFront > 0.2 ? `AWD ${Math.round(car.driveFront * 100)}/${Math.round(100 - car.driveFront * 100)}` : 'Rear-biased')),
+      h('div.paints', {}, PAINTS.map((p) => h(p.id === s.paint ? 'button.on' : 'button', { title: p.name, ariaLabel: `${p.name} paint`, style: `--c:#${p.color.toString(16).padStart(6, '0')}`, onclick: () => { s.paint = p.id; change(); } }))), h('p.hint', {}, 'Drag to look around the car.'));
+  };
+  draw(); return el;
+}
+
+export function profile(app: App) {
+  const s = app.settings, best = Object.values(TRACKS).map((t) => h('tr', {}, h('td', {}, t.name), h('td', {}, clock(s.best[t.id] ?? 0))));
+  return h('section.panel', {}, back(app, () => app.go('menu')), head('Profile'), h('label.row', {}, 'Driver name', h('input', { value: s.name, maxLength: 16, onchange: (e: Event) => { s.name = (e.target as HTMLInputElement).value.trim() || s.name; app.save(); } })),
+    h('div.nums', {}, h('div', {}, h('b', {}, String(s.races)), h('span', {}, 'Races')), h('div', {}, h('b', {}, String(s.wins)), h('span', {}, 'Wins'))), h('table', {}, h('caption', {}, 'Best laps'), h('tbody', {}, best)));
+}
+
+const ACTIONS: Record<Action, string> = { throttle: 'Accelerate', brake: 'Brake / reverse', left: 'Steer left', right: 'Steer right', handbrake: 'Handbrake / drift', nitro: 'Nitro', recover: 'Recover car', camera: 'Change camera', lookBack: 'Look back' };
+const keyName = (k: string) => k.replace(/^Key|^Digit/, '').replace('Arrow', '').replace(/(Left|Right)$/, (m) => (k.startsWith('Arrow') ? m : ` ${m[0]}`)).trim();
+export function settings(app: App, close: () => void) {
+  const s = app.settings, el = h('section.panel.settings'); let tab = 'Graphics';
+  const num = (k: keyof Settings, label: string, min: number, max: number) => h('label.row', {}, label, h('input', { type: 'range', min, max, step: 0.01, value: String(s[k]), oninput: (e: Event) => { (s as any)[k] = +(e.target as HTMLInputElement).value; app.save(); } }));
+  const draw = () => {
+    const body: HTMLElement[] = tab === 'Graphics' ? [
+      h('label.row', {}, 'Quality', segmented([['auto', 'Auto'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra']], s.quality, (v) => { s.quality = v; app.save(); app.applyQuality(); })), h('p.hint', {}, `Running on ${app.engine.backend}. Shadows and scenery density update when the next track loads.`),
+      h('label.row', {}, 'Speed blur', segmented([[1, 'On'], [0, 'Off']], +s.speedBlur, (v) => { s.speedBlur = !!v; app.save(); })), num('shake', 'Camera shake', 0, 1), h('label.row', {}, 'Speed units', segmented([['kmh', 'km/h'], ['mph', 'mph']], s.units, (v) => { s.units = v; app.save(); }))]
+      : tab === 'Sound' ? [num('master', 'Master', 0, 1), num('engine', 'Engines', 0, 1), num('effects', 'Effects', 0, 1)]
+      : tab === 'Controls' ? [h('label.row', {}, 'Driving', segmented([['full', 'Easy'], ['brake', 'Normal'], ['off', 'Pro']], s.assist, (v) => { s.assist = v; app.save(); })), ...(Object.keys(ACTIONS) as Action[]).map((a) => h('div.row', {}, ACTIONS[a], h('button.key', { onclick: (e: Event) => bind(e.currentTarget as HTMLElement, a) }, s.keys[a].map(keyName).join('  or  ')))),
+        num('keySensitivity', 'Keyboard steering', 0.5, 1), num('padSensitivity', 'Gamepad steering', 0.5, 1.5), num('deadZone', 'Stick dead zone', 0, 0.4), h('p.hint', {}, app.input.padName ? `Connected: ${app.input.padName}` : 'Gamepad: triggers drive, A drifts, B nitro, Y camera, Back recovers.'), h('button.ghost', { onclick: () => { s.keys = structuredClone(DEFAULT_KEYS); app.save(); draw(); } }, 'Reset keys')]
+      : [h('p', {}, 'Car based on “Car Concept” by Eric Chadwick, Darmstadt Graphics Group, and Unity Fan. CC BY 4.0, via Khronos glTF Sample Assets. Modified: logos removed, parts merged, levels of detail and aero parts added.'), h('p', {}, 'Skies, ground textures, plants and rocks from Poly Haven, CC0.'), h('p', {}, 'Built with three.js, Rapier and Colyseus. Typeface: Saira, SIL Open Font License.')];
+    el.replaceChildren(back(app, close), head('Settings'), h('div.tabs', { role: 'tablist' }, ['Graphics', 'Sound', 'Controls', 'Credits'].map((t) => h(t === tab ? 'button.on' : 'button', { role: 'tab', ariaSelected: String(t === tab), onclick: () => { tab = t; draw(); } }, t))), h('div.body', {}, body));
+  };
+  const bind = (b: HTMLElement, a: Action) => {
+    b.textContent = 'Press a key';
+    addEventListener('keydown', (e) => { e.preventDefault(); e.stopImmediatePropagation(); if (e.code !== 'Escape') { for (const k of Object.keys(s.keys) as Action[]) s.keys[k] = s.keys[k].filter((c) => c !== e.code); s.keys[a] = [e.code]; app.save(); } draw(); }, { once: true, capture: true });
+  };
+  draw(); return el;
+}
+
+export interface ResultRow { name: string; car: string; time: number; me: boolean }
+export function results(rows: ResultRow[], stats: [string, string][], buttons: HTMLElement[], award?: HTMLElement) {
+  const place = rows.findIndex((r) => r.me) + 1, mine = rows[place - 1], lead = rows[0]?.time;
+  return h('section.panel.results', {}, h('header', {}, h('h1', {}, mine?.time ? (place === 1 ? 'Victory' : `${ordinal(place)} place`) : 'Not classified'), h('p', {}, clock(mine?.time ?? 0))), award,
+    h('ol', {}, rows.map((r, i) => h(r.me ? 'li.me' : 'li', { style: `animation-delay:${i * 60}ms` }, h('b', {}, String(i + 1)), h('span', {}, r.name), h('span', {}, r.car), h('em', {}, r.time ? (i ? `+${(r.time - lead).toFixed(3)}` : clock(r.time)) : 'DNF')))),
+    h('dl', {}, stats.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])), h('div.actions', {}, buttons));
+}

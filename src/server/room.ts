@@ -1,5 +1,5 @@
 import { Room, matchMaker, type Client } from '@colyseus/core';
-import { CARS, PAINTS } from '../shared/cars';
+import { CARS, PAINTS, ROOM_TUNE } from '../shared/cars';
 import { COUNTDOWN_TICKS, DT, MAX_PLAYERS, SNAPSHOT_EVERY } from '../shared/constants';
 import { NEUTRAL, type DriverInput } from '../shared/input';
 import { decodeInputs, encodeSnapshot, MSG_INPUT, MSG_SNAPSHOT, PlayerState, RoomState, type CarSnapshot, type JoinOptions, type Phase } from '../shared/protocol';
@@ -7,7 +7,7 @@ import { initPhysics, RaceSim, STATE_FLOATS, type SimCar } from '../shared/sim';
 import { DEFAULT_TRACK, getTrack, TRACKS } from '../shared/tracks';
 
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O or 1/I
-const RECONNECT_SECONDS = 30, LOADING_LIMIT = 45_000, FINISH_WINDOW = 40 * 60, RACE_LIMIT = 12 * 60 * 60, IDLE_LIMIT = 20 * 60_000;
+const RECONNECT_SECONDS = 30, LOADING_LIMIT = 4 * 60_000, FINISH_WINDOW = 40 * 60, RACE_LIMIT = 12 * 60 * 60, IDLE_LIMIT = 20 * 60_000;
 const MAX_LEAD = 60; // ticks an input may lie in the future
 
 interface Driver { car: SimCar; sessionId: string; inputs: Map<number, DriverInput>; last: DriverInput; lastTick: number }
@@ -111,14 +111,14 @@ export class RaceRoom extends Room<{ state: RoomState }> {
   private startLoading(client: Client) {
     const all = [...this.state.players.entries()] as [string, PlayerState][];
     const waiting = all.filter(([id, p]) => p.connected && !p.ready && id !== this.state.host);
-    if (all.filter(([, p]) => p.connected).length < 2) return client.send('notice', 'At least two drivers are needed.');
+    if (all.filter(([, p]) => p.connected).length < 2) return client.send('notice', 'Invite at least one friend first.');
     if (waiting.length) return client.send('notice', `Waiting for ${waiting.map(([, p]) => p.name).join(', ')}.`);
     void this.lock();
     for (const [, p] of all) { p.loaded = false; p.place = 0; p.time = 0; }
     this.sim?.dispose();
     const sim = (this.sim = new RaceSim(getTrack(this.state.track), this.state.laps)); sim.autoStop = true;
     this.drivers = all.sort((a, b) => a[1].slot - b[1].slot).map(([sessionId, p], i) =>
-      ({ sessionId, car: sim.addCar(p.slot, p.car, i), inputs: new Map(), last: NEUTRAL, lastTick: 0 }));
+      ({ sessionId, car: sim.addCar(p.slot, p.car, i, ROOM_TUNE), inputs: new Map(), last: NEUTRAL, lastTick: 0 }));
     this.loadingSince = Date.now(); this.firstFinish = 0;
     this.state.startTick = 0; this.state.race++; this.state.phase = 'loading';
   }
@@ -135,7 +135,7 @@ export class RaceRoom extends Room<{ state: RoomState }> {
     }
     const sim = this.sim!;
     if (this.phase === 'loading') {
-      let wait = false; this.state.players.forEach((p: PlayerState) => { if (p.connected && !p.loaded) wait = true; });
+      let wait = false; this.state.players.forEach((p: PlayerState) => { if (!p.loaded) wait = true; });
       if (wait && Date.now() - this.loadingSince < LOADING_LIMIT) return;
       this.clockStart = performance.now();
       sim.startTick = this.state.startTick = COUNTDOWN_TICKS + 90; this.state.phase = 'race';
@@ -171,7 +171,7 @@ export class RaceRoom extends Room<{ state: RoomState }> {
     const rank = sim.ranking();
     let racing = 0;
     rank.forEach((c, i) => {
-      const p = this.state.players.get(this.drivers.find((d) => d.car === c)!.sessionId) as PlayerState | undefined;
+      const d = this.drivers.find((x) => x.car === c)!, p = this.state.players.get(d.sessionId) as PlayerState | undefined;
       if (!p) return;
       p.place = i + 1;
       if (c.progress.finish) { if (!p.time) p.time = c.progress.finish * DT; this.firstFinish ||= sim.tick; }

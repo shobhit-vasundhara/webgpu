@@ -1,0 +1,209 @@
+import { CARS, getCar } from '../shared/cars';
+import { DT } from '../shared/constants';
+import type { PlayerState } from '../shared/protocol';
+import { initPhysics } from '../shared/sim';
+import { DEFAULT_TRACK, getTrack } from '../shared/tracks';
+import { GameAudio } from './audio/audio';
+import { assist } from './game/assist';
+import { brief, nextEvent, starsFor, unlocked, type CareerEvent } from './game/career';
+import { Style } from './game/style';
+import { InputSystem } from './game/input';
+import { RaceView } from './game/race-view';
+import { LocalSession, type Session } from './game/session';
+import { loadSettings, saveSettings } from './game/settings';
+import { Stage, type Shot } from './game/stage';
+import { joinError, Lobby, type RaceRoomClient } from './net/client';
+import { NetSession } from './net/session';
+import { Assets } from './render/assets';
+import { Engine } from './render/engine';
+import { QUALITY, type QualityName } from './render/quality';
+import { clock, h } from './ui/dom';
+import { Coach } from './ui/coach';
+import { Hud } from './ui/hud';
+import { touchPad } from './ui/touch';
+import { Perf } from './ui/perf';
+import * as screens from './ui/screens';
+import { buildWorld, type World } from './world';
+
+export type Screen = 'menu' | 'solo' | 'online' | 'garage' | 'profile' | 'settings' | 'lobby' | 'welcome' | 'career' | 'tracks';
+const SHOT: Record<Screen, Shot> = { menu: 'menu', solo: 'side', online: 'lobby', garage: 'garage', profile: 'side', settings: 'menu', lobby: 'lobby', welcome: 'garage', career: 'side', tracks: 'fly' };
+interface Race { session: Session; view: RaceView; hud: Hud; done: boolean; top: number; drift: number; hits: number; hitAt: number; style: Style; coach?: Coach; event?: CareerEvent }
+
+/** Game flow: boot, menus, races. Subsystems never talk to each other directly; they meet here. */
+export class App {
+  readonly settings = loadSettings(); readonly audio = new GameAudio(this.settings); readonly input = new InputSystem(this.settings); readonly lobby = new Lobby();
+  engine!: Engine; event?: CareerEvent; lan: string[] = []; track = DEFAULT_TRACK; rivals = 5; difficulty = 0.75;
+  private assets!: Assets; private world?: World; private worldQuality = ''; private stage?: Stage; private race?: Race; private lobbyScreen?: screens.LobbyScreen; private perf!: Perf;
+  private last = 0; private paused = false; private loading = h('div.loading'); private screen: Screen = 'menu'; private page = h('div.page'); private toastEl = h('div.toast', { role: 'status' }); private raceNo = -1; private connected = true; private busy: Promise<void> = Promise.resolve();
+
+  constructor(private canvas: HTMLCanvasElement, private ui: HTMLElement) {}
+
+  async boot() {
+    this.ui.append(this.page, this.toastEl, this.loading); this.showLoading('Starting engine', 0);
+    const q = new URLSearchParams(location.search);
+    this.engine = new Engine(this.canvas, this.settings.quality === 'auto' ? 'high' : this.settings.quality, q.has('webgl'));
+    await Promise.all([this.engine.init(), initPhysics(), document.fonts.load('800 20px "Saira Variable"').catch(() => null)]);
+    if (this.settings.quality === 'auto' && this.engine.backend !== 'WebGPU') this.engine.setQuality('medium');
+    this.assets = new Assets(this.engine.renderer, () => this.engine.quality.anisotropy); this.assets.onProgress = (f) => this.showLoading('Loading world', f * 0.8);
+    this.perf = new Perf(this.engine); this.ui.append(this.perf.el); this.wire();
+    await this.openWorld(this.track);
+    const code = q.get('room'), resumed = await this.lobby.resume();
+    if (resumed) this.enterRoom(resumed); else if (code) this.go('online', code.toUpperCase().slice(0, 5)); else this.go(this.settings.onboarded ? 'menu' : 'welcome');
+    if (/^(localhost|127\.)/.test(location.hostname)) void fetch('/health').then((r) => r.json()).then((j) => { this.lan = j.lan ?? []; }).catch(() => undefined);
+    this.hideLoading(); this.last = performance.now(); this.engine.renderer.setAnimationLoop(() => this.frame());
+  }
+
+  private wire() {
+    this.input.onAction = (a) => { if (!this.race) { if (a === 'pause' && this.screen !== 'menu' && this.screen !== 'lobby') this.page.querySelector<HTMLButtonElement>('.back')?.click(); return; } if (a === 'camera') this.race.view.camera.cycle(); else if (!this.race.done) this.setPaused(!this.paused); };
+    this.input.onPad = (b) => {
+      if (this.race && !this.paused && !this.race.done) return;
+      const items = [...this.page.querySelectorAll<HTMLElement>('button:not([disabled]):not(.pause),input')], i = items.indexOf(document.activeElement as HTMLElement);
+      if (b === 'confirm') (document.activeElement as HTMLElement)?.click?.(); else if (b === 'back') this.page.querySelector<HTMLButtonElement>('.back')?.click(); else if (b === 'down' || b === 'right') items[(i + 1) % items.length]?.focus(); else if (b === 'up' || b === 'left') items[(i - 1 + items.length) % items.length]?.focus();
+    };
+    this.input.onPadChange = (n) => { this.toast(n ? 'Gamepad connected' : 'Gamepad disconnected'); if (!n && this.race && !this.race.session.online && !this.race.done) this.setPaused(true); };
+    this.page.addEventListener('pointerover', (e) => { if ((e.target as HTMLElement).closest?.('button') && !(e.relatedTarget as HTMLElement)?.closest?.('button')) this.audio.ui('move'); });
+    this.page.addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest('button'); if (b && !b.classList.contains('back')) this.audio.ui('select'); });
+    let drag = false; this.canvas.addEventListener('pointerdown', (e) => { drag = true; this.canvas.setPointerCapture(e.pointerId); }); this.canvas.addEventListener('pointerup', () => { drag = false; });
+    this.canvas.addEventListener('pointermove', (e) => { if (drag) this.stage?.rotate(e.movementX, e.movementY); });
+    document.addEventListener('visibilitychange', () => { if (document.hidden && this.race && !this.race.session.online && !this.race.done) this.setPaused(true); });
+  }
+
+  // --- World and loading ---------------------------------------------------
+  private showLoading(text: string, f: number) { this.loading.className = 'loading on'; if (!this.loading.firstChild) this.loading.append(h('div.logo', {}, h('b', {}, 'Apex'), h('b', {}, 'Horizon')), h('p'), h('div.bar', {}, h('i'))); this.loading.children[1].textContent = text; (this.loading.querySelector('i') as HTMLElement).style.transform = `scaleX(${f})`; }
+  private hideLoading() { this.loading.classList.remove('on'); }
+  private toast(t: string) { this.toastEl.textContent = t; this.toastEl.classList.remove('on'); void this.toastEl.offsetWidth; this.toastEl.classList.add('on'); }
+
+  /** Serialised, so two quick track changes cannot build two worlds at once. */
+  private openWorld(id: string) { const job = this.busy.then(() => this.loadWorld(id)); this.busy = job.catch(() => undefined); return job; }
+  private async loadWorld(id: string) {
+    this.track = id;
+    if (this.world?.track.def.id !== id || this.worldQuality !== this.engine.quality.name) {
+      this.showLoading('Loading world', 0.1); await new Promise((r) => setTimeout(r, 40));
+      this.stage?.dispose(); this.stage = undefined; this.world?.dispose();
+      this.world = await buildWorld(getTrack(id), this.engine.renderer, this.assets, this.engine.quality); this.worldQuality = this.engine.quality.name;
+    }
+    if (!this.stage) {
+      this.stage = new Stage(this.engine, this.assets, this.world, id === 'coastal' ? 0.128 : 0.06); await this.stage.show(this.settings.car, this.settings.paint); this.stage.setShot(SHOT[this.screen]); this.stage.update(0.1);
+      this.showLoading('Preparing graphics', 0.9); await this.engine.warm(this.world.scene); this.engine.resize();
+    }
+  }
+  async setTrack(id: string) { if (id === this.track && this.world?.track.def.id === id) return; await this.openWorld(id); this.hideLoading(); }
+  applyQuality() { const q = this.settings.quality; this.engine.auto = true; this.engine.setQuality(q === 'auto' ? (this.engine.backend === 'WebGPU' ? 'high' : 'medium') : q); }
+  save() { saveSettings(this.settings); }
+  saveCar() { this.save(); void this.stage?.show(this.settings.car, this.settings.paint); this.lobby.room?.send('car', { car: this.settings.car, paint: this.settings.paint }); }
+
+  go(s: Screen, arg = '') {
+    this.screen = s; this.stage?.setShot(SHOT[s]);
+    const el = s === 'menu' ? screens.menu(this) : s === 'solo' ? screens.solo(this) : s === 'online' ? screens.online(this, arg) : s === 'garage' ? screens.garage(this) : s === 'profile' ? screens.profile(this) : s === 'settings' ? screens.settings(this, () => this.go('menu')) : s === 'welcome' ? screens.welcome(this) : s === 'career' ? screens.career(this) : s === 'tracks' ? screens.tracks(this) : this.lobbyScreen!.el;
+    this.page.replaceChildren(el); if (this.input.padName) el.querySelector<HTMLElement>('button')?.focus();
+  }
+
+  // --- Races ---------------------------------------------------------------
+  async startSolo() {
+    const e = this.event; await this.openWorld(e?.track ?? this.track);
+    const { name, paint } = this.settings, car = unlocked(this.settings, this.settings.car) ? this.settings.car : 'vantara';
+    await this.startRace(new LocalSession(this.track, { name, car, paint }, e?.rivals ?? this.rivals, e?.difficulty ?? this.difficulty, e?.laps));
+  }
+  startEvent(e: CareerEvent) { this.event = e; return this.startSolo(); }
+  startQuick() { this.event = undefined; return this.startSolo(); }
+  /** Best next thing to do, one press from the menu. */
+  continueCareer() { return this.startEvent(nextEvent(this.settings)); }
+  get flown() { return this.stage?.flown ?? 0; }
+  private async startRace(session: Session) {
+    this.showLoading('Forming the grid', 0.9); this.endRace();
+    this.stage?.dispose(); this.stage = undefined;
+    const view = await RaceView.create(this.engine, this.assets, session, this.settings, this.world), event = session.online ? undefined : this.event, style = new Style(session, view.local.car);
+    const goal = event ? { title: event.name, text: brief(event), live: event.mode === 'drift' ? () => `Drift ${Math.round(style.drift + style.live)} / ${event.goals.find((g) => style.drift < g) ?? event.goals[2]}` : event.mode === 'time' ? () => `Target ${event.goals.slice().reverse().find((g) => (session.sim.tick - session.sim.startTick) * DT < g) ?? 'missed'}${' s'}` : undefined } : { title: session.online ? 'Race your friends' : 'Quick race', text: session.sim.cars.length > 1 ? `Beat ${session.sim.cars.length - 1} rivals to the line.` : 'Set your best lap.' };
+    const hud = new Hud(view, this.settings, style, goal, () => this.setPaused(true)), coach = this.settings.onboarded && this.settings.races ? undefined : new Coach(this.settings, this.input.padName ? 'pad' : matchMedia('(pointer:coarse)').matches ? 'touch' : 'keys', () => undefined);
+    if (coach) hud.el.append(coach.el); if (matchMedia('(pointer:coarse)').matches) hud.el.append(touchPad(this.input)); this.world!.items.reset();
+    style.onEvent = (t, p, k) => hud.pop(t, p, k); style.onItem = (k, g) => { this.audio.pickup(k === 'pad'); this.world?.items.take(g); };
+    hud.onBeep = (go) => this.audio.beep(go); hud.onLap = () => this.audio.lap();
+    view.update(1 / 60, false); await this.engine.warm(this.world!.scene);
+    this.race = { session, view, hud, done: false, top: 0, drift: 0, hits: 0, hitAt: 0, style, coach, event }; this.paused = false; this.input.enabled = true; this.last = performance.now();
+    this.audio.startRace(view.local, view.views); this.page.replaceChildren(hud.el); (document.activeElement as HTMLElement)?.blur?.(); this.hideLoading();
+  }
+  private endRace() { if (!this.race) return; this.audio.stopRace(); this.race.view.dispose(true); this.race.session.dispose(); this.race = undefined; this.paused = false; }
+  private async toMenu(s: Screen) { this.endRace(); await this.openWorld(this.track); this.hideLoading(); this.go(s); }
+
+  private setPaused(p: boolean) {
+    const r = this.race; if (!r || r.done) return; this.paused = p; this.input.enabled = !p;
+    if (!p) { this.page.replaceChildren(r.hud.el); (document.activeElement as HTMLElement)?.blur?.(); return; }
+    const online = r.session.online, b = (t: string, f: () => void, c = 'ghost') => h('button.' + c, { onclick: f }, t);
+    this.page.replaceChildren(r.hud.el, h('section.panel.paused', {}, h('header', {}, h('h1', {}, 'Paused'), online && h('p', {}, 'The race goes on without you.')), b('Resume', () => this.setPaused(false), 'primary'),
+      !online && b('Restart', () => void this.startSolo()), b('Settings', () => this.page.replaceChildren(r.hud.el, screens.settings(this, () => this.setPaused(true)))), b(online ? 'Leave race' : 'Quit to menu', () => { if (online) this.leaveRoom(); else void this.toMenu('menu'); })));
+  }
+
+  private showResults(rows: screens.ResultRow[], buttons: HTMLElement[], award?: HTMLElement) {
+    const r = this.race!, s = this.settings, k = s.units === 'kmh' ? 3.6 : 2.23694, first = !r.done; r.done = true;
+    if (first) { s.races++; s.onboarded = true; if (rows[0]?.me && rows[0].time && rows.length > 1) s.wins++; const b = r.hud.bestLap, id = this.track; if (b && (!s.best[id] || b < s.best[id])) s.best[id] = b; this.save(); }
+    const stats: [string, string][] = [['Best lap', r.hud.bestLap ? clock(r.hud.bestLap) : 'None'], ['Top speed', `${Math.round(r.top * k)} ${s.units === 'kmh' ? 'km/h' : 'mph'}`], ['Time drifting', r.drift.toFixed(1) + ' s'], ['Style points', r.style.total.toLocaleString('en')], ['Contacts', String(r.hits)]];
+    this.page.replaceChildren(screens.results(rows, stats, buttons, award)); if (this.input.padName) buttons[0]?.focus();
+  }
+  private finishSolo(r: Race) {
+    r.style.update(0);
+    const { sim, racers } = r.session;
+    const rows = sim.ranking().map((c) => { const x = racers.find((q) => q.id === c.id)!; return { name: x.name, car: getCar(x.car).name, time: c.progress.finish * DT, me: c.id === 0 }; });
+    // Rivals still on track get an estimate from their remaining distance instead of a false DNF.
+    const now = (sim.tick - sim.startTick) * DT, total = sim.laps * sim.track.length;
+    sim.ranking().forEach((c, i) => { if (!rows[i].time) rows[i].time = now + (total - sim.distance(c)) / Math.max(30, sim.distance(c) / now); });
+    const e = r.event, s = this.settings; let award: HTMLElement | undefined;
+    if (e) {
+      const me = rows.findIndex((x) => x.me), v = e.mode === 'race' ? me + 1 : e.mode === 'time' ? rows[me].time : r.style.drift, stars = starsFor(e, v), had = CARS.filter((c) => unlocked(s, c.id)).length;
+      s.stars[e.id] = Math.max(s.stars[e.id] ?? 0, stars); const won = CARS.filter((c) => unlocked(s, c.id)); award = screens.award(e, stars, v, won.length > had ? won.at(-1)!.name : '');
+    }
+    const next = e && nextEvent(s);
+    this.showResults(rows, [next && next !== e && s.stars[e.id] ? h('button.primary', { onclick: () => void this.continueCareer() }, `Next: ${next.name}`) : null, h(next && next !== e && s.stars[e!.id] ? 'button.ghost' : 'button.primary', { onclick: () => void this.startSolo() }, e ? 'Try again' : 'Race again'), h('button.ghost', { onclick: () => void this.toMenu(e ? 'career' : 'solo') }, e ? 'All events' : 'Change setup'), h('button.ghost', { onclick: () => void this.toMenu('menu') }, 'Main menu')].filter((x) => x !== null), award);
+  }
+
+  // --- Rooms ---------------------------------------------------------------
+  private get join() { const { name, car, paint } = this.settings; return { name, car, paint, track: this.track }; }
+  async createRoom() { try { this.enterRoom(await this.lobby.create(this.join)); } catch (e) { return joinError(e); } }
+  async joinRoom(code: string) { try { this.enterRoom(await this.lobby.join(code, this.join)); } catch (e) { return joinError(e); } }
+  private enterRoom(room: RaceRoomClient) {
+    history.replaceState(null, '', `?room=${room.roomId}`); this.connected = true; this.raceNo = -1; let phase = '', busy = false;
+    this.lobbyScreen = new screens.LobbyScreen(this, room.sessionId, room.roomId);
+    room.onMessage('notice', (m: string) => this.lobbyScreen?.say(m)); room.onMessage('*', () => undefined);
+    const sync = async () => {
+      if (busy || this.lobby.room !== room) return; const s = room.state; busy = true;
+      try {
+        if (s.phase === 'lobby') {
+          if (phase !== 'lobby') { phase = 'lobby'; if (this.race) { this.endRace(); } await this.openWorld(s.track); this.hideLoading(); this.lobbyScreen!.render(s); this.go('lobby'); }
+          if (s.track !== this.track) { await this.openWorld(s.track); this.hideLoading(); }
+          this.lobbyScreen!.render(s);
+        } else if ((s.phase === 'loading' || s.phase === 'race') && this.raceNo !== s.race) {
+          phase = s.phase; this.raceNo = s.race; await this.openWorld(s.track);
+          const n = new NetSession(room); n.rtt = this.lobby.rtt || 60; await this.startRace(n); room.send('loaded');
+        } else if (s.phase === 'results' && phase !== 'results' && this.race) {
+          phase = 'results'; const host = s.host === room.sessionId;
+          const rows = ([...s.players.entries()] as [string, PlayerState][]).sort((a, b) => a[1].place - b[1].place).map(([id, p]) => ({ name: p.name, car: getCar(p.car).name, time: p.time, me: id === room.sessionId }));
+          this.showResults(rows, [host ? h('button.primary', { onclick: () => room.send('rematch') }, 'Rematch') : h('p.hint', {}, 'The host can start a rematch.'), h('button.ghost', { onclick: () => this.leaveRoom() }, 'Leave room')]);
+        }
+      } catch (e) { if (this.lobby.room === room) { console.error(e); this.toast('Something went wrong joining the race'); this.leaveRoom(); } } finally { busy = false; }
+    };
+    room.onStateChange(() => void sync()); void sync();
+    // State may settle while a track is loading, with no further patch to wake us.
+    const poll = setInterval(() => { if (this.lobby.room !== room) clearInterval(poll); else void sync(); }, 500);
+    room.onDrop(() => { this.connected = false; this.toast('Connection lost. Reconnecting'); }); room.onReconnect(() => { this.connected = true; this.toast('Reconnected'); });
+    room.onLeave((code) => { if (this.lobby.room !== room) return; this.toast(code === 4100 ? 'The host removed you from the room' : 'Disconnected from the room'); this.leaveRoom(); });
+  }
+  leaveRoom() { void this.lobby.leave(); this.lobbyScreen = undefined; history.replaceState(null, '', location.pathname); void this.toMenu('menu'); }
+
+  // --- Frame ---------------------------------------------------------------
+  private frame() {
+    const now = performance.now(), ms = now - this.last; this.last = now; const dt = Math.min(ms / 1000, 0.1), r = this.race; this.input.poll();
+    if (r) {
+      const stop = this.paused && !r.session.online;
+      if (!stop) {
+        r.session.update(dt, () => assist(this.settings.assist, this.input.sample(), r.view.local.car, r.session.sim.track));
+        if (r.view.local.car.tel.impact > 0.12 && now - r.hitAt > 600) { r.hits++; r.hitAt = now; }
+        const me = r.view.local, i = Math.max(0, me.car.state.hint), tick = me.car;
+        if (!tick.progress.finish) { r.top = Math.max(r.top, tick.tel.speed); if (tick.state.drift) r.drift += dt; }
+        this.audio.update(me, this.engine.camera, this.world!.sky[i], dt, false); r.style.update(dt); this.world!.items.update(dt); r.coach?.update(dt, me.car, r.session.sim.tick > r.session.sim.startTick); r.view.update(dt, this.input.lookBack); r.hud.update(dt, this.lobby.rtt, this.connected);
+        if (tick.progress.finish && !r.done && !r.session.online && (r.session.sim.tick - r.session.sim.startTick - tick.progress.finish) * DT > 2) this.finishSolo(r);
+      } else this.audio.update(r.view.local, this.engine.camera, 1, dt, true);
+    } else this.stage?.update(dt);
+    if (this.world) this.engine.render(this.world.scene);
+    this.perf.frame(ms, performance.now() - now, r?.session, this.lobby.rtt);
+    if (r && !this.paused && this.engine.adapt(ms) && this.settings.quality === 'auto') { const order = Object.keys(QUALITY) as QualityName[], n = order.indexOf(this.engine.quality.name); if (n > 0) { this.engine.setQuality(order[n - 1]); this.worldQuality = this.engine.quality.name; } }
+  }
+}

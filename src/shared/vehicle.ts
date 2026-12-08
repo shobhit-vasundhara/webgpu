@@ -1,5 +1,5 @@
 import type { RigidBody } from '@dimforge/rapier3d-compat';
-import { BODY, type CarSpec } from './cars';
+import { BODY, type TunedSpec } from './cars';
 import { DT, GRAVITY } from './constants';
 import { F_HANDBRAKE, F_NITRO, type DriverInput } from './input';
 import { add, approach, clamp, clamp01, cross, dot, lerp, rotate, vec, type Vec3 } from './math';
@@ -17,10 +17,12 @@ export interface VehicleState {
   slide: number; // 0..1, smoothed rear grip release
   air: number; // seconds since last ground contact
   draft: number; // 0..1 slipstream
+  surge: number; // seconds of boost-pad thrust left
+  item: number; // item group last used, -1 once well past it
   hint: number; // nearest track sample
 }
 export const newVehicleState = (): VehicleState => ({
-  steer: 0, gear: 1, shift: 0, rpm: 900, nitro: 0.35, boosting: 0, drift: 0, slide: 0, air: 0, draft: 0, hint: -1,
+  steer: 0, gear: 1, shift: 0, rpm: 900, nitro: 0.35, boosting: 0, drift: 0, slide: 0, air: 0, draft: 0, surge: 0, item: -1, hint: -1,
 });
 
 /** Read-only output for visuals and sound. Never feeds back into the simulation. */
@@ -68,7 +70,7 @@ export function inertia(mass: number): Vec3 {
 
 const surf: Surface = { height: 0, nx: 0, ny: 1, nz: 0, lateral: 0, index: 0, t: 0, grip: 1, rough: 0 };
 
-export function stepVehicle(body: RigidBody, st: VehicleState, spec: CarSpec, input: DriverInput, track: Track, tel: Telemetry, locked: boolean) {
+export function stepVehicle(body: RigidBody, st: VehicleState, spec: TunedSpec, input: DriverInput, track: Track, tel: Telemetry, locked: boolean) {
   const m = spec.mass, I = inertia(m);
   const p = body.translation(), q = body.rotation();
   let v: Vec3 = body.linvel(), w: Vec3 = body.angvel();
@@ -88,7 +90,7 @@ export function stepVehicle(body: RigidBody, st: VehicleState, spec: CarSpec, in
   else if (st.gear < 0 && vLong > -1.5 && (input.throttle > 0.1 || input.brake < 0.05)) st.gear = 1;
 
   const reversing = Math.sign(input.steer) !== Math.sign(st.steer) || Math.abs(input.steer) < Math.abs(st.steer);
-  st.steer = approach(st.steer, input.steer, DT * (reversing ? 8.5 : lerp(6.5, 3.8, clamp01(speed / 70))));
+  st.steer = approach(st.steer, input.steer, DT * (reversing ? 8.5 : lerp(7.5, 5, clamp01(speed / 65))));
 
   // --- Ground under the car ------------------------------------------------
   track.surface(p.x, p.z, st.hint, surf);
@@ -121,12 +123,13 @@ export function stepVehicle(body: RigidBody, st: VehicleState, spec: CarSpec, in
     else if (down < REDLINE * (throttle > 0.6 ? 0.76 : 0.62)) { st.gear--; st.shift = 0.08; }
   }
   let drive = st.shift || locked ? 0 : (throttle * spec.torque * torqueCurve(Math.max(wheelRpm, 2600)) * ratio * 0.92) / BODY.wheelRadius;
+  drive *= clamp01((spec.cap - vLong) / 2.5); // governor
   if (st.gear < 0) drive = vLong > -13 ? -throttle * 7500 : 0;
 
   // --- Nitro ---------------------------------------------------------------
   const wantBoost = (input.flags & F_NITRO) !== 0 && !locked && st.gear > 0;
   st.boosting = wantBoost && st.nitro > (st.boosting ? 0 : 0.06) ? 1 : 0;
-  if (st.boosting) st.nitro = Math.max(0, st.nitro - DT / 3.4);
+  if (st.boosting) st.nitro = Math.max(0, st.nitro - DT / spec.nitroBurn);
   else if (!locked) st.nitro = Math.min(1, st.nitro + DT * (0.028 + 0.17 * st.slide * clamp01(Math.abs(beta) * 3) + 0.1 * st.draft));
 
   // --- Steering ------------------------------------------------------------
@@ -230,9 +233,16 @@ export function stepVehicle(body: RigidBody, st: VehicleState, spec: CarSpec, in
   // --- Whole-car forces ----------------------------------------------------
   const dragK = spec.drag * (1 - 0.35 * st.draft);
   const vl = Math.hypot(v.x, v.y, v.z);
+  // Settles back to the governed speed after a boost or a long descent.
+  if (vLong > spec.cap && !st.boosting && !st.surge) { const a = m * Math.min(7, (vLong - spec.cap) * 0.9); F.x -= fwd.x * a; F.y -= fwd.y * a; F.z -= fwd.z * a; }
   F.x -= v.x * vl * dragK; F.y -= v.y * vl * dragK * 0.3; F.z -= v.z * vl * dragK;
+  if (st.surge > 0) {
+    st.surge = Math.max(0, st.surge - DT);
+    const a = m * 17 * clamp01((spec.nitroCap - vLong) / 8);
+    F.x += fwd.x * a; F.y += fwd.y * a; F.z += fwd.z * a;
+  }
   if (st.boosting) {
-    const a = m * spec.nitroThrust * clamp01((spec.nitroTop - vLong) / 14);
+    const a = m * spec.nitroThrust * clamp01((spec.nitroCap - vLong) / 8);
     F.x += fwd.x * a; F.y += fwd.y * a; F.z += fwd.z * a;
   }
   if (grounded >= 2) {
@@ -251,7 +261,7 @@ export function stepVehicle(body: RigidBody, st: VehicleState, spec: CarSpec, in
     T.x += up.x * t; T.y += up.y * t; T.z += up.z * t;
     // Drifting should reward, not punish: hand back part of the speed the tyres scrub off.
     if (st.slide > 0.3 && throttle > 0.2) {
-      const a = m * 6.4 * st.slide * throttle * clamp01(Math.abs(beta) * 2.2) * clamp01((86 - speed) / 25) / (speed || 1);
+      const a = m * 6.4 * st.slide * throttle * clamp01(Math.abs(beta) * 2.2) * clamp01((spec.cap - speed) / 12) / (speed || 1);
       F.x += v.x * a; F.z += v.z * a;
     }
     if (st.air > 0.25) tel.impact = Math.max(tel.impact, clamp01(st.air * 0.9));

@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js';
+import { reflector } from 'three/tsl';
 import { rng } from '../../shared/math';
 import type { Track, TrackTheme } from '../../shared/track';
 import type { Assets } from '../render/assets';
@@ -7,6 +8,8 @@ import type { Quality } from '../render/quality';
 import { createSky, type SkyOptions } from '../render/sky';
 import { Heightfield } from './heightfield';
 import { fbm, ridged } from './noise';
+import { buildCity } from './city';
+import { ItemsView } from './items';
 import { buildOcean } from './ocean';
 import { plantMesh, type PlantSpot } from './plants';
 import { buildRoad, skyVisibility } from './road';
@@ -20,7 +23,7 @@ interface Look {
   asphalt: string; asphaltTint: number; shoulder: string; shoulderTint: number; centreLine: number;
   trees: [name: string, share: number, min: number, max: number][]; bushes: [string, number, number][]; treeTint: number;
 }
-export const LOOKS: Partial<Record<TrackTheme, Look>> = {
+export const LOOKS: Record<TrackTheme, Look> = {
   coast: {
     sky: { id: 'qwantani_sunset_puresky', azimuth: 2.75, gain: 0.62, ground: 0x25221f, haze: 0xff9a55, hazeAmount: 0.45 },
     sun: 0xffb777, sunPower: 5, sunHeight: 0.3, env: 1.35, exposure: 0.9, fog: 0xd08a5f, fogNear: 0, fogDensity: 0.00042, night: false,
@@ -29,14 +32,28 @@ export const LOOKS: Partial<Record<TrackTheme, Look>> = {
     trees: [['broad_c', 0.5, 1.2, 2.1], ['broad_b', 0.35, 1.3, 2.2], ['broad_a', 0.15, 0.45, 0.75]],
     bushes: [['bush_a', 0.7, 1.5], ['bush_b', 0.7, 1.4]], treeTint: 0xffffff,
   },
+  city: {
+    sky: { id: 'qwantani_night_puresky', azimuth: 0.9, gain: 0.06, ground: 0x0a0908, haze: 0x3d3a58, hazeAmount: 0.85, hazeTop: 0.6 },
+    sun: 0x8fa8ff, sunPower: 0.35, sunHeight: 0.6, env: 1.6, exposure: 1.15, fog: 0x2c2a40, fogNear: 0, fogDensity: 0.0017, night: true,
+    ground: 'asphalt_04', rock: 'concrete_wall_008', low: 'asphalt_04', groundTint: 0x55585e, rockTint: 0x888888, lowLine: -50, lowBlend: 1,
+    asphalt: 'asphalt_04', asphaltTint: 0x8a8a8a, shoulder: 'concrete_wall_008', shoulderTint: 0x8c8c90, centreLine: 0xc8c4ba,
+    trees: [], bushes: [], treeTint: 0xffffff,
+  },
+  mountain: {
+    sky: { id: 'kloofendal_48d_partly_cloudy_puresky', azimuth: 0.7, gain: 0.95, ground: 0x33352f, haze: 0xb9cfe4, hazeAmount: 0.4 },
+    sun: 0xfff1dc, sunPower: 4.6, sunHeight: 0.5, env: 0.85, exposure: 0.72, fog: 0xa9c0d8, fogNear: 0, fogDensity: 0.00036, night: false,
+    ground: 'leafy_grass', rock: 'rock_face_03', low: 'snow_02', groundTint: 0xb3bd8c, rockTint: 0xb9bcc2, lowLine: 205, lowBlend: 45,
+    asphalt: 'asphalt_04', asphaltTint: 0x9c9c9c, shoulder: 'gravel_floor_02', shoulderTint: 0xb5aea4, centreLine: 0xe8e4da,
+    trees: [['fir_a', 0.5, 1.1, 2.3], ['fir_b', 0.5, 1.1, 2.4]], bushes: [['fir_b', 0.2, 0.5], ['bush_b', 0.5, 1.1]], treeTint: 0xc9d6bd,
+  },
 };
 
-export interface World { scene: THREE.Scene; track: Track; hf: Heightfield; look: Look; sky: Float32Array; sun: THREE.DirectionalLight; update(camera: THREE.Camera): void; dispose(): void }
+export interface World { scene: THREE.Scene; track: Track; hf: Heightfield; look: Look; sky: Float32Array; items: ItemsView; sun: THREE.DirectionalLight; update(camera: THREE.Camera): void; dispose(): void }
 
 const breathe = () => new Promise<void>((r) => setTimeout(r));
 
 export async function buildWorld(track: Track, renderer: THREE.WebGPURenderer, assets: Assets, q: Quality): Promise<World> {
-  const look = LOOKS[track.def.theme] ?? LOOKS.coast!, scene = new THREE.Scene();
+  const look = LOOKS[track.def.theme], scene = new THREE.Scene();
   const [sky, ground, rock, low, asphalt, shoulder, concrete] = await Promise.all([
     createSky(renderer, assets, look.sky), assets.pbr(look.ground), assets.pbr(look.rock), assets.pbr(look.low),
     assets.pbr(look.asphalt), assets.pbr(look.shoulder), assets.pbr('concrete_wall_008'),
@@ -66,14 +83,22 @@ export async function buildWorld(track: Track, renderer: THREE.WebGPURenderer, a
 
   scene.add(buildTerrain(hf, { ground, rock, low, groundTint: look.groundTint, rockTint: look.rockTint, lowLine: look.lowLine, lowBlend: look.lowBlend, snow: track.def.theme === 'mountain' }));
   await breathe();
-  scene.add(buildRoad(track, vis, { asphalt, shoulder, tint: look.asphaltTint, shoulderTint: look.shoulderTint, centreLine: look.centreLine }));
+  let reflection: any;
+  if (track.def.theme === 'city' && q.reflections) {
+    // One mirrored render of the street; ripples and distance soften it in the road shader.
+    reflection = reflector({ resolutionScale: q.reflections, bounces: false, generateMipmaps: true });
+    reflection.target.rotateX(-Math.PI / 2); scene.add(reflection.target);
+  }
+  scene.add(buildRoad(track, vis, { reflection, asphalt, shoulder, tint: look.asphaltTint, shoulderTint: look.shoulderTint, centreLine: look.centreLine }));
+  const items = new ItemsView(track, look.night); scene.add(items.group);
   scene.add(buildStructures(track, vis, hf, concrete, look.night));
   await breathe();
+  if (track.def.theme === 'city') scene.add(buildCity(track, hf));
   if (track.def.theme === 'coast') { scene.add(buildOcean(hf, dir, new THREE.Color(look.sun))); scene.add(islands(rock)); }
-  await scatter(scene, track, hf, look, assets, q);
+  if (look.trees.length) await scatter(scene, track, hf, look, assets, q);
 
   return {
-    scene, track, hf, look, sky: vis, sun,
+    scene, track, hf, look, sky: vis, items, sun,
     update(camera) {
       if (csm) return;
       // Single map: follow the camera on a texel grid to avoid shimmer.
@@ -82,7 +107,10 @@ export async function buildWorld(track: Track, renderer: THREE.WebGPURenderer, a
       sun.target.position.copy(f); sun.position.copy(f).addScaledVector(dir, 300);
     },
     dispose() {
-      sky.dispose(); csm?.dispose(); sun.dispose();
+      sky.dispose(); reflection?.dispose();
+      // CSM keeps one shadow node and map per cascade and does not free them itself.
+      for (const n of (csm as any)?._shadowNodes ?? []) { n.shadow?.dispose(); n.dispose(); }
+      csm?.dispose(); sun.dispose();
       scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.geometry.dispose(); for (const x of [m.material].flat()) x.dispose(); } });
       scene.clear();
     },
@@ -93,7 +121,7 @@ async function scatter(scene: THREE.Scene, track: Track, hf: Heightfield, look: 
   const r = rng(77), spots = new Map<string, PlantSpot[]>(), rocks: THREE.Matrix4[] = [];
   const put = (n: string, s: PlantSpot) => { const l = spots.get(n); if (l) l.push(s); else spots.set(n, [s]); };
   const coast = track.def.theme === 'coast', tunnel = (i: number) => track.kindAt(i / track.count) === 'tunnel';
-  const tries = Math.round(track.count * 26 * q.plants);
+  const tries = Math.round(track.count * (coast ? 26 : 44) * q.plants);
   for (let k = 0; k < tries; k++) {
     const i = Math.floor(r() * track.count), side = r() < 0.72 ? 1 : -1, near = r();
     const d = track.wall[i] + 2.4 + Math.pow(near, 2.4) * 230, lat = side * d;
@@ -107,6 +135,7 @@ async function scatter(scene: THREE.Scene, track: Track, hf: Heightfield, look: 
     const open = coast && hf.roadDistance(x, z) < 0 && fbm(i / 26, 4.4, 2) < 0.62;
     if (open && (rd < 14 || pick > 0.35)) continue;
     if (sl < 0.62) { if (pick < 0.12) rocks.push(rockAt(x, y, z, 0.5 + size * 2, r)); continue; }
+    if (!coast && y > 215 + size * 40) continue; // tree line
     const tree = !open && rd > track.wall[i] + 5 && pick > (rd < 40 ? 0.62 : 0.3);
     if (tree) {
       let u = r(); const t = look.trees.find(([, s]) => (u -= s) <= 0) ?? look.trees[0];

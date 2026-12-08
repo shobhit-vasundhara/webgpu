@@ -77,6 +77,16 @@ describe('vehicle', () => {
   });
 });
 
+describe.each(Object.keys(TRACKS))('items on %s', (id) => {
+  const at = (kind: string) => { const sim = make(1, id), c = sim.cars[0], it = sim.track.items.find((x) => x.kind === kind)!, p = sim.track.pose(it.s - 12, it.lat, 0.44); c.body.setTranslation(p.pos, true); c.body.setRotation(p.rot, true); c.body.setLinvel({ x: p.fwd.x * 50, y: p.fwd.y * 50, z: p.fwd.z * 50 }, true); c.state.hint = -1; c.state.gear = 4; return { sim, c }; };
+  it('pads surge, canisters refill, ramps fly and land upright', () => {
+    const a = at('pad'); go(a.sim, 50, { throttle: 1 }); expect(a.c.tel.speed).toBeGreaterThan(57);
+    const b = at('nitro'); b.c.state.nitro = 0.1; go(b.sim, 30, { throttle: 1 }); expect(b.c.state.nitro).toBeGreaterThan(0.4);
+    const r = at('ramp'); let air = 0; for (let k = 0; k < 150; k++) { go(r.sim, 1, { throttle: 1 }); air = Math.max(air, r.c.state.air); }
+    expect(air).toBeGreaterThan(0.4); expect(air).toBeLessThan(1.6); expect(r.c.state.air).toBe(0); expect(r.c.tel.speed).toBeGreaterThan(40);
+  });
+});
+
 describe('race rules', () => {
   it('counts a lap only through every checkpoint in order', () => {
     const sim = make(), c = sim.cars[0], L = sim.track.length;

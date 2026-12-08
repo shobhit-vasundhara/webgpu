@@ -1,6 +1,8 @@
 import * as THREE from 'three/webgpu';
 import { pass, uniform, vec2, vec3, vec4, float, screenUV, smoothstep, mix, Loop, Fn, interleavedGradientNoise, screenCoordinate, renderOutput } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
+import { fxaa } from 'three/addons/tsl/display/FXAANode.js';
+import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { QUALITY, type Quality, type QualityName } from './quality';
 
 /** Owns the renderer, the post-processing chain and adaptive resolution. Knows nothing about the game. */
@@ -15,6 +17,8 @@ export class Engine {
   readonly fx = { speedBlur: uniform(0), nitro: uniform(0), vignette: uniform(0.22), fade: uniform(0), flash: uniform(0) };
   private pipeline?: THREE.RenderPipeline;
   private built?: THREE.Scene;
+  private main?: ReturnType<typeof pass>;
+  private nodes: { dispose(): void }[] = [];
   private slow = 0; private fast = 0; private ema = 16;
 
   constructor(readonly canvas: HTMLCanvasElement, quality: QualityName, forceWebGL: boolean) {
@@ -51,8 +55,11 @@ export class Engine {
 
   private build(scene: THREE.Scene) {
     this.pipeline?.dispose();
+    // The pipeline does not own its passes: release their render targets too.
+    for (const n of this.nodes.splice(0)) n.dispose();
     const q = this.quality, { speedBlur, nitro, vignette, fade, flash } = this.fx;
     const scenePass = pass(scene, this.camera, { samples: q.samples });
+    this.nodes.push(scenePass); this.main = scenePass;
     const tex = scenePass.getTextureNode();
     let color: any = tex;
     if (q.blur) {
@@ -69,9 +76,16 @@ export class Engine {
         return vec4(sum.div(8), 1);
       })();
     }
+    if (q.ao) {
+      // A half-resolution depth pass keeps ambient occlusion independent of MSAA.
+      const depth = pass(scene, this.camera, { samples: 0 }); depth.setResolutionScale(0.5);
+      const occlusion = ao(depth.getTextureNode('depth'), null as any, this.camera); occlusion.radius.value = 0.9; occlusion.resolutionScale = 1; this.nodes.push(depth, occlusion);
+      const near = smoothstep(90, 30, depth.getViewZNode().negate());
+      color = vec4(color.rgb.mul(mix(float(1), (occlusion.getTextureNode() as any).r, near.mul(0.75))), 1);
+    }
     if (q.bloom) {
       const b = bloom(tex, 0.28, 0.55, 1.15);
-      color = color.add(b);
+      this.nodes.push(b); color = color.add(b);
     }
     const r = screenUV.sub(0.5).length();
     color = color.rgb.mul(float(1).sub(smoothstep(0.35, 0.95, r).mul(vignette.add(nitro.mul(0.12)))));
@@ -82,12 +96,15 @@ export class Engine {
     const lum = out.rgb.dot(vec3(0.2126, 0.7152, 0.0722));
     const sat = mix(vec3(lum), out.rgb, 1.1);
     const toned = mix(sat.mul(vec3(0.97, 1.0, 1.05)), sat.mul(vec3(1.035, 1.0, 0.955)), smoothstep(0.15, 0.75, lum));
-    this.pipeline = new THREE.RenderPipeline(this.renderer, vec4(toned, 1));
+    this.pipeline = new THREE.RenderPipeline(this.renderer, q.samples ? vec4(toned, 1) : (fxaa(vec4(toned, 1)) as any));
     this.pipeline.outputColorTransform = false;
     this.built = scene;
   }
 
-  render(scene: THREE.Scene) {
+  /** Skipped while shaders compile, because that borrows the renderer's state across frames. */
+  render(scene: THREE.Scene) { if (!this.warming) this.draw(scene); }
+  private warming = false;
+  private draw(scene: THREE.Scene) {
     if (this.built !== scene) this.build(scene);
     this.renderer.info.reset();
     this.pipeline!.render();
@@ -95,12 +112,28 @@ export class Engine {
 
   /** Compiles every pipeline up front, so the first lap does not stutter. */
   async warm(scene: THREE.Scene) {
+    this.warming = true;
     const culled: THREE.Object3D[] = [];
-    scene.traverse((o) => { if (o.frustumCulled) { o.frustumCulled = false; culled.push(o); } });
-    this.render(scene);
-    await new Promise((r) => setTimeout(r));
-    this.render(scene);
-    for (const o of culled) o.frustumCulled = true;
+    // Distant detail levels, flames and other hidden parts too: they must not compile when first seen.
+    const hidden: THREE.Object3D[] = [], lods: THREE.LOD[] = [];
+    scene.traverse((o) => {
+      if (o.frustumCulled) { o.frustumCulled = false; culled.push(o); }
+      if (!o.visible) { o.visible = true; hidden.push(o); }
+      if ((o as THREE.LOD).isLOD) { (o as THREE.LOD).autoUpdate = false; lods.push(o as THREE.LOD); }
+    });
+    try {
+      // Build the main pass in parallel first: browsers without a shader cache hit compile serially otherwise.
+      if (this.built !== scene) this.build(scene);
+      await this.main!.compileAsync(this.renderer);
+      this.draw(scene);
+      await new Promise((r) => setTimeout(r));
+      this.draw(scene);
+    } finally {
+      for (const o of culled) o.frustumCulled = true;
+      for (const o of hidden) o.visible = false;
+      for (const l of lods) l.autoUpdate = true;
+      this.warming = false;
+    }
     const device = (this.renderer.backend as unknown as { device?: GPUDevice }).device;
     await device?.queue.onSubmittedWorkDone();
   }
