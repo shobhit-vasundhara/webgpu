@@ -1,4 +1,8 @@
+import { MAX_UPGRADE, type UpgradeKind } from '../../shared/cars';
 import type { Settings } from './settings';
+
+/** TEMPORARY, for play testing: every car and event open, upgrades free. Set to false to bring back normal progress. */
+export const TEST_MODE = true;
 
 export type Mode = 'race' | 'time' | 'drift';
 /** Goals run from one star to three: finishing place, lap time in seconds, or drift points. */
@@ -7,18 +11,23 @@ export const EVENTS: CareerEvent[] = [
   { id: 'first', name: 'First Light', track: 'coastal', mode: 'race', laps: 1, rivals: 3, difficulty: 0.1, goals: [3, 2, 1] },
   { id: 'slide', name: 'Sunset Slide', track: 'coastal', mode: 'drift', laps: 1, rivals: 0, difficulty: 0, goals: [500, 1200, 2200] },
   { id: 'neon', name: 'Neon Debut', track: 'city', mode: 'race', laps: 1, rivals: 5, difficulty: 0.35, goals: [3, 2, 1] },
-  { id: 'curfew', name: 'Beat the Curfew', track: 'city', mode: 'time', laps: 1, rivals: 0, difficulty: 0, goals: [100, 90, 83] },
+  { id: 'curfew', name: 'Beat the Curfew', track: 'city', mode: 'time', laps: 1, rivals: 0, difficulty: 0, goals: [105, 95, 87] },
   { id: 'summit', name: 'Summit Run', track: 'mountain', mode: 'race', laps: 1, rivals: 5, difficulty: 0.6, goals: [3, 2, 1] },
   { id: 'switchback', name: 'Switchback Style', track: 'mountain', mode: 'drift', laps: 1, rivals: 0, difficulty: 0, goals: [900, 2000, 3500] },
-  { id: 'tide', name: 'Race the Tide', track: 'coastal', mode: 'time', laps: 1, rivals: 0, difficulty: 0, goals: [90, 80, 74] },
+  { id: 'tide', name: 'Race the Tide', track: 'coastal', mode: 'time', laps: 1, rivals: 0, difficulty: 0, goals: [95, 87, 81] },
   { id: 'grid', name: 'Full Grid', track: 'city', mode: 'race', laps: 2, rivals: 7, difficulty: 0.85, goals: [3, 2, 1] },
   { id: 'crown', name: 'Falken Crown', track: 'mountain', mode: 'race', laps: 2, rivals: 7, difficulty: 1.05, goals: [3, 2, 1] },
 ];
 /** Stars needed before a car can be driven in solo events. Friends' rooms always offer every car. */
-export const CAR_STARS: Record<string, number> = { vantara: 0, kestrel: 4, ronin: 10 };
+export const CAR_STARS: Record<string, number> = { m4: 0, vantara: 0, p911: 2, kestrel: 4, p930: 7, ronin: 10 };
+const PRICES = [400, 800, 1400, 2200, 3200];
+/** Cost of the next level, or 0 when fully upgraded. */
+export const price = (s: Settings, k: UpgradeKind) => (s.upgrades[k] >= MAX_UPGRADE ? 0 : PRICES[s.upgrades[k]]);
+export function buy(s: Settings, k: UpgradeKind) { const p = price(s, k); if (!p || (!TEST_MODE && s.credits < p)) return false; if (!TEST_MODE) s.credits -= p; s.upgrades[k]++; return true; }
+export const prize = (place: number, newStars: number, style: number) => 200 + ([300, 200, 100][place - 1] ?? 0) + newStars * 250 + Math.min(300, Math.round(style / 200) * 10);
 export const totalStars = (s: Settings) => Object.values(s.stars).reduce((a, b) => a + b, 0);
-export const unlocked = (s: Settings, car: string) => totalStars(s) >= (CAR_STARS[car] ?? 0);
-export const eventOpen = (s: Settings, i: number) => i === 0 || (s.stars[EVENTS[i - 1].id] ?? 0) > 0;
+export const unlocked = (s: Settings, car: string) => TEST_MODE || totalStars(s) >= (CAR_STARS[car] ?? 0);
+export const eventOpen = (s: Settings, i: number) => TEST_MODE || i === 0 || (s.stars[EVENTS[i - 1].id] ?? 0) > 0;
 export const nextEvent = (s: Settings) => EVENTS.find((e, i) => eventOpen(s, i) && !s.stars[e.id]) ?? EVENTS.find((e) => (s.stars[e.id] ?? 0) < 3) ?? EVENTS[0];
 export const starsFor = (e: CareerEvent, v: number) => e.goals.filter((g) => (e.mode === 'drift' ? v >= g : v > 0 && v <= g)).length;
 export const brief = (e: CareerEvent) => e.mode === 'race' ? `Finish in the top 3 of ${e.rivals + 1}. Win for three stars.` : e.mode === 'time' ? `Finish the lap under ${e.goals[0]} seconds.` : `Score ${e.goals[0]} drift points in one lap.`;

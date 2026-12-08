@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
-import { attribute, vec2, vec3, float, mix, smoothstep, fract, floor, abs, step, hash, positionWorld, cameraPosition, normalWorldGeometry, texture, max, fwidth, mx_noise_float, time, instanceIndex, instancedBufferAttribute, positionLocal } from 'three/tsl';
+import { attribute, vec2, vec3, float, mix, smoothstep, fract, floor, abs, step, hash, positionWorld, cameraPosition, normalWorldGeometry, texture, max, fwidth, time, instanceIndex, instancedBufferAttribute, positionLocal } from 'three/tsl';
+import { grain } from '../render/noise';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { rng } from '../../shared/math';
 import type { Track } from '../../shared/track';
@@ -74,7 +75,7 @@ function facade() {
   const office = step(0.86, hash(id.y.add(seed.mul(17)).add(900))), lit = max(step(rnd, share), office.mul(step(rnd, 0.85)));
   // Interior: bright ceiling, furniture silhouettes that shift with the viewing angle, and blinds drawn to random heights.
   const v = positionWorld.sub(cameraPosition).normalize(), dz = v.dot(n).abs().max(0.2), side = v.dot(vec3(n.z, 0, n.x.negate())).div(dz), rise = v.y.div(dz);
-  const ix = q.x.add(side.mul(0.7)), iy = f.y.add(rise.mul(0.35)), clutter = smoothstep(-0.05, 0.3, mx_noise_float(vec2(ix.mul(2.3), id.y.mul(9.1).add(seed))).mul(0.45).add(iy.sub(0.36)));
+  const ix = q.x.add(side.mul(0.7)), iy = f.y.add(rise.mul(0.35)), clutter = smoothstep(-0.05, 0.3, grain(vec2(ix.mul(2.3), id.y.mul(9.1).add(seed))).mul(0.45).add(iy.sub(0.36)));
   const blind = step(hash(key.add(id.x).add(55)).mul(1.5), f.y), inside = mix(float(0.25), float(1), clutter).mul(smoothstep(0.0, 1.1, iy).mul(0.9).add(0.25));
   const tint = mix(vec3(1, 0.6, 0.28), vec3(0.6, 0.78, 1), max(office, step(0.78, hash(key.add(77))))), level = hash(key.add(31)).mul(0.6).add(0.2);
   const near = tint.mul(level).mul(mix(inside, float(0.32), blind)).mul(lit).mul(win), far = mix(vec3(1, 0.62, 0.32), vec3(0.62, 0.78, 1), hash(seed.add(8)).mul(0.6)).mul(share.add(0.1)).mul(0.22);
@@ -82,10 +83,10 @@ function facade() {
   // Street level: shop windows with stock on shelves, shutters, and a neon fascia on some buildings.
   const su = uv.x.div(4.6), shop = floor(su).add(seed.mul(29)).add(800), sf = fract(su), hue = hash(shop.mul(0.37).floor()), neon = mix(mix(vec3(1, 0.06, 0.42), vec3(0.04, 0.65, 1), step(0.34, hue)), vec3(1, 0.42, 0.06), step(0.7, hue));
   const pane = smoothstep(0.04, 0.06, sf).mul(smoothstep(0.96, 0.94, sf)).mul(smoothstep(0.75, 0.8, uv.y)).mul(smoothstep(3.6, 3.55, uv.y)).mul(step(0.018, abs(fract(sf.mul(2)).sub(0.5)).add(0.0)));
-  const stock = mx_noise_float(vec2(uv.x.add(side.mul(1.2)).mul(3.1), floor(uv.y.mul(1.7)).mul(5.3).add(seed))).mul(0.5).add(0.5), shelf = smoothstep(0.1, 0.16, fract(uv.y.mul(1.7)));
+  const stock = grain(vec2(uv.x.add(side.mul(1.2)).mul(3.1), floor(uv.y.mul(1.7)).mul(5.3).add(seed))).mul(0.5).add(0.5), shelf = smoothstep(0.1, 0.16, fract(uv.y.mul(1.7)));
   const shops = mix(vec3(1, 0.72, 0.44), neon, hash(shop.add(4)).mul(0.5)).mul(pane).mul(step(0.38, hash(shop.add(9)))).mul(stock.mul(shelf).mul(0.75).add(0.1)).mul(uv.y.mul(0.16).add(0.25))
     .add(neon.mul(smoothstep(0.09, 0.04, abs(uv.y.sub(4.15)))).mul(step(0.62, hash(seed.add(43)))).mul(3.5)).mul(float(1).sub(up));
-  const skin = mix(vec3(0.07, 0.075, 0.085), vec3(0.2, 0.15, 0.12), hash(seed.add(5))).mul(mx_noise_float(vec2(uv.x.mul(0.4), uv.y.mul(0.12))).mul(0.25).add(0.9)), glass = win.mul(up).mul(wall);
+  const skin = mix(vec3(0.07, 0.075, 0.085), vec3(0.2, 0.15, 0.12), hash(seed.add(5))).mul(grain(vec2(uv.x.mul(0.4), uv.y.mul(0.12))).mul(0.25).add(0.9)), glass = win.mul(up).mul(wall);
   // Light spilling up from the street, so that masonry reads as a surface.
   const spill = skin.mul(vec3(1, 0.72, 0.5)).mul(uv.y.div(-11).exp().mul(0.75).add(0.05)).mul(float(1).sub(glass.mul(0.85)));
   m.emissiveNode = glow.add(shops).mul(wall).add(spill);

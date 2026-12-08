@@ -17,26 +17,51 @@ export interface CarSpec {
   /** Garage bars, 0..1 */
   stats: { speed: number; acceleration: number; handling: number; drift: number; nitro: number };
   kit: 'gt' | 'street' | 'track';
+  model: 'concept' | 'm4' | 'p911' | 'p930';
+  /** Collision footprint in metres, measured from the model. */
+  hull: { halfWidth: number; front: number; rear: number };
 }
+const CONCEPT = { model: 'concept' as const, hull: { halfWidth: 1.12, front: 2.4, rear: 1.94 } };
 
 const deg = Math.PI / 180;
 export const CARS: CarSpec[] = [
   {
-    id: 'vantara', name: 'Vantara S', tagline: 'Balanced all-wheel-drive grand tourer', kit: 'street',
+    id: 'm4', name: 'BMW M4 Competition', tagline: 'Rear-biased coupe. Grips hard, slides on request', kit: 'street', model: 'm4', hull: { halfWidth: 0.96, front: 2.38, rear: 2.41 },
+    mass: 1420, torque: 815, gears: [3.1, 2.2, 1.66, 1.32, 1.08, 0.9, 0.76], finalDrive: 3.5,
+    drag: 0.6, downforce: 2, gripFront: 1.74, gripRear: 1.84, driveFront: 0.3,
+    topSpeed: 207, nitroThrust: 7.1, driftAngle: 40 * deg,
+    stats: { speed: 0.8, acceleration: 0.83, handling: 0.8, drift: 0.8, nitro: 0.76 },
+  },
+  {
+    id: 'p911', name: 'Porsche 911 Carrera 4S', tagline: 'All-wheel drive. Calm, quick and precise', kit: 'street', model: 'p911', hull: { halfWidth: 0.93, front: 2.31, rear: 2.08 },
+    mass: 1360, torque: 770, gears: [3.15, 2.25, 1.7, 1.35, 1.1, 0.92, 0.78], finalDrive: 3.5,
+    drag: 0.59, downforce: 2.3, gripFront: 1.78, gripRear: 1.92, driveFront: 0.4,
+    topSpeed: 210, nitroThrust: 6.8, driftAngle: 35 * deg,
+    stats: { speed: 0.82, acceleration: 0.84, handling: 0.9, drift: 0.56, nitro: 0.72 },
+  },
+  {
+    id: 'p930', name: 'Porsche 930 Turbo', tagline: '1975 rear-drive classic. Sideways is normal', kit: 'street', model: 'p930', hull: { halfWidth: 0.98, front: 2.2, rear: 2.2 },
+    mass: 1300, torque: 780, gears: [2.95, 2.1, 1.6, 1.27, 1.03, 0.86, 0.72], finalDrive: 3.5,
+    drag: 0.6, downforce: 1.7, gripFront: 1.72, gripRear: 1.77, driveFront: 0.1,
+    topSpeed: 218, nitroThrust: 7.7, driftAngle: 44 * deg,
+    stats: { speed: 0.9, acceleration: 0.8, handling: 0.66, drift: 0.95, nitro: 0.86 },
+  },
+  {
+    id: 'vantara', name: 'Vantara S', tagline: 'Balanced all-wheel-drive grand tourer', kit: 'street', ...CONCEPT,
     mass: 1400, torque: 800, gears: [3.1, 2.2, 1.66, 1.32, 1.08, 0.9, 0.76], finalDrive: 3.5,
     drag: 0.6, downforce: 1.9, gripFront: 1.72, gripRear: 1.84, driveFront: 0.4,
     topSpeed: 205, nitroThrust: 7, driftAngle: 38 * deg,
     stats: { speed: 0.78, acceleration: 0.82, handling: 0.8, drift: 0.7, nitro: 0.75 },
   },
   {
-    id: 'kestrel', name: 'Kestrel GT-R', tagline: 'Track aero. Brakes late, corners flat', kit: 'track',
+    id: 'kestrel', name: 'Kestrel GT-R', tagline: 'Track aero. Brakes late, corners flat', kit: 'track', ...CONCEPT,
     mass: 1280, torque: 720, gears: [3.2, 2.3, 1.74, 1.38, 1.14, 0.96, 0.82], finalDrive: 3.5,
     drag: 0.64, downforce: 3.1, gripFront: 1.84, gripRear: 1.96, driveFront: 0.3,
     topSpeed: 212, nitroThrust: 6.4, driftAngle: 34 * deg,
     stats: { speed: 0.7, acceleration: 0.78, handling: 0.97, drift: 0.5, nitro: 0.66 },
   },
   {
-    id: 'ronin', name: 'Ronin V10', tagline: 'Rear-drive. Long slides, huge top end', kit: 'gt',
+    id: 'ronin', name: 'Ronin V10', tagline: 'Rear-drive. Long slides, huge top end', kit: 'gt', ...CONCEPT,
     mass: 1460, torque: 900, gears: [2.9, 2.06, 1.56, 1.24, 1.0, 0.83, 0.69], finalDrive: 3.5,
     drag: 0.57, downforce: 1.6, gripFront: 1.7, gripRear: 1.74, driveFront: 0.12,
     topSpeed: 226, nitroThrust: 8, driftAngle: 44 * deg,

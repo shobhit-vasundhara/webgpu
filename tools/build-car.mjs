@@ -5,6 +5,7 @@ import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { weld, simplify, join, prune, dedup, flatten, meshopt, textureCompress, unpartition } from '@gltf-transform/functions';
 import { MeshoptSimplifier, MeshoptEncoder } from 'meshoptimizer';
 import sharp from 'sharp';
+import { slim } from './car-slim.mjs';
 import { mkdir } from 'node:fs/promises';
 
 await MeshoptSimplifier.ready; await MeshoptEncoder.ready;
@@ -41,6 +42,8 @@ for (const lod of LODS) {
     n.listChildren().forEach((c) => walk(c, wheel, killed));
   };
   scene.listChildren().forEach((c) => walk(c, null));
+  // Tyre artwork carries logos: drop it from the shipped files.
+  for (const m of root.listMaterials()) if (/^Tire/.test(m.getName())) { m.setBaseColorTexture(null); if (/side/i.test(m.getName())) m.setNormalTexture(null); }
   for (const { n, wheel, matrix, name } of all) {
     const isStatic = wheel && /BrakePad/.test(name);
     const g = wheel ? group(wheel + (isStatic ? '_caliper' : '_spin'), wheels[wheel]) : group('Body');
@@ -58,6 +61,7 @@ for (const lod of LODS) {
   Object.values(groups).forEach((g) => scene.addChild(g));
   await doc.transform(prune(), dedup(), weld());
   await doc.transform(simplify({ simplifier: MeshoptSimplifier, ratio: lod.ratio, error: lod.error, lockBorder: false }));
+  if (lod.far) slim(doc);
   await doc.transform(join({ keepNamed: false, keepMeshes: false, filter: undefined }), prune({ keepAttributes: false }));
   await doc.transform(textureCompress({ encoder: sharp, targetFormat: 'webp', resize: lod.far ? [256, 256] : [1024, 1024], quality: 88 }));
   await doc.transform(unpartition(), meshopt({ encoder: MeshoptEncoder, level: 'medium' }));

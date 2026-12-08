@@ -1,3 +1,4 @@
+import { PAINTS } from '../../shared/cars';
 import { CHECKPOINTS, DT, TICK_RATE } from '../../shared/constants';
 import { IDLE_RPM, REDLINE } from '../../shared/vehicle';
 import type { RaceView } from '../game/race-view';
@@ -19,8 +20,13 @@ export class Hud {
   constructor(private view: RaceView, private settings: Settings, private style: Style, goal: { title: string; text: string; live?: () => string }, onPause: () => void) {
     const { session } = view, t = session.sim.track, sim0 = session.sim; this.map = outline(t.px, t.pz);
     const s = svg('svg', { viewBox: '-6 -6 112 112', class: 'map' }, svg('path', { d: this.map.path, class: 'road' }), svg('path', { d: this.map.path, class: 'line' }));
-    for (const r of [...session.racers].sort((a) => (a.id === session.localId ? 1 : -1))) { const c = svg('circle', { r: r.id === session.localId ? 4.4 : 3, class: r.id === session.localId ? 'me' : '' }); this.dots.set(r.id, c); s.append(c); }
     for (const it of t.items) if (it.kind !== 'nitro') { const q = t.pose(it.s).pos, [x, y] = this.map.at(q.x, q.z); s.append(svg('circle', { cx: x, cy: y, r: 2, class: it.kind })); }
+    // Every driver in their own paint colour; people also get their name.
+    for (const r of [...session.racers].sort((a) => (a.id === session.localId ? 1 : -1))) {
+      const mine = r.id === session.localId, dot = svg('circle', { r: mine ? 4.6 : 4, class: mine ? 'me' : 'rival' }), g = svg('g', {}, dot);
+      if (!mine) { dot.setAttribute('style', `fill:#${(PAINTS.find((p) => p.id === r.paint) ?? PAINTS[0]).color.toString(16).padStart(6, '0')}`); if (r.human) { const label = svg('text', { x: 6.5, y: 2.6 }); label.textContent = r.name; g.append(label); } }
+      this.dots.set(r.id, g); s.append(g);
+    }
     this.goal = goal; this.brief.append(h('b', {}, goal.title), h('span', {}, goal.text), h('small', {}, `${t.def.name}, ${(t.length * sim0.laps / 1000).toFixed(1)} km`));
     this.rows = session.racers.map(() => { const li = h('li', {}, h('b'), h('span'), h('em')); this.board.append(li); return li; });
     this.el = h('div.hud', {}, h('div.tl', {}, h('div.place', {}, this.pos, this.of), this.board), h('div.tr', {}, h('div.lap', {}, h('label', {}, 'Lap'), this.lap, this.lapOf), h('div.gates', {}, this.gates), this.time, this.best, this.net),
@@ -40,7 +46,7 @@ export class Hud {
     const lit = Math.round(((st.rpm - IDLE_RPM) / (REDLINE - IDLE_RPM)) * REV);
     if (this.revs.dataset.n !== String(lit)) { this.revs.dataset.n = String(lit); [...this.revs.children].forEach((c, i) => { c.className = i < lit ? (i > REV * 0.84 ? 'hot' : 'on') : ''; }); }
     this.nitro.style.transform = `scaleX(${st.nitro.toFixed(3)})`; this.nitroBox.classList.toggle('burn', !!st.boosting);
-    for (const c of sim.cars) { const p = c.body.translation(), [x, y] = this.map.at(p.x, p.z), d = this.dots.get(c.id); d?.setAttribute('transform', `translate(${x.toFixed(1)} ${y.toFixed(1)})`); }
+    for (const c of sim.cars) { const p = c.body.translation(), [x, y] = this.map.at(p.x, p.z), d = this.dots.get(c.id); d?.setAttribute('transform', `translate(${x.toFixed(1)} ${y.toFixed(1)})`); d?.setAttribute('display', c.active ? 'inline' : 'none'); }
 
     this.boardAt -= dt;
     if (this.boardAt < 0) {

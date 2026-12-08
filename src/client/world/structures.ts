@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
-import { attribute, texture, vec2, vec3, float, mix, smoothstep, fract, abs, mx_noise_float, positionWorld, normalMap, step } from 'three/tsl';
+import { attribute, texture, vec2, vec3, float, mix, smoothstep, fract, abs, positionWorld, normalMap, step } from 'three/tsl';
+import { grain } from '../render/noise';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Track } from '../../shared/track';
 import type { PbrSet } from '../render/assets';
@@ -17,7 +18,7 @@ export function buildStructures(track: Track, sky: Float32Array, hf: Heightfield
   };
   const steel = new THREE.MeshStandardNodeMaterial({ color: 0x9aa0a4, metalness: 0.85, roughness: 0.42, side: THREE.DoubleSide });
   steel.aoNode = attribute('sky', 'float') as any;
-  steel.roughnessNode = mx_noise_float(positionWorld.mul(1.7)).mul(0.14).add(0.45);
+  steel.roughnessNode = grain(positionWorld.mul(1.7)).mul(0.14).add(0.45);
   const conc = concreteMaterial(concrete, false, track.def.theme === 'city' ? 0.22 : 0), kind = (i: number) => track.kindAt(i / n);
 
   const barrier = (i: number, side: number): Kind => {
@@ -142,7 +143,7 @@ export function boxUv(g: THREE.BufferGeometry) {
 function concreteMaterial(t: PbrSet, lining = false, lamps = 0) {
   const m = new THREE.MeshStandardNodeMaterial({ metalness: 0 });
   const uvw = (attribute('uv', 'vec2') as any).mul(0.28), sky: any = attribute('sky', 'float'), r: any = attribute('road', 'vec2');
-  const grime = mx_noise_float(positionWorld.mul(vec3(0.5, 0.16, 0.5))).mul(0.5).add(0.5);
+  const grime = grain(positionWorld.mul(vec3(0.5, 0.16, 0.5))).mul(0.5).add(0.5);
   let c: any = texture(t.diff, uvw).rgb.mul(mix(float(0.62), float(1.05), grime));
   if (lining) {
     // Tiled lower wall with a hazard stripe, panel joints overhead.

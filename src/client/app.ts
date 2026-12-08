@@ -1,11 +1,11 @@
-import { CARS, getCar } from '../shared/cars';
+import { CARS, getCar, type Upgrades } from '../shared/cars';
 import { DT } from '../shared/constants';
 import type { PlayerState } from '../shared/protocol';
 import { initPhysics } from '../shared/sim';
 import { DEFAULT_TRACK, getTrack } from '../shared/tracks';
 import { GameAudio } from './audio/audio';
 import { assist } from './game/assist';
-import { brief, nextEvent, starsFor, unlocked, type CareerEvent } from './game/career';
+import { brief, nextEvent, prize, starsFor, unlocked, type CareerEvent } from './game/career';
 import { Style } from './game/style';
 import { InputSystem } from './game/input';
 import { RaceView } from './game/race-view';
@@ -27,7 +27,7 @@ import { buildWorld, type World } from './world';
 
 export type Screen = 'menu' | 'solo' | 'online' | 'garage' | 'profile' | 'settings' | 'lobby' | 'welcome' | 'career' | 'tracks';
 const SHOT: Record<Screen, Shot> = { menu: 'menu', solo: 'side', online: 'lobby', garage: 'garage', profile: 'side', settings: 'menu', lobby: 'lobby', welcome: 'garage', career: 'side', tracks: 'fly' };
-interface Race { session: Session; view: RaceView; hud: Hud; done: boolean; top: number; drift: number; hits: number; hitAt: number; style: Style; coach?: Coach; event?: CareerEvent }
+interface Race { session: Session; view: RaceView; hud: Hud; done: boolean; top: number; drift: number; hits: number; hitAt: number; style: Style; coach?: Coach; event?: CareerEvent; credits: number }
 
 /** Game flow: boot, menus, races. Subsystems never talk to each other directly; they meet here. */
 export class App {
@@ -41,16 +41,32 @@ export class App {
   async boot() {
     this.ui.append(this.page, this.toastEl, this.loading); this.showLoading('Starting engine', 0);
     const q = new URLSearchParams(location.search);
-    this.engine = new Engine(this.canvas, this.settings.quality === 'auto' ? 'high' : this.settings.quality, q.has('webgl'));
+    this.engine = new Engine(this.canvas, this.settings.quality === 'auto' ? 'low' : this.settings.quality, q.has('webgl'));
     await Promise.all([this.engine.init(), initPhysics(), document.fonts.load('800 20px "Saira Variable"').catch(() => null)]);
-    if (this.settings.quality === 'auto' && this.engine.backend !== 'WebGPU') this.engine.setQuality('medium');
-    this.assets = new Assets(this.engine.renderer, () => this.engine.quality.anisotropy); this.assets.onProgress = (f) => this.showLoading('Loading world', f * 0.8);
+    const auto = this.settings.quality === 'auto', known = this.settings.tier?.gpu === this.gpuKey; if (!known) this.settings.tier = undefined;
+    if (auto) this.engine.setQuality(this.settings.tier?.name ?? this.engine.guess());
+    this.assets = new Assets(this.engine.renderer, () => this.engine.quality.anisotropy); this.assets.onProgress = (f) => { if (this.loading.classList.contains('on')) this.showLoading('Loading world', f * 0.8); }; // never opens the screen by itself
     this.perf = new Perf(this.engine); this.ui.append(this.perf.el); this.wire();
-    await this.openWorld(this.track);
+    await this.openWorld(this.track); if (auto && !known) await this.calibrate();
     const code = q.get('room'), resumed = await this.lobby.resume();
     if (resumed) this.enterRoom(resumed); else if (code) this.go('online', code.toUpperCase().slice(0, 5)); else this.go(this.settings.onboarded ? 'menu' : 'welcome');
     if (/^(localhost|127\.)/.test(location.hostname)) void fetch('/health').then((r) => r.json()).then((j) => { this.lan = j.lan ?? []; }).catch(() => undefined);
-    this.hideLoading(); this.last = performance.now(); this.engine.renderer.setAnimationLoop(() => this.frame());
+    this.hideLoading(); this.last = performance.now(); this.engine.renderer.setAnimationLoop(() => this.frame()); void this.fetchCars();
+  }
+
+  /** Loads the other cars quietly in the menus, so the garage switches at once. */
+  private async fetchCars() {
+    for (const model of new Set(CARS.map((c) => c.model))) for (const lod of this.engine.quality.lite ? [1, 2] : [0, 1, 2]) {
+      while (this.race) await new Promise((r) => setTimeout(r, 1000));
+      await this.assets.model(`/assets/car/${model === 'concept' ? '' : `${model}/`}lod${lod}.glb`).catch(() => undefined);
+    }
+  }
+  private get gpuKey() { return `${this.engine.backend} ${this.engine.gpu}`; }
+  /** First visit on this hardware: time real frames and step down before the first race, not during it. */
+  private async calibrate() {
+    const ms = await this.engine.measure(this.world!.scene), order = Object.keys(QUALITY) as QualityName[], from = order.indexOf(this.engine.quality.name), to = Math.max(0, from - (ms > 40 ? 4 : ms > 22 ? 2 : ms > 11 ? 1 : 0));
+    this.settings.tier = { gpu: this.gpuKey, name: order[to] }; this.save();
+    if (to !== from) { this.engine.setQuality(order[to]); await this.openWorld(this.track); }
   }
 
   private wire() {
@@ -77,9 +93,10 @@ export class App {
   private openWorld(id: string) { const job = this.busy.then(() => this.loadWorld(id)); this.busy = job.catch(() => undefined); return job; }
   private async loadWorld(id: string) {
     this.track = id;
+    const want = this.settings.quality === 'auto' && this.settings.tier?.name; if (want && want !== this.engine.quality.name) { this.endRace(); this.engine.setQuality(want); }
     if (this.world?.track.def.id !== id || this.worldQuality !== this.engine.quality.name) {
       this.showLoading('Loading world', 0.1); await new Promise((r) => setTimeout(r, 40));
-      this.stage?.dispose(); this.stage = undefined; this.world?.dispose();
+      this.endRace(); this.stage?.dispose(); this.stage = undefined; this.world?.dispose();
       this.world = await buildWorld(getTrack(id), this.engine.renderer, this.assets, this.engine.quality); this.worldQuality = this.engine.quality.name;
     }
     if (!this.stage) {
@@ -88,7 +105,7 @@ export class App {
     }
   }
   async setTrack(id: string) { if (id === this.track && this.world?.track.def.id === id) return; await this.openWorld(id); this.hideLoading(); }
-  applyQuality() { const q = this.settings.quality; this.engine.auto = true; this.engine.setQuality(q === 'auto' ? (this.engine.backend === 'WebGPU' ? 'high' : 'medium') : q); }
+  applyQuality() { const q = this.settings.quality; this.engine.auto = true; if (q === 'auto') this.settings.tier = undefined; this.engine.setQuality(q === 'auto' ? this.engine.guess() : q); }
   save() { saveSettings(this.settings); }
   saveCar() { this.save(); void this.stage?.show(this.settings.car, this.settings.paint); this.lobby.room?.send('car', { car: this.settings.car, paint: this.settings.paint }); }
 
@@ -101,8 +118,10 @@ export class App {
   // --- Races ---------------------------------------------------------------
   async startSolo() {
     const e = this.event; await this.openWorld(e?.track ?? this.track);
-    const { name, paint } = this.settings, car = unlocked(this.settings, this.settings.car) ? this.settings.car : 'vantara';
-    await this.startRace(new LocalSession(this.track, { name, car, paint }, e?.rivals ?? this.rivals, e?.difficulty ?? this.difficulty, e?.laps));
+    const { name, paint } = this.settings, car = unlocked(this.settings, this.settings.car) ? this.settings.car : 'm4';
+    // Career rivals get faster through the season. Quick races match your own car.
+    const up = this.settings.upgrades, level = e ? Math.round(e.difficulty * 2) : Math.floor((up.engine + up.grip + up.nitro) / 3), rivals: Upgrades = { engine: level, grip: level, nitro: level };
+    await this.startRace(new LocalSession(this.track, { name, car, paint }, e?.rivals ?? this.rivals, e?.difficulty ?? this.difficulty, e?.laps, up, rivals));
   }
   startEvent(e: CareerEvent) { this.event = e; return this.startSolo(); }
   startQuick() { this.event = undefined; return this.startSolo(); }
@@ -119,7 +138,7 @@ export class App {
     style.onEvent = (t, p, k) => hud.pop(t, p, k); style.onItem = (k, g) => { this.audio.pickup(k === 'pad'); this.world?.items.take(g); };
     hud.onBeep = (go) => this.audio.beep(go); hud.onLap = () => this.audio.lap();
     view.update(1 / 60, false); await this.engine.warm(this.world!.scene);
-    this.race = { session, view, hud, done: false, top: 0, drift: 0, hits: 0, hitAt: 0, style, coach, event }; this.paused = false; this.input.enabled = true; this.last = performance.now();
+    this.race = { session, view, hud, done: false, top: 0, drift: 0, hits: 0, hitAt: 0, style, coach, event, credits: 0 }; this.paused = false; this.input.enabled = true; this.last = performance.now();
     this.audio.startRace(view.local, view.views); this.page.replaceChildren(hud.el); (document.activeElement as HTMLElement)?.blur?.(); this.hideLoading();
   }
   private endRace() { if (!this.race) return; this.audio.stopRace(); this.race.view.dispose(true); this.race.session.dispose(); this.race = undefined; this.paused = false; }
@@ -133,10 +152,10 @@ export class App {
       !online && b('Restart', () => void this.startSolo()), b('Settings', () => this.page.replaceChildren(r.hud.el, screens.settings(this, () => this.setPaused(true)))), b(online ? 'Leave race' : 'Quit to menu', () => { if (online) this.leaveRoom(); else void this.toMenu('menu'); })));
   }
 
-  private showResults(rows: screens.ResultRow[], buttons: HTMLElement[], award?: HTMLElement) {
+  private showResults(rows: screens.ResultRow[], buttons: HTMLElement[], award?: HTMLElement, newStars = 0) {
     const r = this.race!, s = this.settings, k = s.units === 'kmh' ? 3.6 : 2.23694, first = !r.done; r.done = true;
-    if (first) { s.races++; s.onboarded = true; if (rows[0]?.me && rows[0].time && rows.length > 1) s.wins++; const b = r.hud.bestLap, id = this.track; if (b && (!s.best[id] || b < s.best[id])) s.best[id] = b; this.save(); }
-    const stats: [string, string][] = [['Best lap', r.hud.bestLap ? clock(r.hud.bestLap) : 'None'], ['Top speed', `${Math.round(r.top * k)} ${s.units === 'kmh' ? 'km/h' : 'mph'}`], ['Time drifting', r.drift.toFixed(1) + ' s'], ['Style points', r.style.total.toLocaleString('en')], ['Contacts', String(r.hits)]];
+    if (first) { s.races++; s.onboarded = true; if (rows[0]?.me && rows[0].time && rows.length > 1) s.wins++; const b = r.hud.bestLap, id = this.track; if (b && (!s.best[id] || b < s.best[id])) s.best[id] = b; const me = rows.findIndex((x) => x.me); r.credits = rows[me]?.time ? prize(rows.length > 1 ? me + 1 : 0, newStars, r.style.total) : 0; s.credits += r.credits; this.save(); }
+    const stats: [string, string][] = [['Best lap', r.hud.bestLap ? clock(r.hud.bestLap) : 'None'], ['Top speed', `${Math.round(r.top * k)} ${s.units === 'kmh' ? 'km/h' : 'mph'}`], ['Time drifting', r.drift.toFixed(1) + ' s'], ['Style points', r.style.total.toLocaleString('en')], ['Contacts', String(r.hits)], ['Credits earned', `+${r.credits}`]];
     this.page.replaceChildren(screens.results(rows, stats, buttons, award)); if (this.input.padName) buttons[0]?.focus();
   }
   private finishSolo(r: Race) {
@@ -146,13 +165,13 @@ export class App {
     // Rivals still on track get an estimate from their remaining distance instead of a false DNF.
     const now = (sim.tick - sim.startTick) * DT, total = sim.laps * sim.track.length;
     sim.ranking().forEach((c, i) => { if (!rows[i].time) rows[i].time = now + (total - sim.distance(c)) / Math.max(30, sim.distance(c) / now); });
-    const e = r.event, s = this.settings; let award: HTMLElement | undefined;
+    const e = r.event, s = this.settings; let award: HTMLElement | undefined, gained = 0;
     if (e) {
       const me = rows.findIndex((x) => x.me), v = e.mode === 'race' ? me + 1 : e.mode === 'time' ? rows[me].time : r.style.drift, stars = starsFor(e, v), had = CARS.filter((c) => unlocked(s, c.id)).length;
-      s.stars[e.id] = Math.max(s.stars[e.id] ?? 0, stars); const won = CARS.filter((c) => unlocked(s, c.id)); award = screens.award(e, stars, v, won.length > had ? won.at(-1)!.name : '');
+      gained = Math.max(0, stars - (s.stars[e.id] ?? 0)); s.stars[e.id] = Math.max(s.stars[e.id] ?? 0, stars); const won = CARS.filter((c) => unlocked(s, c.id)); award = screens.award(e, stars, v, won.length > had ? won.at(-1)!.name : '');
     }
     const next = e && nextEvent(s);
-    this.showResults(rows, [next && next !== e && s.stars[e.id] ? h('button.primary', { onclick: () => void this.continueCareer() }, `Next: ${next.name}`) : null, h(next && next !== e && s.stars[e!.id] ? 'button.ghost' : 'button.primary', { onclick: () => void this.startSolo() }, e ? 'Try again' : 'Race again'), h('button.ghost', { onclick: () => void this.toMenu(e ? 'career' : 'solo') }, e ? 'All events' : 'Change setup'), h('button.ghost', { onclick: () => void this.toMenu('menu') }, 'Main menu')].filter((x) => x !== null), award);
+    this.showResults(rows, [next && next !== e && s.stars[e.id] ? h('button.primary', { onclick: () => void this.continueCareer() }, `Next: ${next.name}`) : null, h(next && next !== e && s.stars[e!.id] ? 'button.ghost' : 'button.primary', { onclick: () => void this.startSolo() }, e ? 'Try again' : 'Race again'), h('button.ghost', { onclick: () => void this.toMenu(e ? 'career' : 'solo') }, e ? 'All events' : 'Change setup'), h('button.ghost', { onclick: () => void this.toMenu('menu') }, 'Main menu')].filter((x) => x !== null), award, gained);
   }
 
   // --- Rooms ---------------------------------------------------------------
@@ -172,7 +191,9 @@ export class App {
           this.lobbyScreen!.render(s);
         } else if ((s.phase === 'loading' || s.phase === 'race') && this.raceNo !== s.race) {
           phase = s.phase; this.raceNo = s.race; await this.openWorld(s.track);
-          const n = new NetSession(room); n.rtt = this.lobby.rtt || 60; await this.startRace(n); room.send('loaded');
+          const n = new NetSession(room); n.rtt = this.lobby.rtt || 60; await this.startRace(n); room.send('loaded', s.race);
+        } else if (s.phase === 'loading' && this.race) { this.showWaiting(room);
+        } else if (s.phase === 'race' && this.waiting.isConnected) { this.waiting.remove();
         } else if (s.phase === 'results' && phase !== 'results' && this.race) {
           phase = 'results'; const host = s.host === room.sessionId;
           const rows = ([...s.players.entries()] as [string, PlayerState][]).sort((a, b) => a[1].place - b[1].place).map(([id, p]) => ({ name: p.name, car: getCar(p.car).name, time: p.time, me: id === room.sessionId }));
@@ -184,7 +205,18 @@ export class App {
     // State may settle while a track is loading, with no further patch to wake us.
     const poll = setInterval(() => { if (this.lobby.room !== room) clearInterval(poll); else void sync(); }, 500);
     room.onDrop(() => { this.connected = false; this.toast('Connection lost. Reconnecting'); }); room.onReconnect(() => { this.connected = true; this.toast('Reconnected'); });
-    room.onLeave((code) => { if (this.lobby.room !== room) return; this.toast(code === 4100 ? 'The host removed you from the room' : 'Disconnected from the room'); this.leaveRoom(); });
+    room.onLeave((code) => { if (this.lobby.room !== room) return; this.toast(code === 4100 ? 'The host removed you from the room' : code === 4101 ? 'Loading took too long, so the race started without you' : 'Disconnected from the room'); this.leaveRoom(); });
+  }
+  /** Covers the grid until every invited player has finished loading. */
+  private waiting = h('section.panel.paused.waiting'); private waitingFor = '';
+  private showWaiting(room: RaceRoomClient) {
+    const s = room.state, list = [...s.players.entries()] as [string, PlayerState][], sig = JSON.stringify([s.race, s.host, list.map(([id, p]) => [id, p.loaded, p.connected])]);
+    if (!s.players.get(room.sessionId)?.loaded) room.send('loaded', s.race); // lost in a dropped connection
+    if (!this.waiting.isConnected) this.page.append(this.waiting); if (sig === this.waitingFor) return; this.waitingFor = sig;
+    const left = list.filter(([, p]) => !p.loaded || !p.connected);
+    this.waiting.replaceChildren(h('header', {}, h('h1', {}, 'Waiting for everyone'), h('p', {}, left.length ? `${left.map(([, p]) => p.name).join(', ')} still loading. The countdown starts when all cars are ready.` : 'All ready.')),
+      h('ul.drivers', {}, list.map(([id, p]) => { const ok = p.loaded && p.connected; return h('li', {}, h('b', {}, p.name), h(ok ? 'em.ok' : 'em', {}, ok ? 'Ready' : p.connected ? 'Loading' : 'Reconnecting'), !ok && p.connected && s.host === room.sessionId && id !== room.sessionId && h('button.kick', { onclick: () => room.send('kick', id) }, 'Remove')); })),
+      h('button.ghost', { onclick: () => this.leaveRoom() }, 'Leave room'));
   }
   leaveRoom() { void this.lobby.leave(); this.lobbyScreen = undefined; history.replaceState(null, '', location.pathname); void this.toMenu('menu'); }
 
@@ -204,6 +236,10 @@ export class App {
     } else this.stage?.update(dt);
     if (this.world) this.engine.render(this.world.scene);
     this.perf.frame(ms, performance.now() - now, r?.session, this.lobby.rtt);
-    if (r && !this.paused && this.engine.adapt(ms) && this.settings.quality === 'auto') { const order = Object.keys(QUALITY) as QualityName[], n = order.indexOf(this.engine.quality.name); if (n > 0) { this.engine.setQuality(order[n - 1]); this.worldQuality = this.engine.quality.name; } }
+    if (r && !this.paused && this.engine.adapt(ms) && this.settings.quality === 'auto') {
+      // Switching now would recompile every shader mid-corner, so the lighter tier waits for the next race.
+      const order = Object.keys(QUALITY) as QualityName[], n = order.indexOf(this.engine.quality.name);
+      if (n > 0) { this.settings.tier = { gpu: this.gpuKey, name: order[n - 1] }; this.save(); this.toast('Graphics will be lighter from the next race'); }
+    }
   }
 }

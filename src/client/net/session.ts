@@ -19,7 +19,7 @@ export class NetSession implements Session {
   readonly stats = { correction: 0, replay: 0, margin: 0, inRate: 0, outRate: 0, inBytes: 0 };
   private acc = 0; private started = false; private inputs: DriverInput[] = Array(HISTORY).fill(NEUTRAL);
   private pending?: Snapshot; private lastSnap = -1; private margin = TARGET_MARGIN; private offsets = new Map<number, Offset>();
-  private count = { in: 0, out: 0, bytes: 0, t: performance.now() }; private off: () => void; private unsent = 0;
+  private count = { in: 0, out: 0, bytes: 0, t: performance.now() }; private off: () => void; private unsent = 0; private coarse = 0;
 
   constructor(private room: Room<any, RoomState>) {
     const s = room.state, players = ([...s.players.entries()] as [string, PlayerState][]).sort((a, b) => a[1].slot - b[1].slot);
@@ -44,7 +44,9 @@ export class NetSession implements Session {
     for (const o of this.offsets.values()) { o.x *= f; o.y *= f; o.z *= f; }
     if (!this.started) return;
     // Nudge local time so that inputs keep arriving a few ticks early.
-    const rate = 1 + clamp((TARGET_MARGIN - this.margin) * 0.012, -0.05, 0.05);
+    // Slow machines send several ticks at once, so they need a longer lead.
+    this.coarse += (clamp(dt / DT - 1, 0, 6) - this.coarse) * 0.05;
+    const rate = 1 + clamp((TARGET_MARGIN + this.coarse - this.margin) * 0.012, -0.05, 0.05);
     this.acc = Math.min(this.acc + dt * rate, 0.12);
     while (this.acc >= DT) {
       this.acc -= DT;

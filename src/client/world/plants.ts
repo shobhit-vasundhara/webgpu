@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { attribute, texture, vec2, vec3, vec4, float, mix, floor, fract, cameraPosition, uv, positionGeometry, varying, atan, cameraViewMatrix, time, sin, mod, normalize, smoothstep } from 'three/tsl';
+import { detail } from '../render/quality';
 import type { Assets, PlantMeta } from '../render/assets';
 
 export interface PlantSpot { x: number; y: number; z: number; scale: number; seed: number }
@@ -32,10 +33,10 @@ export async function plantMesh(assets: Assets, name: string, spots: PlantSpot[]
   const cell = (v: any): any => { const k = mod(v, meta.views); return vec2(uv().x.add(mod(k, meta.cols)).div(meta.cols), float(1).sub(floor(k.div(meta.cols)).add(float(1).sub(uv().y.clamp(0.002, 0.998))).div(meta.rows))); };
   const ua = cell(v0), ub = cell(v0.add(1));
   const blend = smoothstep(0.3, 0.7, t);
-  const c = mix(texture(col, ua), texture(col, ub), blend);
+  const c: any = detail.lite ? texture(col, ua) : mix(texture(col, ua), texture(col, ub), blend);
   m.colorNode = vec4(c.rgb.mul(vec3(...new THREE.Color(tint).toArray())).mul(vSeed.mul(0.45).add(0.8)), 1);
   m.opacityNode = c.a;
-  const nt = mix(texture(nor, ua).xyz, texture(nor, ub).xyz, blend).mul(2).sub(1);
+  const nt: any = detail.lite ? vec3(0, 0, 1) : mix(texture(nor, ua).xyz, texture(nor, ub).xyz, blend).mul(2).sub(1);
   const R = vec3(vDir.y, 0, vDir.x.negate()), F = vec3(vDir.x, 0, vDir.y);
   // Bias upward: canopies scatter light, so raw leaf normals look too harsh.
   const nw = normalize(R.mul(nt.x).add(vec3(0, 1, 0).mul(nt.y.add(0.45))).add(F.mul(nt.z)));

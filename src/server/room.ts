@@ -40,13 +40,20 @@ export class RaceRoom extends Room<{ state: RoomState }> {
       this.state.players.forEach((p: PlayerState) => { p.ready = false; });
     },
     start: (client: Client) => { if (this.isHost(client) && this.phase === 'lobby') this.startLoading(client); },
-    loaded: (client: Client) => { const p = this.me(client); if (p) p.loaded = true; },
+    loaded: (client: Client, race: unknown) => { const p = this.me(client); if (p && race === this.state.race) p.loaded = true; },
     kick: (client: Client, id: unknown) => {
-      if (this.isHost(client) && this.phase === 'lobby' && id !== client.sessionId) this.clients.find((c) => c.sessionId === id)?.leave(4100);
+      if (this.isHost(client) && (this.phase === 'lobby' || this.phase === 'loading') && id !== client.sessionId) this.remove(id, 4100);
     },
     rematch: (client: Client) => { if (this.isHost(client) && this.phase === 'results') this.toLobby(); },
     ping: (client: Client, v: unknown) => { const p = this.me(client); if (p && typeof v === 'number') p.ping = Math.max(0, Math.min(9999, Math.round(v))); },
   };
+
+  /** Removed players get no reconnection window, so nobody waits for them. */
+  private removed = new Set<string>();
+  private remove(id: unknown, code: number) {
+    const c = this.clients.find((x) => x.sessionId === id); if (!c) return;
+    this.removed.add(c.sessionId); c.leave(code);
+  }
 
   private receiveInputs(client: Client, b: Uint8Array) {
     const d = this.drivers.find((x) => x.sessionId === client.sessionId), m = decodeInputs(b), sim = this.sim;
@@ -88,8 +95,8 @@ export class RaceRoom extends Room<{ state: RoomState }> {
     this.idleSince = Date.now();
   }
   onDrop(client: Client) {
-    const p = this.me(client); if (p) { p.connected = false; p.ready = false; }
-    this.allowReconnection(client, RECONNECT_SECONDS).catch(() => { /* onLeave follows */ });
+    const p = this.me(client); if (p) { p.connected = false; p.ready = false; if (this.phase === 'loading') p.loaded = false; } // a reloading page reports again
+    if (!this.removed.has(client.sessionId)) this.allowReconnection(client, RECONNECT_SECONDS).catch(() => { /* onLeave follows */ });
     if (this.isHost(client)) this.passHost(client.sessionId);
   }
   onReconnect(client: Client) { const p = this.me(client); if (p) p.connected = true; }
@@ -135,8 +142,11 @@ export class RaceRoom extends Room<{ state: RoomState }> {
     }
     const sim = this.sim!;
     if (this.phase === 'loading') {
-      let wait = false; this.state.players.forEach((p: PlayerState) => { if (!p.loaded) wait = true; });
-      if (wait && Date.now() - this.loadingSince < LOADING_LIMIT) return;
+      if (this.state.players.size < 2) { this.broadcast('notice', 'Everyone else left. Invite a friend to race.'); return this.toLobby(); }
+      const missing: string[] = []; this.state.players.forEach((p: PlayerState, id: string) => { if (!p.loaded || !p.connected) missing.push(id); });
+      // Nobody starts until everyone is on the grid. A player stuck for minutes is removed instead of left behind.
+      if (missing.length && Date.now() - this.loadingSince > LOADING_LIMIT) { this.loadingSince = Date.now(); for (const id of missing) this.remove(id, 4101); }
+      if (missing.length) return;
       this.clockStart = performance.now();
       sim.startTick = this.state.startTick = COUNTDOWN_TICKS + 90; this.state.phase = 'race';
     }

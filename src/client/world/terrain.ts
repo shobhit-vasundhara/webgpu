@@ -1,5 +1,7 @@
 import * as THREE from 'three/webgpu';
-import { texture, positionWorld, normalWorld, vec3, float, mix, smoothstep, mx_noise_float, positionView, cameraViewMatrix, vec4 } from 'three/tsl';
+import { texture, positionWorld, normalWorld, vec2, vec3, float, mix, smoothstep, positionView, cameraViewMatrix, vec4 } from 'three/tsl';
+import { grain } from '../render/noise';
+import { detail } from '../render/quality';
 import type { PbrSet } from '../render/assets';
 import { CELL, type Heightfield } from './heightfield';
 
@@ -57,13 +59,13 @@ function terrainMaterial(l: TerrainLook) {
   const m = new THREE.MeshStandardNodeMaterial({ metalness: 0 });
   const p = positionWorld, n = normalWorld.normalize(), dist = positionView.z.negate();
   const far = smoothstep(60, 320, dist);
-  const broad = mx_noise_float(p.xz.mul(0.011)).mul(0.5).add(0.5), fine = mx_noise_float(p.xz.mul(0.07)).mul(0.5).add(0.5);
-  const tiled = (t: THREE.Texture, s: number) => mix(texture(t, p.xz.mul(s)).rgb, texture(t, p.xz.mul(s * 0.19)).rgb, far.mul(0.65).add(0.15));
+  const broad = grain(p.xz.mul(0.011)).mul(0.5).add(0.5), fine = grain(p.xz.mul(0.07)).mul(0.5).add(0.5);
+  const tiled = (t: THREE.Texture, s: number): any => detail.lite ? texture(t, p.xz.mul(s * 0.5)).rgb : mix(texture(t, p.xz.mul(s)).rgb, texture(t, p.xz.mul(s * 0.19)).rgb, far.mul(0.65).add(0.15));
   const w3 = n.abs().pow(vec3(5)), w = w3.div(w3.x.add(w3.y).add(w3.z));
-  const tri = (t: THREE.Texture, s: number) => texture(t, p.zy.mul(s)).rgb.mul(w.x).add(texture(t, p.xz.mul(s)).rgb.mul(w.y)).add(texture(t, p.xy.mul(s)).rgb.mul(w.z));
+  const tri = (t: THREE.Texture, s: number): any => detail.lite ? texture(t, vec2(p.x.add(p.z), p.y.add(p.x.mul(0.3))).mul(s)).rgb : texture(t, p.zy.mul(s)).rgb.mul(w.x).add(texture(t, p.xz.mul(s)).rgb.mul(w.y)).add(texture(t, p.xy.mul(s)).rgb.mul(w.z));
 
   const ground = tiled(l.ground.diff, 0.115).mul(vec3(...new THREE.Color(l.groundTint).toArray())).mul(mix(float(0.72), float(1.25), broad));
-  const rockC = mix(tri(l.rock.diff, 0.075), tri(l.rock.diff, 0.016), far.mul(0.7).add(0.2)).mul(vec3(...new THREE.Color(l.rockTint).toArray()));
+  const rockC = (detail.lite ? tri(l.rock.diff, 0.04) : mix(tri(l.rock.diff, 0.075), tri(l.rock.diff, 0.016), far.mul(0.7).add(0.2))).mul(vec3(...new THREE.Color(l.rockTint).toArray()));
   const low = tiled(l.low.diff, 0.14);
   const steep = smoothstep(0.86, 0.7, n.y.add(fine.sub(0.5).mul(0.16)).add(broad.sub(0.5).mul(0.08)));
   const lowMask = l.snow
@@ -75,6 +77,7 @@ function terrainMaterial(l: TerrainLook) {
   m.colorNode = base.mul(float(1).sub(wet.mul(0.55)));
   m.roughnessNode = mix(float(0.95), float(0.35), wet);
 
+  if (detail.lite) return m; // geometry normals only
   const flat = texture(l.ground.nor, p.xz.mul(0.115)).xyz.mul(2).sub(1);
   const rx = texture(l.rock.nor, p.zy.mul(0.075)).xyz.mul(2).sub(1), ry = texture(l.rock.nor, p.xz.mul(0.075)).xyz.mul(2).sub(1), rz = texture(l.rock.nor, p.xy.mul(0.075)).xyz.mul(2).sub(1);
   const bump = vec3(flat.x, 0, flat.y.negate()).mul(float(1).sub(steep)).mul(0.8)

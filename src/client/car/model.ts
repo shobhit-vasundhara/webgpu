@@ -1,9 +1,12 @@
 import * as THREE from 'three/webgpu';
-import { uniform, vec3, float, mix, normalView, positionViewDirection, positionLocal, mx_noise_float, pow, smoothstep, uv, time, sin, normalize, normalWorldGeometry, positionWorld, cameraPosition, reflect, fract, color as tslColor } from 'three/tsl';
+import { uniform, vec3, float, mix, normalView, positionViewDirection, positionLocal, pow, smoothstep, uv, time, sin, normalize, normalWorldGeometry, positionWorld, cameraPosition, reflect, fract, texture, color as tslColor } from 'three/tsl';
+import { grain } from '../render/noise';
+import { detail } from '../render/quality';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { BODY, getCar, PAINTS, type CarSpec } from '../../shared/cars';
 import type { Assets } from '../render/assets';
 
+const EXHAUST: Record<CarSpec['model'], [number, number, number]> = { concept: [0.34, 0.36, -1.9], m4: [0.12, 0.32, -2.38], p911: [0.6, 0.22, -2.05], p930: [0.52, 0.2, -2.1] };
 const WHEELS = ['WheelFrontL', 'WheelFrontR', 'WheelRearL', 'WheelRearR'];
 
 /** The visible car: three levels of detail, live wheels, lights and exhaust. Origin is on the ground between the wheels. */
@@ -12,6 +15,8 @@ export class CarModel {
   readonly chassis = new THREE.Group();
   private lod = new THREE.LOD();
   private hubs: THREE.Group[] = [];
+  /** Wheel centres in the car frame: front left, front right, rear left, rear right. */
+  readonly wheels = Array.from({ length: 4 }, (_, i) => new THREE.Vector3(i % 2 ? -BODY.wheelX : BODY.wheelX, BODY.wheelRadius, i < 2 ? BODY.frontZ : BODY.rearZ));
   private spins: THREE.Object3D[][] = [[], [], [], []];
   readonly sky = uniform(1);
   private paintColor = uniform(new THREE.Color());
@@ -21,7 +26,8 @@ export class CarModel {
   private materials = new Map<string, THREE.Material>();
 
   static async create(assets: Assets, carId: string, paint: string) {
-    const lods = await Promise.all([0, 1, 2].map((i) => assets.model(`/assets/car/lod${i}.glb`)));
+    const { model } = getCar(carId), dir = model === 'concept' ? '' : `${model}/`;
+    const lods = await Promise.all((detail.lite ? [1, 2] : [0, 1, 2]).map((i) => assets.model(`/assets/car/${dir}lod${i}.glb`)));
     return new CarModel(lods.map((l) => l.scene), getCar(carId), paint);
   }
 
@@ -29,13 +35,13 @@ export class CarModel {
     for (let i = 0; i < 4; i++) { const h = new THREE.Group(); this.hubs.push(h); this.root.add(h); }
     const wheelLods = this.hubs.map((h) => { const l = new THREE.LOD(); h.add(l); return l; });
     sources.forEach((src, level) => {
-      const dist = [0, 16, 60][level], body = new THREE.Group(), clone = src.clone(true);
+      const dist = (detail.lite ? [0, 14] : [0, 16, 60])[level], body = new THREE.Group(), clone = src.clone(true);
       const parts = [...clone.children];
       for (const part of parts) {
         this.dress(part);
         const w = WHEELS.findIndex((n) => part.name.startsWith(n));
         if (w < 0) { body.add(part); continue; }
-        part.position.set(0, 0, 0);
+        this.wheels[w].copy(part.position); part.position.set(0, 0, 0);
         let lv = wheelLods[w].levels[level]?.object;
         if (!lv) { lv = new THREE.Group(); wheelLods[w].addLevel(lv, dist, 0.1); }
         lv.add(part);
@@ -44,10 +50,10 @@ export class CarModel {
       this.lod.addLevel(body, dist, 0.1);
     });
     this.chassis.add(this.lod, kit(spec, this.carbon()));
-    this.root.add(this.chassis, shadowProxy(sources[2]));
-    this.flames.add(...[-0.34, 0.34].map((x) => { const f = this.flameMesh(); f.position.set(x, 0.36, -1.9); return f; }));
+    this.root.add(this.chassis, shadowProxy(sources.at(-1)!, spec.model));
+    this.flames.add(...[-1, 1].map((x) => { const f = this.flameMesh(), e = EXHAUST[spec.model]; f.position.set(x * e[0], e[1], e[2]); return f; }));
     this.chassis.add(this.flames);
-    this.shadow = this.groundShadow(); this.root.add(this.shadow);
+    this.shadow = this.groundShadow(); this.shadow.scale.set(spec.hull.halfWidth / 1.12, 1, (spec.hull.front + spec.hull.rear) / 4.34); this.shadow.position.z = (spec.hull.front - spec.hull.rear) / 2; this.root.add(this.shadow);
     this.setPaint(paint);
   }
 
@@ -64,6 +70,7 @@ export class CarModel {
   readonly travel = uniform(0); readonly forward = uniform(new THREE.Vector3(0, 0, 1));
 
   private carbon() {
+    if (detail.lite) { const m = new THREE.MeshStandardNodeMaterial({ color: 0x0d0e10, roughness: 0.35, metalness: 0.2, side: THREE.DoubleSide }); m.aoNode = this.sky; return m; }
     const m = new THREE.MeshPhysicalNodeMaterial({ color: 0x0d0e10, roughness: 0.42, metalness: 0.3, clearcoat: 1, clearcoatRoughness: 0.08, side: THREE.DoubleSide });
     m.emissiveNode = this.lampGlow(vec3(0.02));
     m.aoNode = this.sky; return m;
@@ -79,17 +86,21 @@ export class CarModel {
       let x = this.materials.get(key);
       if (!x) this.materials.set(key, (x = this.material(s)));
       m.material = x;
-      if (s.name === 'Glass') m.renderOrder = 2;
+      if (s.name.startsWith('Glass')) m.renderOrder = 2; else if (s.name === 'Lens') m.renderOrder = 3;
     });
   }
 
   private material(s: THREE.MeshPhysicalMaterial): THREE.Material {
     const base = { color: s.color, map: s.map, normalMap: s.normalMap, roughness: s.roughness, metalness: s.metalness, roughnessMap: s.roughnessMap, metalnessMap: s.metalnessMap };
+    if (s.name.startsWith('Paint 1') && detail.lite) {
+      const m = new THREE.MeshStandardNodeMaterial({ roughness: 0.26, metalness: 0.4 });
+      m.colorNode = this.paintColor; m.emissiveNode = this.lampGlow(this.paintColor.mul(1.4)); m.aoNode = this.sky; return m;
+    }
     if (s.name.startsWith('Paint 1')) {
       const m = new THREE.MeshPhysicalNodeMaterial({ clearcoat: 1, clearcoatRoughness: 0.025, metalness: 0.62 });
       const facing = normalView.dot(positionViewDirection).clamp(0, 1);
       // Metallic flake: tiny tilts of the base-coat normal, under a smooth clear coat.
-      const f = positionLocal.mul(420), flake = vec3(mx_noise_float(f), mx_noise_float(f.add(17)), mx_noise_float(f.add(41)));
+      const f = positionLocal.mul(420), flake = vec3(grain(f), grain(f.add(17)), grain(f.add(41)));
       m.normalNode = normalize(normalView.add(flake.mul(0.1)));
       m.clearcoatNormalNode = normalView;
       m.colorNode = mix(this.paintColor.mul(0.42), this.paintColor.mul(1.15), pow(facing, float(1.4)));
@@ -98,18 +109,27 @@ export class CarModel {
       m.aoNode = this.sky; return m;
     }
     if (s.name.startsWith('Paint 2')) return this.carbon();
-    if (s.name === 'Glass') {
-      const m = new THREE.MeshPhysicalNodeMaterial({ color: 0x05070a, roughness: 0.03, metalness: 0, transparent: true, depthWrite: false, specularIntensity: 1 });
+    if (s.name === 'Lens') {
+      const m = new THREE.MeshStandardNodeMaterial({ color: 0x0a0b0d, roughness: 0.04, transparent: true, depthWrite: false, opacity: 0.22 }); m.aoNode = this.sky; return m;
+    }
+    if (s.name === 'Decal') { const m = new THREE.MeshStandardNodeMaterial({ ...base, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 }); m.aoNode = this.sky; return m; }
+    if (s.name.startsWith('Glass')) {
+      const m = new THREE.MeshPhysicalNodeMaterial({ color: 0x05070a, roughness: 0.1, metalness: 0, transparent: true, depthWrite: false, specularIntensity: 1 });
       const fres = pow(float(1).sub(normalView.dot(positionViewDirection).abs()), float(3));
-      m.opacityNode = mix(float(0.62), float(0.96), fres); m.emissiveNode = this.lampGlow(vec3(0.01)); m.aoNode = this.sky; return m;
+      m.opacityNode = mix(float(s.name === 'Glass Dark' ? 0.95 : 0.62), float(0.97), fres); m.emissiveNode = this.lampGlow(vec3(0.01)); m.aoNode = this.sky; return m;
     }
     const m = new THREE.MeshStandardNodeMaterial({ ...base, name: s.name });
     m.aoNode = this.sky;
     m.emissiveNode = this.lampGlow(vec3(s.color.r, s.color.g, s.color.b), s.name.startsWith('Tire') ? 0 : 0.15);
-    if (s.name === 'Brakelight') m.emissiveNode = vec3(1, 0.02, 0.01).mul(this.brake.mul(9).add(1.6));
-    else if (s.name === 'Headlight') m.emissiveNode = vec3(0.85, 0.93, 1).mul(this.head.mul(9));
+    if ((s.name === 'Tail' || s.name === 'Lamp') && s.map) { const t = texture(s.map), c: any = t.rgb; m.colorNode = c; m.emissiveNode = c.mul(s.name === 'Tail' ? this.brake.mul(2.6).add(0.35) : this.head.mul(0.45)); m.metalness = 0; m.metalnessMap = null; m.roughness = 0.12; m.roughnessMap = null; }
+    else if (s.name === 'Headglass') { m.map = m.normalMap = m.roughnessMap = m.metalnessMap = null; m.color.setHex(0x7d858b); m.metalness = 0.7; m.roughness = 0.14; m.emissiveNode = vec3(0.95, 0.97, 1).mul(pow(normalView.dot(positionViewDirection).clamp(0, 1), float(3))).mul(this.head.mul(0.3)); }
+    else if (s.name === 'Grille') { m.map = null; m.color.setHex(0x0c0d0e); m.metalness = 0.3; m.roughness = 0.35; m.metalnessMap = m.roughnessMap = null; }
+    else if (s.name === 'Brakelight') m.emissiveNode = vec3(1, 0.02, 0.01).mul(this.brake.mul(4.5).add(0.9));
+    else if (s.name === 'Headlight') m.emissiveNode = vec3(0.85, 0.93, 1).mul(this.head.mul(4));
     else if (s.name === 'Signallight') m.emissiveNode = vec3(1, 0.05, 0.01).mul(this.brake.mul(3).add(0.5));
-    else if (s.name.startsWith('Tire')) { m.roughness = 0.82; m.color.multiplyScalar(0.75); }
+    else if (s.name.startsWith('Tire')) { m.roughness = 0.86; m.metalness = 0; m.color.setHex(0x131314); }
+    else if (s.name === 'Disc') { m.map = null; m.color.setHex(0x3b3d40); m.metalness = 0.8; m.roughness = 0.42; }
+    else if (s.name === 'Exhaust') m.side = THREE.DoubleSide;
     else if (s.name === 'Rim2') { m.color.setHex(0x9a9da2); m.roughness = 0.22; }
     else if (s.name === 'Rim1') { m.color.setHex(0x17181a); m.metalness = 0.6; m.roughness = 0.35; }
     return m;
@@ -118,7 +138,7 @@ export class CarModel {
   private flameMesh() {
     const g = new THREE.ConeGeometry(0.062, 0.8, 14, 8, true).translate(0, 0.4, 0).rotateX(-Math.PI / 2);
     const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false });
-    const l = uv().y, n = mx_noise_float(vec3(uv().x.mul(6), l.mul(4).add(time.mul(18)), time.mul(3)));
+    const l = uv().y, n = grain(vec3(uv().x.mul(6), l.mul(4).add(time.mul(18)), time.mul(3)));
     const a = smoothstep(1.0, 0.15, l.add(n.mul(0.35))).mul(this.flame);
     m.colorNode = mix(tslColor(0x9fd8ff).mul(3.2), tslColor(0x2347ff).mul(2.2), smoothstep(0.05, 0.55, l)).mul(sin(time.mul(70)).mul(0.12).add(0.9));
     m.opacityNode = a;
@@ -136,9 +156,9 @@ export class CarModel {
 
   setState(o: { steer: number; compression: ArrayLike<number>; spin: ArrayLike<number>; brake: number; boost: number; lights: number; airborne: number }) {
     for (let i = 0; i < 4; i++) {
-      const front = i < 2, left = i % 2 === 0;
-      this.hubs[i].position.set(left ? BODY.wheelX : -BODY.wheelX, BODY.wheelRadius + Math.max(-0.09, Math.min(0.11, o.compression[i])), front ? BODY.frontZ : BODY.rearZ);
-      this.hubs[i].rotation.y = front ? o.steer : 0;
+      const front = i < 2;
+      const w = this.wheels[i]; this.hubs[i].position.set(w.x, w.y + Math.max(-0.06, Math.min(0.03, o.compression[i])), w.z);
+      this.hubs[i].rotation.y = front ? Math.max(-0.42, Math.min(0.42, o.steer)) : 0;
       for (const s of this.spins[i]) s.rotation.x = o.spin[i];
     }
     this.brake.value = o.brake; this.flame.value = o.boost; this.flames.visible = o.boost > 0.02; this.head.value = o.lights;
@@ -150,9 +170,10 @@ export class CarModel {
 }
 
 /** One merged low-detail mesh casts the shadow for every level of detail: a single draw per cascade. */
-let proxyGeo: THREE.BufferGeometry | undefined;
+const proxies = new Map<string, THREE.BufferGeometry>();
 const proxyMat = new THREE.MeshBasicNodeMaterial({ colorWrite: false, depthWrite: false });
-function shadowProxy(src: THREE.Group) {
+function shadowProxy(src: THREE.Group, model: string) {
+  let proxyGeo = proxies.get(model);
   if (!proxyGeo) {
     src.updateMatrixWorld(true);
     const parts: THREE.BufferGeometry[] = [];
@@ -162,7 +183,7 @@ function shadowProxy(src: THREE.Group) {
       for (let i = 0; i < p.count; i++) v.fromBufferAttribute(p, i).applyMatrix4(m.matrixWorld).toArray(a, i * 3);
       const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(a, 3)); g.setIndex([...m.geometry.getIndex()!.array]); parts.push(g);
     });
-    proxyGeo = mergeGeometries(parts)!;
+    proxies.set(model, (proxyGeo = mergeGeometries(parts)!));
   }
   const m = new THREE.Mesh(proxyGeo, proxyMat); m.castShadow = true; return m;
 }

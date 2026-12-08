@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
-import { attribute, uv, smoothstep, mx_noise_float, positionWorld } from 'three/tsl';
+import { attribute, uv, smoothstep, positionWorld } from 'three/tsl';
+import { grain } from '../render/noise';
 
 /** Ring buffer of rubber marks. Each wheel lays quads joined edge to edge. */
 export class Skids {
@@ -14,7 +15,7 @@ export class Skids {
     g.setAttribute('uv', new THREE.BufferAttribute(uvs, 2)); g.setIndex(new THREE.BufferAttribute(idx, 1));
     const m = new THREE.MeshBasicNodeMaterial({ color: 0x060606, transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
     const e = uv().x.sub(0.5).abs().mul(2);
-    m.opacityNode = (attribute('dark', 'float') as any).mul(smoothstep(1, 0.7, e)).mul(mx_noise_float(positionWorld.mul(9)).mul(0.25).add(0.75));
+    m.opacityNode = (attribute('dark', 'float') as any).mul(smoothstep(1, 0.7, e)).mul(grain(positionWorld.mul(9)).mul(0.25).add(0.75));
     this.mesh = new THREE.Mesh(g, m); this.mesh.frustumCulled = false; this.mesh.renderOrder = 1;
   }
   lay(id: number, x: number, y: number, z: number, lx: number, ly: number, lz: number, k: number) {

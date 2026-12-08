@@ -57,7 +57,7 @@ export class CarView {
     const left = new THREE.Vector3(1, 0, 0).applyQuaternion(this.rot), w = new THREE.Vector3();
     for (let i = 0; i < 4; i++) {
       const front = i < 2;
-      w.set(i % 2 ? -BODY.wheelX : BODY.wheelX, 0, (front ? BODY.frontZ : BODY.rearZ)).applyQuaternion(root.quaternion).add(root.position);
+      w.set(this.model.wheels[i].x, 0, this.model.wheels[i].z).applyQuaternion(root.quaternion).add(root.position);
       const slip = tel.contact[i] ? tel.slip[i] : 0, speed = Math.abs(tel.speed), dirt = tel.rough > 0.5;
       skids.lay(this.car.id * 4 + i, w.x, w.y, w.z, left.x, left.y, left.z, dirt ? 0 : slip);
       const rate = dirt ? Math.min(1, speed / 25) * 26 : slip > 0.3 && !front ? slip * 46 : 0;

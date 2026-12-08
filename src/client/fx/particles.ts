@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
-import { attribute, cameraViewMatrix, cameraProjectionMatrix, positionGeometry, vec2, vec4, uv, smoothstep, mx_noise_float, varying, vec3, cos, sin } from 'three/tsl';
+import { attribute, cameraViewMatrix, cameraProjectionMatrix, positionGeometry, vec2, vec4, uv, smoothstep, varying, vec3, cos, sin } from 'three/tsl';
+import { grain } from '../render/noise';
 
 export interface Emit { x: number; y: number; z: number; vx: number; vy: number; vz: number; size: number; grow: number; life: number; r: number; g: number; b: number; a: number; drag: number; gravity: number }
 
@@ -20,7 +21,7 @@ class Pool {
     const a = pp.x.mul(3.7).add(pp.z.mul(1.9)).mul(soft ? 0.08 : 0), rot = vec2(positionGeometry.x.mul(cos(a)).sub(positionGeometry.y.mul(sin(a))), positionGeometry.x.mul(sin(a)).add(positionGeometry.y.mul(cos(a))));
     m.vertexNode = cameraProjectionMatrix.mul(cameraViewMatrix.mul(vec4(pp.xyz, 1)).add((vec4 as any)(rot.mul(pp.w), 0, 0)));
     const col: any = varying(pc), d = uv().sub(0.5).length().mul(2);
-    const n = soft ? (mx_noise_float as any)((vec3 as any)(uv().x.mul(3.2), uv().y.mul(3.2), col.a.mul(2).add(col.r.mul(9)))).mul(0.5).add(0.62) : 1;
+    const n = soft ? grain((vec3 as any)(uv().x.mul(3.2), uv().y.mul(3.2), col.a.mul(2).add(col.r.mul(9)))).mul(0.5).add(0.62) : 1;
     m.colorNode = col.rgb;
     m.opacityNode = smoothstep(1, soft ? 0.0 : 0.3, d).mul(col.a).mul(n);
     this.mesh = new THREE.Mesh(g, m); this.mesh.frustumCulled = false; this.mesh.renderOrder = 6;

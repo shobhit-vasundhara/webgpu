@@ -3,7 +3,7 @@ import { pass, uniform, vec2, vec3, vec4, float, screenUV, smoothstep, mix, Loop
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { fxaa } from 'three/addons/tsl/display/FXAANode.js';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
-import { QUALITY, type Quality, type QualityName } from './quality';
+import { detail, QUALITY, type Quality, type QualityName } from './quality';
 
 /** Owns the renderer, the post-processing chain and adaptive resolution. Knows nothing about the game. */
 export class Engine {
@@ -11,6 +11,8 @@ export class Engine {
   readonly camera = new THREE.PerspectiveCamera(62, 1, 0.15, 6000);
   quality: Quality;
   backend: 'WebGPU' | 'WebGL 2' = 'WebGL 2';
+  /** Graphics hardware name as far as the browser reveals it. */
+  gpu = '';
   scale = 1;
   auto = true;
   /** Screen effects driven by the game each frame. */
@@ -19,10 +21,10 @@ export class Engine {
   private built?: THREE.Scene;
   private main?: ReturnType<typeof pass>;
   private nodes: { dispose(): void }[] = [];
-  private slow = 0; private fast = 0; private ema = 16;
+  private slow = 0; private fast = 0; private floor = 0; private ema = 16;
 
   constructor(readonly canvas: HTMLCanvasElement, quality: QualityName, forceWebGL: boolean) {
-    this.quality = QUALITY[quality];
+    this.quality = QUALITY[quality]; detail.lite = this.quality.lite;
     this.renderer = new THREE.WebGPURenderer({ canvas, antialias: false, forceWebGL, powerPreference: 'high-performance', trackTimestamp: new URLSearchParams(location.search).has('gputime') });
   }
 
@@ -30,6 +32,7 @@ export class Engine {
     await this.renderer.init();
     const b = this.renderer.backend as unknown as { isWebGPUBackend?: boolean };
     this.backend = b.isWebGPUBackend ? 'WebGPU' : 'WebGL 2';
+    this.gpu = this.identify();
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1;
     this.renderer.shadowMap.enabled = true;
@@ -40,8 +43,8 @@ export class Engine {
   }
 
   setQuality(name: QualityName) {
-    this.quality = QUALITY[name];
-    this.scale = 1; this.built = undefined;
+    this.quality = QUALITY[name]; detail.lite = this.quality.lite;
+    this.scale = 1; this.slow = this.fast = this.floor = 0; this.ema = 16; this.built = undefined;
     this.resize();
   }
 
@@ -84,7 +87,7 @@ export class Engine {
       color = vec4(color.rgb.mul(mix(float(1), (occlusion.getTextureNode() as any).r, near.mul(0.75))), 1);
     }
     if (q.bloom) {
-      const b = bloom(tex, 0.28, 0.55, 1.15);
+      const b = bloom(tex, 0.17, 0.45, 1.35);
       this.nodes.push(b); color = color.add(b);
     }
     const r = screenUV.sub(0.5).length();
@@ -110,8 +113,16 @@ export class Engine {
     this.pipeline!.render();
   }
 
+  private job: Promise<unknown> = Promise.resolve();
+  /** Compiles newly added objects while the last picture stays on screen. */
+  prepare(scene: THREE.Scene) {
+    const run = async () => { if (this.built !== scene || this.warming) return; this.warming = true; try { await this.main!.compileAsync(this.renderer); } finally { this.warming = false; } };
+    return (this.job = this.job.then(run, run));
+  }
+
   /** Compiles every pipeline up front, so the first lap does not stutter. */
   async warm(scene: THREE.Scene) {
+    await this.job.catch(() => undefined);
     this.warming = true;
     const culled: THREE.Object3D[] = [];
     // Distant detail levels, flames and other hidden parts too: they must not compile when first seen.
@@ -138,16 +149,49 @@ export class Engine {
     await device?.queue.onSubmittedWorkDone();
   }
 
-  /** Lowers resolution when frames are consistently late, raises it again after a long calm stretch. */
+  private identify() {
+    const b = this.renderer.backend as unknown as { device?: { adapterInfo?: GPUAdapterInfo }; gl?: WebGL2RenderingContext }, i = b.device?.adapterInfo;
+    if (i) return `${i.vendor} ${i.architecture} ${i.description}`.trim().toLowerCase();
+    const gl = b.gl; if (!gl) return '';
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    return String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER)).toLowerCase();
+  }
+
+  /** Starting tier from the hardware name. A measurement then corrects it downward. */
+  guess(): QualityName {
+    const g = this.gpu, gpu = this.backend === 'WebGPU';
+    if (/swiftshader|llvmpipe|basic render|software/.test(g)) return 'lite';
+    if (/intel/.test(g)) return /\barc\b|xe-hpg|xe-2|xe-3/.test(g) ? 'medium' : /iris.*xe|gen-12/.test(g) && navigator.hardwareConcurrency > 4 ? 'low' : 'lite';
+    if (/mali|adreno|qualcomm|powervr|img-/.test(g) || navigator.hardwareConcurrency <= 4) return 'low';
+    if (matchMedia('(pointer:coarse)').matches) return 'medium';
+    return gpu && /apple|nvidia|geforce|amd|radeon/.test(g) ? 'high' : 'medium';
+  }
+
+  /** Milliseconds per finished frame, waiting for the GPU rather than the display. */
+  async measure(scene: THREE.Scene, frames = 6) {
+    const b = this.renderer.backend as unknown as { device?: GPUDevice; gl?: WebGL2RenderingContext }, frame = (this.renderer as any)._nodes?.nodeFrame;
+    const wait = async () => { if (b.device) await b.device.queue.onSubmittedWorkDone(); else b.gl?.readPixels(0, 0, 1, 1, b.gl.RGBA, b.gl.UNSIGNED_BYTE, new Uint8Array(4)); };
+    // Passes render once per node frame, so each draw needs a new one.
+    const draw = () => { frame?.update(); this.draw(scene); };
+    draw(); await wait();
+    const t = performance.now();
+    for (let i = 0; i < frames; i++) { draw(); await wait(); }
+    return (performance.now() - t) / frames;
+  }
+
+  /** Lowers resolution within a second of frames running late, and raises it again after a long calm stretch.
+   *  Returns true once when even the lowest resolution stays slow, so a lighter tier is needed. */
   adapt(frameMs: number): boolean {
-    if (!this.auto || frameMs > 250) return false;
-    this.ema += (frameMs - this.ema) * 0.05;
-    this.slow = this.ema > 18.5 ? this.slow + 1 : 0;
-    this.fast = this.ema < 17.2 ? this.fast + 1 : 0;
-    const before = this.scale;
-    if (this.slow > 60) { this.scale = Math.max(this.quality.minScale, this.scale * 0.9); this.slow = 0; }
-    if (this.fast > 900 && this.scale < 1) { this.scale = Math.min(1, this.scale * 1.06); this.fast = 0; }
+    if (!this.auto || frameMs > 1000) return false; // longer gaps are hidden tabs, not slow frames
+    this.ema += (Math.min(frameMs, 250) - this.ema) * Math.min(0.3, frameMs / 250);
+    this.slow = this.ema > 19 ? this.slow + frameMs : 0;
+    this.fast = this.ema < 17.2 ? this.fast + frameMs : 0;
+    const before = this.scale, least = this.quality.minScale;
+    if (this.slow > 700) { this.scale = Math.max(least, this.scale * Math.min(0.92, Math.max(0.7, Math.sqrt(16.7 / this.ema)))); this.slow = 0; }
+    if (this.fast > 15000 && this.scale < 1) { this.scale = Math.min(1, this.scale * 1.06); this.fast = 0; }
     if (this.scale !== before) this.resize();
-    return this.scale <= this.quality.minScale && this.ema > 22;
+    this.floor = this.scale <= least && this.ema > 23 ? this.floor + frameMs : 0;
+    if (this.floor < 4000) return false;
+    this.floor = -1e9; return true;
   }
 }

@@ -51,10 +51,10 @@ export class RaceSim {
       RAPIER.RigidBodyDesc.dynamic().setCanSleep(false).setCcdEnabled(true).setAngularDamping(0.25)
         .setAdditionalMassProperties(spec.mass, vec(), inertia(spec.mass), { x: 0, y: 0, z: 0, w: 1 }),
     );
-    const len = (BODY.front + BODY.rear) / 2;
+    const { hull } = spec, len = (hull.front + hull.rear) / 2;
     this.world.createCollider(
-      RAPIER.ColliderDesc.roundCuboid(BODY.halfWidth - 0.2, BODY.halfHeight - 0.15, len - 0.2, 0.15)
-        .setTranslation(0, 0.2, (BODY.front - BODY.rear) / 2 - BODY.comZ).setDensity(0).setFriction(0.12).setRestitution(0.18),
+      RAPIER.ColliderDesc.roundCuboid(hull.halfWidth - 0.2, BODY.halfHeight - 0.15, len - 0.2, 0.15)
+        .setTranslation(0, 0.2, (hull.front - hull.rear) / 2 - BODY.comZ).setDensity(0).setFriction(0.12).setRestitution(0.18),
       body,
     );
     const car = new SimCar(id, body, specId, up);

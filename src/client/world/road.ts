@@ -1,5 +1,7 @@
 import * as THREE from 'three/webgpu';
-import { attribute, texture, vec2, vec3, float, mix, smoothstep, fract, abs, step, positionWorld, mx_noise_float, normalMap, fwidth, max, positionView, uniform, min, normalWorldGeometry, cameraPosition } from 'three/tsl';
+import { attribute, texture, vec2, vec3, float, mix, smoothstep, fract, abs, step, positionWorld, normalMap, fwidth, max, positionView, uniform, min, normalWorldGeometry, cameraPosition } from 'three/tsl';
+import { grain } from '../render/noise';
+import { detail } from '../render/quality';
 import type { Track } from '../../shared/track';
 import type { PbrSet } from '../render/assets';
 import { chunks, sweep } from './sweep';
@@ -74,7 +76,7 @@ function asphaltMaterial(track: Track, o: RoadOptions) {
   const s = r.x, lat = r.y, hw = track.def.halfWidth, uvw = vec2(lat, s).mul(0.22);
   const far = smoothstep(25, 140, positionView.z.negate());
   const base = mix(texture(o.asphalt.diff, uvw).rgb, texture(o.asphalt.diff, uvw.mul(0.17)).rgb, far.mul(0.6).add(0.2));
-  const patch = mx_noise_float(vec2(lat.mul(0.35), s.mul(0.028))).mul(0.5).add(0.5);
+  const patch = grain(vec2(lat.mul(0.35), s.mul(0.028))).mul(0.5).add(0.5);
   // Darker, polished wheel tracks in each lane.
   const lane = abs(fract(lat.add(hw).div(hw)).sub(0.5)).mul(hw);
   const worn = smoothstep(1.0, 0.1, abs(lane.sub(1.05)));
@@ -83,7 +85,7 @@ function asphaltMaterial(track: Track, o: RoadOptions) {
   const aa = max(fwidth(lat), 0.004), as = max(fwidth(s), 0.01);
   const band = (c: number, w: number) => smoothstep(aa.add(w), float(w).sub(aa), abs(lat.sub(c)));
   const period = float(12), dash = smoothstep(float(2.5).add(as), float(2.5).sub(as), abs(fract(s.div(period)).sub(0.5)).mul(period));
-  const wearLine = smoothstep(0.18, 0.5, mx_noise_float(vec2(lat.mul(5), s.mul(2.2))).mul(0.5).add(0.62));
+  const wearLine = smoothstep(0.18, 0.5, grain(vec2(lat.mul(5), s.mul(2.2))).mul(0.5).add(0.62));
   const lines = max(band(hw - 0.35, 0.09), band(-hw + 0.35, 0.09)).mul(0.95).toVar();
   const centre = band(0, 0.08).mul(dash);
   const paint = vec3(0.78, 0.77, 0.72);
@@ -100,23 +102,23 @@ function asphaltMaterial(track: Track, o: RoadOptions) {
   color = mix(color, kerb.mul(patch.mul(0.3).add(0.75)), overEdge.mul(hasKerb));
 
   const wet = uniform(track.def.wetness);
-  const puddle = smoothstep(0.42, 0.7, mx_noise_float(positionWorld.xz.mul(0.13)).mul(0.5).add(0.5)).mul(wet);
+  const puddle = smoothstep(0.42, 0.7, grain(positionWorld.xz.mul(0.13)).mul(0.5).add(0.5)).mul(wet);
   const tunnelDry = track.def.theme === 'city' ? smoothstep(0.1, 0.4, sky) : sky;
   const w = min(wet.mul(0.55).add(puddle.mul(0.6)), 1).mul(tunnelDry);
   const final = color.mul(float(1).sub(w.mul(0.5)));
   m.colorNode = final;
   const arm = texture(o.asphalt.arm, uvw).rgb;
-  m.roughnessNode = mix(mix(arm.g.mul(0.9).add(0.08), float(0.62), worn.mul(0.5).add(lines.mul(0.4))), float(0.06), w);
+  m.roughnessNode = mix(mix(arm.g.mul(0.6).add(0.4), float(0.74), worn.mul(0.5).add(lines.mul(0.4))), float(0.06), w);
   m.aoNode = sky.mul(mix(arm.r, float(1), far));
-  m.normalNode = normalMap(texture(o.asphalt.nor, uvw), (vec2 as any)(float(1).sub(far).mul(float(1).sub(w.mul(0.85))).mul(0.9)));
+  if (!detail.lite) m.normalNode = normalMap(texture(o.asphalt.nor, uvw), (vec2 as any)(float(1).sub(far).mul(float(1).sub(w.mul(0.85))).mul(0.9)));
   const city = track.def.theme === 'city', tunnel = tunnelLight(s, city ? smoothstep(0, 0.5, sky) : sky).mul(2.6);
   let glow: any = final.mul(city ? vec3(1.0, 0.8, 0.6).mul(tunnel.add(streetLight(track, s, lat).mul(2.4).add(0.2).mul(tunnelDry))) : vec3(1.0, 0.72, 0.42).mul(tunnel));
   if (o.reflection) {
-    const ripple = vec2(mx_noise_float(positionWorld.xz.mul(1.9)), mx_noise_float(positionWorld.xz.mul(2.3).add(7))).mul(float(1).sub(puddle.mul(0.85)));
+    const ripple = vec2(grain(positionWorld.xz.mul(1.9)), grain(positionWorld.xz.mul(2.3).add(7))).mul(float(1).sub(puddle.mul(0.85)));
     // Wet asphalt smears reflections toward the viewer; standing water keeps them sharp.
-    const base = o.reflection.uvNode, smear = float(1).sub(puddle).mul(0.05).add(0.004), grain = mx_noise_float(positionWorld.xz.mul(9)).mul(0.3);
+    const base = o.reflection.uvNode, smear = float(1).sub(puddle).mul(0.05).add(0.004), rough = grain(positionWorld.xz.mul(9)).mul(0.3);
     let mirror: any = vec3(0);
-    for (let k = 0; k < 7; k++) mirror = mirror.add(o.reflection.sample(base.add(ripple.mul(vec2(0.006, 0.02))).add(vec2(0, smear.mul(float((k - 3) / 2).add(grain))))).rgb.min(vec3(4)).mul([0.07, 0.12, 0.19, 0.24, 0.19, 0.12, 0.07][k]));
+    for (let k = 0; k < 7; k++) mirror = mirror.add(o.reflection.sample(base.add(ripple.mul(vec2(0.006, 0.02))).add(vec2(0, smear.mul(float((k - 3) / 2).add(rough))))).rgb.min(vec3(4)).mul([0.07, 0.12, 0.19, 0.24, 0.19, 0.12, 0.07][k]));
     const grazing = float(1).sub(normalWorldGeometry.dot(cameraPosition.sub(positionWorld).normalize()).clamp(0, 1)).pow(4).mul(0.8).add(0.06);
     glow = glow.add(mirror.mul(grazing).mul(w));
   }
@@ -127,10 +129,10 @@ function asphaltMaterial(track: Track, o: RoadOptions) {
 function shoulderMaterial(o: RoadOptions) {
   const m = new THREE.MeshStandardNodeMaterial({ metalness: 0, roughness: 0.95 });
   const r: any = attribute('road', 'vec2'), sky: any = attribute('sky', 'float'), uvw = vec2(r.y, r.x).mul(0.35);
-  const patch = mx_noise_float(positionWorld.xz.mul(0.4)).mul(0.5).add(0.5);
+  const patch = grain(positionWorld.xz.mul(0.4)).mul(0.5).add(0.5);
   const ground: any = texture(o.shoulder.diff, uvw).rgb.mul(vec3(...new THREE.Color(o.shoulderTint).toArray())).mul(patch.mul(0.5).add(0.7));
   m.colorNode = ground;
-  m.normalNode = normalMap(texture(o.shoulder.nor, uvw));
+  if (!detail.lite) m.normalNode = normalMap(texture(o.shoulder.nor, uvw));
   m.aoNode = sky;
   m.emissiveNode = ground.mul(vec3(1.0, 0.72, 0.42)).mul(tunnelLight(r.x, sky)).mul(2);
   return m;

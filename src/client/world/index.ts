@@ -25,8 +25,8 @@ interface Look {
 }
 export const LOOKS: Record<TrackTheme, Look> = {
   coast: {
-    sky: { id: 'qwantani_sunset_puresky', azimuth: 2.75, gain: 0.62, ground: 0x25221f, haze: 0xff9a55, hazeAmount: 0.45 },
-    sun: 0xffb777, sunPower: 5, sunHeight: 0.3, env: 1.35, exposure: 0.9, fog: 0xd08a5f, fogNear: 0, fogDensity: 0.00042, night: false,
+    sky: { id: 'qwantani_sunset_puresky', azimuth: 2.75, gain: 0.62, ground: 0x25221f, haze: 0xe88a50, hazeAmount: 0.34 },
+    sun: 0xffb777, sunPower: 3.7, sunHeight: 0.3, env: 1.35, exposure: 0.9, fog: 0xd08a5f, fogNear: 0, fogDensity: 0.00042, night: false,
     ground: 'aerial_grass_rock', rock: 'rock_face_03', low: 'coast_sand_rocks_02', groundTint: 0xd8d0a8, rockTint: 0xffffff, lowLine: 2.5, lowBlend: 4,
     asphalt: 'asphalt_04', asphaltTint: 0xa4a4a4, shoulder: 'gravel_floor_02', shoulderTint: 0xc7ae93, centreLine: 0xd8a526,
     trees: [['broad_c', 0.5, 1.2, 2.1], ['broad_b', 0.35, 1.3, 2.2], ['broad_a', 0.15, 0.45, 0.75]],
@@ -41,7 +41,7 @@ export const LOOKS: Record<TrackTheme, Look> = {
   },
   mountain: {
     sky: { id: 'kloofendal_48d_partly_cloudy_puresky', azimuth: 0.7, gain: 0.95, ground: 0x33352f, haze: 0xb9cfe4, hazeAmount: 0.4 },
-    sun: 0xfff1dc, sunPower: 4.6, sunHeight: 0.5, env: 0.85, exposure: 0.72, fog: 0xa9c0d8, fogNear: 0, fogDensity: 0.00036, night: false,
+    sun: 0xfff1dc, sunPower: 3.9, sunHeight: 0.5, env: 0.85, exposure: 0.72, fog: 0xa9c0d8, fogNear: 0, fogDensity: 0.00036, night: false,
     ground: 'leafy_grass', rock: 'rock_face_03', low: 'snow_02', groundTint: 0xb3bd8c, rockTint: 0xb9bcc2, lowLine: 205, lowBlend: 45,
     asphalt: 'asphalt_04', asphaltTint: 0x9c9c9c, shoulder: 'gravel_floor_02', shoulderTint: 0xb5aea4, centreLine: 0xe8e4da,
     trees: [['fir_a', 0.5, 1.1, 2.3], ['fir_b', 0.5, 1.1, 2.4]], bushes: [['fir_b', 0.2, 0.5], ['bush_b', 0.5, 1.1]], treeTint: 0xc9d6bd,
@@ -68,7 +68,7 @@ export async function buildWorld(track: Track, renderer: THREE.WebGPURenderer, a
   const dir = sky.sunDir.clone(); dir.y = Math.max(dir.y, look.sunHeight); dir.normalize();
   const sun = new THREE.DirectionalLight(look.sun, look.sunPower);
   sun.position.copy(dir).multiplyScalar(300); scene.add(sun, sun.target);
-  sun.castShadow = true;
+  sun.castShadow = q.cascades > 0;
   sun.shadow.mapSize.set(q.shadowSize, q.shadowSize);
   sun.shadow.camera.near = 1; sun.shadow.camera.far = 900;
   sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.04; sun.shadow.radius = 2;

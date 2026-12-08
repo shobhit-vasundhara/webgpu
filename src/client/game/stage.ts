@@ -7,7 +7,7 @@ import type { World } from '../world';
 
 export type Shot = 'menu' | 'garage' | 'lobby' | 'side' | 'fly';
 const SHOTS: Record<Shot, { yaw: number; pitch: number; dist: number; fov: number; shift: number; spin: number }> = {
-  menu: { yaw: 0.62, pitch: 0.1, dist: 6.6, fov: 38, shift: -0.17, spin: 0.025 }, garage: { yaw: 0.85, pitch: 0.16, dist: 8.4, fov: 34, shift: -0.185, spin: 0 },
+  menu: { yaw: 0.62, pitch: 0.1, dist: 6.6, fov: 38, shift: -0.17, spin: 0.025 }, garage: { yaw: 0.85, pitch: 0.16, dist: 10, fov: 34, shift: -0.215, spin: 0 },
   fly: { yaw: 0, pitch: 0, dist: 8, fov: 58, shift: -0.17, spin: 0 },
   lobby: { yaw: -0.7, pitch: 0.12, dist: 8.6, fov: 36, shift: -0.185, spin: 0.02 }, side: { yaw: 1.5, pitch: 0.07, dist: 8.6, fov: 36, shift: -0.185, spin: 0.015 },
 };
@@ -25,9 +25,12 @@ export class Stage {
     if (this.key !== car) {
       const mine = ++this.token; this.key = car; const m = await CarModel.create(this.assets, car, paint);
       if (mine !== this.token) { m.dispose(); return; }
-      this.model?.dispose(); this.model = m;
       const { pos, rot } = this.world.track.pose(this.at * this.world.track.length, -2.2); m.root.position.set(pos.x, pos.y, pos.z); m.root.quaternion.set(rot.x, rot.y, rot.z, rot.w);
-      m.setState({ steer: 0.32, compression: [0, 0, 0, 0], spin: [0, 0.4, 0.9, 0.2], brake: 0, boost: 0, lights: 1, airborne: 0 }); this.world.scene.add(m.root);
+      m.setState({ steer: 0.32, compression: [0, 0, 0, 0], spin: [0, 0.4, 0.9, 0.2], brake: 0, boost: 0, lights: 1, airborne: 0 }); m.setPaint(paint); this.world.scene.add(m.root);
+      // The old car stays until the new one is ready to draw, then they swap in a single frame.
+      if (this.model) await this.engine.prepare(this.world.scene).catch(() => undefined);
+      if (mine !== this.token) { m.dispose(); return; }
+      this.model?.dispose(); this.model = m;
     }
     this.model?.setPaint(paint);
   }

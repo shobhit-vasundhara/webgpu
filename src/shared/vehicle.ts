@@ -48,10 +48,12 @@ const WHEELS = [
   { x: BODY.wheelX, z: BODY.frontZ, front: true }, { x: -BODY.wheelX, z: BODY.frontZ, front: true },
   { x: BODY.wheelX, z: BODY.rearZ, front: false }, { x: -BODY.wheelX, z: BODY.rearZ, front: false },
 ].map((w) => ({ ...w, z: w.z - BODY.comZ }));
-const CORNERS = [
-  vec(BODY.halfWidth, 0, BODY.front - 0.25 - BODY.comZ), vec(-BODY.halfWidth, 0, BODY.front - 0.25 - BODY.comZ),
-  vec(BODY.halfWidth, 0, -BODY.rear + 0.1 - BODY.comZ), vec(-BODY.halfWidth, 0, -BODY.rear + 0.1 - BODY.comZ),
-];
+const corners = new Map<string, Vec3[]>();
+function cornersOf({ id, hull: h }: TunedSpec) {
+  let c = corners.get(id);
+  if (!c) corners.set(id, (c = [vec(h.halfWidth, 0, h.front - 0.25 - BODY.comZ), vec(-h.halfWidth, 0, h.front - 0.25 - BODY.comZ), vec(h.halfWidth, 0, -h.rear + 0.1 - BODY.comZ), vec(-h.halfWidth, 0, -h.rear + 0.1 - BODY.comZ)]));
+  return c;
+}
 const WHEELBASE = BODY.frontZ - BODY.rearZ;
 
 /** Torque multiplier over the rev range: strong midrange, soft fall-off before the limiter. */
@@ -275,17 +277,17 @@ export function stepVehicle(body: RigidBody, st: VehicleState, spec: TunedSpec, 
   body.applyImpulse(vec(F.x * DT, F.y * DT, F.z * DT), true);
   body.applyTorqueImpulse(vec(T.x * DT, T.y * DT, T.z * DT), true);
 
-  barriers(body, st, track, tel, m, I.y);
+  barriers(body, spec, st, track, tel, m, I.y);
 
   tel.speed = vLong; tel.slipAngle = beta; tel.throttle = throttle; tel.brake = st.gear < 0 ? input.throttle : brake;
 }
 
 /** Continuous barrier and underbody contact. Contact normals follow the spline, so the car scrapes along
  *  smoothly instead of catching on the joints of a segmented collision mesh. */
-function barriers(body: RigidBody, st: VehicleState, track: Track, tel: Telemetry, m: number, iy: number) {
+function barriers(body: RigidBody, spec: TunedSpec, st: VehicleState, track: Track, tel: Telemetry, m: number, iy: number) {
   const q = body.rotation(), p = body.translation();
   let fixX = 0, fixY = 0, fixZ = 0, scrape = 0;
-  for (const corner of CORNERS) {
+  for (const corner of cornersOf(spec)) {
     const r = rotate(q, corner), x = p.x + r.x, z = p.z + r.z;
     track.surface(x, z, st.hint, surf);
     const depthY = surf.height + 0.1 - (p.y + r.y - 0.28);

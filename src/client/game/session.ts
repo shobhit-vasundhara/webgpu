@@ -1,5 +1,5 @@
 import { AiDriver, RacingLine } from '../../shared/ai';
-import { CARS, PAINTS } from '../../shared/cars';
+import { CARS, PAINTS, STOCK, type Upgrades } from '../../shared/cars';
 import { COUNTDOWN_TICKS, DT } from '../../shared/constants';
 import type { DriverInput } from '../../shared/input';
 import { RaceSim, type SimCar } from '../../shared/sim';
@@ -32,11 +32,11 @@ export class LocalSession implements Session {
   /** Lets the benchmark drive the player's car. */
   autopilot?: AiDriver;
 
-  constructor(trackId: string, me: { name: string; car: string; paint: string }, rivals: number, difficulty: number, laps?: number) {
+  constructor(trackId: string, me: { name: string; car: string; paint: string }, rivals: number, difficulty: number, laps?: number, tuning: Upgrades = STOCK, theirs: Upgrades = STOCK) {
     const track = getTrack(trackId), line = new RacingLine(track);
     this.sim = new RaceSim(track, laps ?? track.def.laps);
     this.sim.startTick = COUNTDOWN_TICKS + 120;
-    const add = (r: Racer, slot: number) => { this.racers.push(r); return this.sim.addCar(r.id, r.car, slot); };
+    const add = (r: Racer, slot: number) => { this.racers.push(r); return this.sim.addCar(r.id, r.car, slot, r.human ? tuning : theirs); };
     const mine = add({ id: 0, ...me, human: true }, rivals);
     this.autopilot = new AiDriver(mine, line, 1);
     const paints = PAINTS.filter((p) => p.id !== me.paint);

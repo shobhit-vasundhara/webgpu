@@ -1,9 +1,9 @@
-import { CARS, getCar, PAINTS } from '../../shared/cars';
+import { CARS, getCar, MAX_UPGRADE, PAINTS, ROOM_TUNE, tune, type UpgradeKind } from '../../shared/cars';
 import { MAX_PLAYERS } from '../../shared/constants';
 import type { PlayerState, RoomState } from '../../shared/protocol';
 import { getTrack, TRACKS } from '../../shared/tracks';
 import type { App } from '../app';
-import { brief, CAR_STARS, EVENTS, eventOpen, goalText, nextEvent, totalStars, unlocked, type CareerEvent } from '../game/career';
+import { brief, buy, CAR_STARS, EVENTS, eventOpen, goalText, nextEvent, price, TEST_MODE, totalStars, unlocked, type CareerEvent } from '../game/career';
 import { DEFAULT_KEYS, type Action, type Settings } from '../game/settings';
 import { clock, h, ordinal, outline, svg } from './dom';
 
@@ -110,12 +110,17 @@ export function garage(app: App) {
   const s = app.settings, el = h('section.panel.garage');
   const draw = () => {
     const car = getCar(s.car), bar = (l: string, v: number) => h('div.stat', {}, h('span', {}, l), h('div', {}, h('i', { style: `transform:scaleX(${v})` })));
+    const online = !!app.lobby.room, t = tune(car, online ? ROOM_TUNE : s.upgrades), kmh = s.units === 'kmh', speed = (v: number) => `${Math.round(v * (kmh ? 3.6 : 2.23694))} ${kmh ? 'km/h' : 'mph'}`;
+    const part = (k: UpgradeKind, name: string, gain: string) => { const cost = price(s, k); return h('div.part', {}, h('b', {}, name), h('span', {}, `Level ${s.upgrades[k]} of ${MAX_UPGRADE}. ${cost ? gain : 'Fully upgraded'}`), h('button.ghost', { disabled: !cost || (!TEST_MODE && s.credits < cost), onclick: () => { if (buy(s, k)) { app.save(); draw(); } } }, cost ? (TEST_MODE ? 'Upgrade' : `${cost} credits`) : 'Max')); };
+    const next = tune(car, { ...s.upgrades, engine: s.upgrades.engine + 1 });
     const change = () => { app.saveCar(); draw(); };
     el.replaceChildren(back(app, () => app.go(app.lobby.room ? 'lobby' : 'menu')), head(car.name, car.tagline),
       h('div.cars', {}, CARS.map((c) => { const ok = !!app.lobby.room || unlocked(s, c.id); return h(c === car ? 'button.on' : 'button', { disabled: !ok, onclick: () => { s.car = c.id; change(); } }, c.name, !ok && h('small', {}, ` ${CAR_STARS[c.id]}★`)); })),
-      bar('Top speed', car.stats.speed), bar('Acceleration', car.stats.acceleration), bar('Handling', car.stats.handling), bar('Drift', car.stats.drift), bar('Nitro', car.stats.nitro),
-      h('dl', {}, h('dt', {}, 'Mass'), h('dd', {}, `${car.mass} kg`), h('dt', {}, 'Torque'), h('dd', {}, `${car.torque} Nm`), h('dt', {}, 'Drive'), h('dd', {}, car.driveFront > 0.2 ? `AWD ${Math.round(car.driveFront * 100)}/${Math.round(100 - car.driveFront * 100)}` : 'Rear-biased')),
-      h('div.paints', {}, PAINTS.map((p) => h(p.id === s.paint ? 'button.on' : 'button', { title: p.name, ariaLabel: `${p.name} paint`, style: `--c:#${p.color.toString(16).padStart(6, '0')}`, onclick: () => { s.paint = p.id; change(); } }))), h('p.hint', {}, 'Drag to look around the car.'));
+      h('div.paints', {}, PAINTS.map((p) => h(p.id === s.paint ? 'button.on' : 'button', { title: p.name, ariaLabel: `${p.name} paint`, style: `--c:#${p.color.toString(16).padStart(6, '0')}`, onclick: () => { s.paint = p.id; change(); } }))),
+      bar('Top speed', (t.cap * 3.6) / 290), bar('Acceleration', car.stats.acceleration), bar('Handling', car.stats.handling), bar('Drift', car.stats.drift), bar('Nitro', car.stats.nitro),
+      online ? h('p.hint', {}, 'Friends race with equal upgrades.') : h('div.parts', {}, h('label', {}, `Upgrades, for all your cars. ${TEST_MODE ? 'Unlimited credits while testing.' : `You have ${s.credits} credits.`}`), part('engine', 'Engine', `Next: ${speed(next.cap)} limit`), part('grip', 'Tyres', 'Next: more grip'), part('nitro', 'Nitro', 'Next: longer, faster boost')),
+      h('dl', {}, h('dt', {}, 'Speed limit'), h('dd', {}, speed(t.cap)), h('dt', {}, 'With nitro'), h('dd', {}, speed(t.nitroCap)), h('dt', {}, 'Drive'), h('dd', {}, car.driveFront > 0.2 ? `AWD ${Math.round(car.driveFront * 100)}/${Math.round(100 - car.driveFront * 100)}` : 'Rear-biased')),
+      h('p.hint', {}, 'Drag to look around the car.'));
   };
   draw(); return el;
 }
@@ -133,12 +138,12 @@ export function settings(app: App, close: () => void) {
   const num = (k: keyof Settings, label: string, min: number, max: number) => h('label.row', {}, label, h('input', { type: 'range', min, max, step: 0.01, value: String(s[k]), oninput: (e: Event) => { (s as any)[k] = +(e.target as HTMLInputElement).value; app.save(); } }));
   const draw = () => {
     const body: HTMLElement[] = tab === 'Graphics' ? [
-      h('label.row', {}, 'Quality', segmented([['auto', 'Auto'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra']], s.quality, (v) => { s.quality = v; app.save(); app.applyQuality(); })), h('p.hint', {}, `Running on ${app.engine.backend}. Shadows and scenery density update when the next track loads.`),
+      h('label.row', {}, 'Quality', segmented([['auto', 'Auto'], ['lite', 'Lite'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra']], s.quality, (v) => { s.quality = v; app.save(); app.applyQuality(); })), h('p.hint', {}, `Running ${app.engine.quality.name} on ${app.engine.backend}. Shadows and scenery density update when the next track loads.`),
       h('label.row', {}, 'Speed blur', segmented([[1, 'On'], [0, 'Off']], +s.speedBlur, (v) => { s.speedBlur = !!v; app.save(); })), num('shake', 'Camera shake', 0, 1), h('label.row', {}, 'Speed units', segmented([['kmh', 'km/h'], ['mph', 'mph']], s.units, (v) => { s.units = v; app.save(); }))]
       : tab === 'Sound' ? [num('master', 'Master', 0, 1), num('engine', 'Engines', 0, 1), num('effects', 'Effects', 0, 1)]
       : tab === 'Controls' ? [h('label.row', {}, 'Driving', segmented([['full', 'Easy'], ['brake', 'Normal'], ['off', 'Pro']], s.assist, (v) => { s.assist = v; app.save(); })), ...(Object.keys(ACTIONS) as Action[]).map((a) => h('div.row', {}, ACTIONS[a], h('button.key', { onclick: (e: Event) => bind(e.currentTarget as HTMLElement, a) }, s.keys[a].map(keyName).join('  or  ')))),
         num('keySensitivity', 'Keyboard steering', 0.5, 1), num('padSensitivity', 'Gamepad steering', 0.5, 1.5), num('deadZone', 'Stick dead zone', 0, 0.4), h('p.hint', {}, app.input.padName ? `Connected: ${app.input.padName}` : 'Gamepad: triggers drive, A drifts, B nitro, Y camera, Back recovers.'), h('button.ghost', { onclick: () => { s.keys = structuredClone(DEFAULT_KEYS); app.save(); draw(); } }, 'Reset keys')]
-      : [h('p', {}, 'Car based on “Car Concept” by Eric Chadwick, Darmstadt Graphics Group, and Unity Fan. CC BY 4.0, via Khronos glTF Sample Assets. Modified: logos removed, parts merged, levels of detail and aero parts added.'), h('p', {}, 'Skies, ground textures, plants and rocks from Poly Haven, CC0.'), h('p', {}, 'Built with three.js, Rapier and Colyseus. Typeface: Saira, SIL Open Font License.')];
+      : [h('p', {}, 'Car based on “Car Concept” by Eric Chadwick, Darmstadt Graphics Group, and Unity Fan. CC BY 4.0, via Khronos glTF Sample Assets. Modified: logos removed, parts merged, levels of detail and aero parts added.'), h('p', {}, '“BMW M4 Competition M Package” by SRT Performance, CC BY 4.0. “(FREE) Porsche 911 Carrera 4S” by Karol Miklas (Lionsharp Studios), CC BY-SA 4.0; our modified version is shared under the same licence. “FREE 1975 Porsche 911 (930) Turbo” by Karol Miklas (Lionsharp Studios), CC BY 4.0. All via Sketchfab. Modified: repainted, parts removed and merged, levels of detail added. BMW and Porsche names and designs belong to their owners, who are not affiliated with this game.'), h('p', {}, 'Skies, ground textures, plants and rocks from Poly Haven, CC0.'), h('p', {}, 'Built with three.js, Rapier and Colyseus. Typeface: Saira, SIL Open Font License.')];
     el.replaceChildren(back(app, close), head('Settings'), h('div.tabs', { role: 'tablist' }, ['Graphics', 'Sound', 'Controls', 'Credits'].map((t) => h(t === tab ? 'button.on' : 'button', { role: 'tab', ariaSelected: String(t === tab), onclick: () => { tab = t; draw(); } }, t))), h('div.body', {}, body));
   };
   const bind = (b: HTMLElement, a: Action) => {
