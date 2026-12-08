@@ -1,0 +1,116 @@
+import type { Room } from '@colyseus/sdk';
+import { DT } from '../../shared/constants';
+import { NEUTRAL, type DriverInput } from '../../shared/input';
+import { clamp } from '../../shared/math';
+import { decodeSnapshot, encodeInputs, MSG_INPUT, MSG_SNAPSHOT, type PlayerState, type RoomState, type Snapshot } from '../../shared/protocol';
+import { RaceSim, type SimCar } from '../../shared/sim';
+import { getTrack } from '../../shared/tracks';
+import type { Racer, Session } from '../game/session';
+
+const HISTORY = 256, TARGET_MARGIN = 3, MAX_REPLAY = 45;
+interface Offset { x: number; y: number; z: number }
+
+/** Client-side prediction of the whole race. The client runs slightly ahead of the server, so that its inputs arrive in time.
+ *  Each snapshot rewinds every car to the server's truth and replays up to the present; leftover error is blended out. */
+export class NetSession implements Session {
+  readonly sim: RaceSim; readonly racers: Racer[] = []; readonly localId: number; readonly online = true;
+  alpha = 0; physicsMs = 0; onTick?: () => void; onRebase?: () => void;
+  readonly stats = { correction: 0, replay: 0, margin: 0, inRate: 0, outRate: 0, inBytes: 0 };
+  private acc = 0; private started = false; private inputs: DriverInput[] = Array(HISTORY).fill(NEUTRAL);
+  private pending?: Snapshot; private lastSnap = -1; private margin = TARGET_MARGIN; private offsets = new Map<number, Offset>();
+  private count = { in: 0, out: 0, bytes: 0, t: performance.now() }; private off: () => void; private unsent = 0;
+
+  constructor(private room: Room<any, RoomState>) {
+    const s = room.state, players = ([...s.players.entries()] as [string, PlayerState][]).sort((a, b) => a[1].slot - b[1].slot);
+    this.sim = new RaceSim(getTrack(s.track), s.laps); this.sim.autoStop = true;
+    this.localId = s.players.get(room.sessionId)!.slot;
+    players.forEach(([, p], i) => {
+      this.racers.push({ id: p.slot, name: p.name, car: p.car, paint: p.paint, human: true });
+      this.sim.addCar(p.slot, p.car, i); this.offsets.set(p.slot, { x: 0, y: 0, z: 0 });
+    });
+    this.off = room.onMessage(MSG_SNAPSHOT, (b: Uint8Array) => {
+      const snap = decodeSnapshot(b);
+      this.count.in++; this.count.bytes += b.byteLength;
+      if (snap.tick > this.lastSnap) { this.pending = snap; this.lastSnap = snap.tick; }
+    });
+  }
+  offset(c: SimCar) { return this.offsets.get(c.id)!; }
+
+  update(dt: number, sample: () => DriverInput) {
+    if (this.room.state.startTick) this.sim.startTick = this.room.state.startTick;
+    if (this.pending) { const s = this.pending; this.pending = undefined; this.reconcile(s); }
+    const f = Math.exp(-dt * 9);
+    for (const o of this.offsets.values()) { o.x *= f; o.y *= f; o.z *= f; }
+    if (!this.started) return;
+    // Nudge local time so that inputs keep arriving a few ticks early.
+    const rate = 1 + clamp((TARGET_MARGIN - this.margin) * 0.012, -0.05, 0.05);
+    this.acc = Math.min(this.acc + dt * rate, 0.12);
+    while (this.acc >= DT) {
+      this.acc -= DT;
+      // Without news from the server, stop predicting rather than invent a race.
+      if (this.sim.tick - this.lastSnap > MAX_REPLAY) continue;
+      const t = performance.now();
+      this.inputs[this.sim.tick % HISTORY] = sample();
+      this.applyLocal(); this.sim.step();
+      this.physicsMs += (performance.now() - t - this.physicsMs) * 0.05;
+      if (++this.unsent >= 2) this.send();
+      this.onTick?.();
+    }
+    this.alpha = this.acc / DT;
+    const n = performance.now();
+    if (n - this.count.t > 1000) {
+      const k = 1000 / (n - this.count.t);
+      Object.assign(this.stats, { inRate: this.count.in * k, outRate: this.count.out * k, inBytes: this.count.bytes * k });
+      this.count = { in: 0, out: 0, bytes: 0, t: n };
+    }
+  }
+
+  private applyLocal() {
+    const me = this.sim.cars.find((c) => c.id === this.localId);
+    if (me) me.input = this.inputs[this.sim.tick % HISTORY];
+  }
+  private send() {
+    this.unsent = 0;
+    if (!this.room.connection.isOpen) return;
+    const first = Math.max(0, this.sim.tick - 4), list: DriverInput[] = [];
+    for (let t = first; t < this.sim.tick; t++) list.push(this.inputs[t % HISTORY]);
+    this.room.sendBytes(MSG_INPUT, encodeInputs(first, list)); this.count.out++;
+  }
+
+  private reconcile(snap: Snapshot) {
+    const { sim } = this, now = sim.tick;
+    const mine = snap.cars.find((c) => c.id === this.localId);
+    if (mine) this.margin += (mine.margin - this.margin) * (Math.abs(mine.margin - this.margin) > 12 ? 1 : 0.12);
+    this.stats.margin = this.margin;
+    // First snapshot, or far out of step (suspended tab, reconnect): jump to a sensible lead.
+    const lead = now - snap.tick, jump = !this.started || lead < 0 || lead > MAX_REPLAY || this.margin < -10;
+    const before = new Map(sim.cars.map((c) => [c.id, { ...c.body.translation(), impact: c.tel.impact }]));
+    for (const c of [...sim.cars]) if (!snap.cars.some((s) => s.id === c.id)) c.active = false;
+    for (const s of snap.cars) {
+      const c = sim.cars.find((x) => x.id === s.id); if (!c) continue;
+      c.active = true; sim.load(c, s.state); c.input = s.input;
+    }
+    sim.tick = snap.tick;
+    let to = now;
+    if (jump) {
+      const wanted = !this.started ? Math.ceil(this.rttTicks()) + TARGET_MARGIN : clamp(lead + TARGET_MARGIN - Math.round(this.margin), TARGET_MARGIN, MAX_REPLAY - 5);
+      to = snap.tick + Math.min(MAX_REPLAY - 5, wanted);
+      for (let t = Math.max(snap.tick, now); t < to; t++) this.inputs[t % HISTORY] = NEUTRAL;
+      this.margin = TARGET_MARGIN; this.started = true;
+    }
+    const t0 = performance.now();
+    while (sim.tick < to) { this.applyLocal(); sim.step(); }
+    this.stats.replay = performance.now() - t0;
+    for (const c of sim.cars) {
+      const b = before.get(c.id)!, p = c.body.translation(), o = this.offsets.get(c.id)!;
+      c.tel.impact = b.impact; // replayed collisions were already heard and seen
+      const ex = b.x - p.x, ey = b.y - p.y, ez = b.z - p.z, e = Math.hypot(ex, ey, ez);
+      if (c.id === this.localId) this.stats.correction = e;
+      if (jump || e > 9) o.x = o.y = o.z = 0; else { o.x += ex; o.y += ey; o.z += ez; }
+    }
+    this.onRebase?.();
+  }
+  rtt = 60;
+  private rttTicks() { return this.rtt / 1000 / DT; }
+  dispose() { this.off(); this.sim.dispose(); }
+}

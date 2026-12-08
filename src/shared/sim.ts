@@ -6,6 +6,7 @@ import { clamp01, rotate, vec } from './math';
 import type { Track } from './track';
 import { inertia, newTelemetry, newVehicleState, stepVehicle, type Telemetry, type VehicleState } from './vehicle';
 
+const COAST: DriverInput = Object.freeze({ throttle: 0, brake: 0.25, steer: 0, flags: 0 });
 let ready: Promise<void> | undefined;
 export const initPhysics = () => (ready ??= RAPIER.init());
 
@@ -35,6 +36,8 @@ export class RaceSim {
   readonly cars: SimCar[] = [];
   tick = 0;
   startTick = Infinity;
+  /** Online: cars roll to a stop after finishing, on server and client alike. */
+  autoStop = false;
 
   constructor(readonly track: Track, readonly laps: number) {
     this.world = new RAPIER.World(vec(0, -GRAVITY, 0));
@@ -88,7 +91,8 @@ export class RaceSim {
       const pr = c.progress;
       pr.cooldown = Math.max(0, pr.cooldown - DT);
       if (c.input.flags & F_RECOVER && !pr.cooldown && !locked) this.recover(c);
-      stepVehicle(c.body, c.state, c.spec, c.input, this.track, c.tel, locked);
+      const input = this.autoStop && pr.finish ? COAST : c.input;
+      stepVehicle(c.body, c.state, c.spec, input, this.track, c.tel, locked);
     }
     this.world.step();
     this.tick++;

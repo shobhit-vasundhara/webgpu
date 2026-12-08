@@ -24,6 +24,7 @@ export class RaceView {
       world.scene.add(models[i].root); v.views.push(new CarView(c, models[i]));
     });
     session.onTick = () => { for (const x of v.views) x.capture(); };
+    session.onRebase = () => { for (const x of v.views) x.rebase(); };
     return v;
   }
   private constructor(readonly engine: Engine, readonly world: World, readonly session: Session, private settings: Settings) {
@@ -35,7 +36,7 @@ export class RaceView {
 
   update(dt: number, lookBack: boolean) {
     const me = this.local, cam = this.engine.camera, { fx } = this.engine;
-    for (const v of this.views) v.update(dt, this.session.alpha, this.session.offset?.(v.car), this.world, this.fx, this.skids, v === me || v.pos.distanceToSquared(me.pos) < 120 ** 2);
+    for (const v of this.views) { v.model.root.visible = v.car.active; if (v.car.active) v.update(dt, this.session.alpha, this.session.offset?.(v.car), this.world, this.fx, this.skids, v === me || v.pos.distanceToSquared(me.pos) < 120 ** 2); }
     this.fx.update(dt);
     const vel = me.car.body.linvel(), speed = Math.hypot(vel.x, vel.z);
     this.camera.shakeScale = this.settings.shake;

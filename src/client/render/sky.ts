@@ -14,9 +14,9 @@ export async function createSky(renderer: THREE.WebGPURenderer, assets: Assets, 
   const turn = (meta.sunU - 0.5) - o.azimuth / (2 * Math.PI);
   const make = (envOnly: boolean) => {
     const dir = positionWorld.sub(envOnly ? vec3(0) : cameraPosition).normalize();
-    const u = atan(dir.z, dir.x).div(2 * Math.PI).add(0.5 + turn);
-    const v = float(0.5).sub(asin(dir.y.clamp(-0.02, 1)).div(Math.PI)); // 0 at zenith
-    const e = texture(tex, vec2(u, float(1).sub(v.div(meta.rows)))).level(0).rgb;
+    const u = (atan as any)(dir.z, dir.x).div(2 * Math.PI).add(0.5 + turn);
+    const v = float(0.5).sub((asin as any)(dir.y.clamp(-0.02, 1)).div(Math.PI)); // 0 at zenith
+    const e = texture(tex, (vec2 as any)(u, float(1).sub(v.div(meta.rows)))).level(float(0)).rgb;
     const p: any = pow(e, vec3(2.2));
     const hdr = p.div(float(1.004).sub(p)).min(float(o.max ?? (envOnly ? 14 : 40))).mul(o.gain);
     const hazed = mix(hdr, vec3(...new THREE.Color(o.haze).toArray()), smoothstep(0.16, 0.0, dir.y).mul(o.hazeAmount));

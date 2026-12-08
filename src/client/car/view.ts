@@ -26,6 +26,14 @@ export class CarView {
     if (this.p0.distanceToSquared(this.p1) > 36) { this.p0.copy(this.p1); this.q0.copy(this.q1); } // respawn
   }
 
+  /** After a server correction: move the interpolation window without replaying motion. */
+  rebase() {
+    const p = this.car.body.translation(), q = this.car.body.rotation();
+    this.p0.sub(this.p1); this.p1.set(p.x, p.y, p.z);
+    if (this.p0.lengthSq() > 9) this.p0.set(0, 0, 0);
+    this.p0.add(this.p1); this.q1.set(q.x, q.y, q.z, q.w);
+  }
+
   update(dt: number, alpha: number, offset: { x: number; y: number; z: number } | undefined, world: World, fx: Particles, skids: Skids, near: boolean) {
     const { tel, state } = this.car, v = this.car.body.linvel();
     this.pos.lerpVectors(this.p0, this.p1, alpha); this.rot.slerpQuaternions(this.q0, this.q1, alpha);

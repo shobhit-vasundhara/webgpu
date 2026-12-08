@@ -16,6 +16,8 @@ export interface Session {
   readonly alpha: number;
   readonly physicsMs: number;
   onTick?: () => void;
+  /** Called after the simulation was rewound and replayed. */
+  onRebase?: () => void;
   update(dt: number, sample: () => DriverInput): void;
   /** Visual error left over after a server correction, decaying to zero. */
   offset?(car: SimCar): { x: number; y: number; z: number };

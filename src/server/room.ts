@@ -1,0 +1,184 @@
+import { Room, matchMaker, type Client } from '@colyseus/core';
+import { CARS, PAINTS } from '../shared/cars';
+import { COUNTDOWN_TICKS, DT, MAX_PLAYERS, SNAPSHOT_EVERY } from '../shared/constants';
+import { NEUTRAL, type DriverInput } from '../shared/input';
+import { decodeInputs, encodeSnapshot, MSG_INPUT, MSG_SNAPSHOT, PlayerState, RoomState, type CarSnapshot, type JoinOptions, type Phase } from '../shared/protocol';
+import { initPhysics, RaceSim, STATE_FLOATS, type SimCar } from '../shared/sim';
+import { DEFAULT_TRACK, getTrack, TRACKS } from '../shared/tracks';
+
+const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O or 1/I
+const RECONNECT_SECONDS = 30, LOADING_LIMIT = 45_000, FINISH_WINDOW = 40 * 60, RACE_LIMIT = 12 * 60 * 60, IDLE_LIMIT = 20 * 60_000;
+const MAX_LEAD = 60; // ticks an input may lie in the future
+
+interface Driver { car: SimCar; sessionId: string; inputs: Map<number, DriverInput>; last: DriverInput; lastTick: number }
+
+async function freeCode(): Promise<string> {
+  for (;;) {
+    const code = Array.from({ length: 5 }, () => ALPHABET[Math.floor(Math.random() * ALPHABET.length)]).join('');
+    if (!(await matchMaker.query({ roomId: code })).length) return code;
+  }
+}
+const cleanName = (s: unknown) => (typeof s === 'string' ? s.replace(/[^\p{L}\p{N} ._'-]/gu, '').trim().slice(0, 16) : '') || 'Driver';
+
+/** Authoritative race room. Clients send inputs only; positions, laps and results are computed here. */
+export class RaceRoom extends Room<{ state: RoomState }> {
+  maxClients = MAX_PLAYERS;
+  state = new RoomState() as RoomState;
+  private sim?: RaceSim; private drivers: Driver[] = [];
+  private clockStart = 0; private loadingSince = 0; private firstFinish = 0; private idleSince = Date.now();
+
+  messages = {
+    ready: (client: Client, v: unknown) => { const p = this.me(client); if (p && this.phase === 'lobby') p.ready = v === true; },
+    car: (client: Client, v: { car?: string; paint?: string }) => {
+      const p = this.me(client); if (!p || this.phase !== 'lobby') return;
+      if (CARS.some((c) => c.id === v?.car)) p.car = v.car!;
+      if (PAINTS.some((c) => c.id === v?.paint)) p.paint = v.paint!;
+    },
+    track: (client: Client, v: unknown) => {
+      if (!this.isHost(client) || this.phase !== 'lobby' || typeof v !== 'string' || !Object.hasOwn(TRACKS, v)) return;
+      this.state.track = v; this.state.laps = TRACKS[v].laps;
+      this.state.players.forEach((p: PlayerState) => { p.ready = false; });
+    },
+    start: (client: Client) => { if (this.isHost(client) && this.phase === 'lobby') this.startLoading(client); },
+    loaded: (client: Client) => { const p = this.me(client); if (p) p.loaded = true; },
+    kick: (client: Client, id: unknown) => {
+      if (this.isHost(client) && this.phase === 'lobby' && id !== client.sessionId) this.clients.find((c) => c.sessionId === id)?.leave(4100);
+    },
+    rematch: (client: Client) => { if (this.isHost(client) && this.phase === 'results') this.toLobby(); },
+    ping: (client: Client, v: unknown) => { const p = this.me(client); if (p && typeof v === 'number') p.ping = Math.max(0, Math.min(9999, Math.round(v))); },
+  };
+
+  private receiveInputs(client: Client, b: Uint8Array) {
+    const d = this.drivers.find((x) => x.sessionId === client.sessionId), m = decodeInputs(b), sim = this.sim;
+    if (!d || !m || !sim) return;
+    m.list.forEach((input, k) => {
+      const tick = m.first + k;
+      if (tick > sim.tick + MAX_LEAD) return;
+      d.lastTick = Math.max(d.lastTick, tick);
+      if (tick >= sim.tick && !d.inputs.has(tick)) d.inputs.set(tick, input);
+    });
+  }
+
+  private get phase() { return this.state.phase as Phase; }
+  private me(c: Client): PlayerState | undefined { return this.state.players.get(c.sessionId); }
+  private isHost(c: Client) { return this.state.host === c.sessionId; }
+
+  async onCreate(o: JoinOptions) {
+    await initPhysics();
+    this.roomId = await freeCode();
+    await this.setPrivate(true);
+    this.maxMessagesPerSecond = 150;
+    this.patchRate = 50;
+    const track = typeof o.track === 'string' && Object.hasOwn(TRACKS, o.track) ? o.track : DEFAULT_TRACK;
+    this.state.phase = 'lobby'; this.state.track = track; this.state.laps = TRACKS[track].laps; this.state.host = ''; this.state.startTick = 0; this.state.race = 0;
+    this.onMessageBytes(MSG_INPUT, (c: Client, b: Uint8Array) => this.receiveInputs(c, b));
+    this.setTimestep(() => this.update(), 1000 / 120);
+  }
+
+  onJoin(client: Client, o: JoinOptions) {
+    const used = new Set<number>(); this.state.players.forEach((p: PlayerState) => used.add(p.slot));
+    const p = new PlayerState() as PlayerState;
+    let slot = 0; while (used.has(slot)) slot++;
+    Object.assign(p, {
+      slot, name: cleanName(o?.name), car: CARS.find((c) => c.id === o?.car)?.id ?? CARS[0].id, paint: PAINTS.find((c) => c.id === o?.paint)?.id ?? PAINTS[0].id,
+      ready: false, connected: true, loaded: false, place: 0, time: 0, ping: 0,
+    });
+    this.state.players.set(client.sessionId, p);
+    if (!this.state.host) this.state.host = client.sessionId;
+    this.idleSince = Date.now();
+  }
+  onDrop(client: Client) {
+    const p = this.me(client); if (p) { p.connected = false; p.ready = false; }
+    this.allowReconnection(client, RECONNECT_SECONDS).catch(() => { /* onLeave follows */ });
+    if (this.isHost(client)) this.passHost(client.sessionId);
+  }
+  onReconnect(client: Client) { const p = this.me(client); if (p) p.connected = true; }
+  onLeave(client: Client) {
+    this.state.players.delete(client.sessionId);
+    const d = this.drivers.find((x) => x.sessionId === client.sessionId);
+    if (d && this.sim) { this.sim.removeCar(d.car.id); this.drivers.splice(this.drivers.indexOf(d), 1); }
+    if (this.isHost(client)) this.passHost(client.sessionId);
+  }
+  onDispose() { this.sim?.dispose(); }
+
+  private passHost(from: string) {
+    let next = '';
+    this.state.players.forEach((p: PlayerState, id: string) => { if (!next && id !== from && p.connected) next = id; });
+    if (next) this.state.host = next;
+    else if (!this.state.players.has(from)) this.state.host = '';
+  }
+
+  private startLoading(client: Client) {
+    const all = [...this.state.players.entries()] as [string, PlayerState][];
+    const waiting = all.filter(([id, p]) => p.connected && !p.ready && id !== this.state.host);
+    if (all.filter(([, p]) => p.connected).length < 2) return client.send('notice', 'At least two drivers are needed.');
+    if (waiting.length) return client.send('notice', `Waiting for ${waiting.map(([, p]) => p.name).join(', ')}.`);
+    void this.lock();
+    for (const [, p] of all) { p.loaded = false; p.place = 0; p.time = 0; }
+    this.sim?.dispose();
+    const sim = (this.sim = new RaceSim(getTrack(this.state.track), this.state.laps)); sim.autoStop = true;
+    this.drivers = all.sort((a, b) => a[1].slot - b[1].slot).map(([sessionId, p], i) =>
+      ({ sessionId, car: sim.addCar(p.slot, p.car, i), inputs: new Map(), last: NEUTRAL, lastTick: 0 }));
+    this.loadingSince = Date.now(); this.firstFinish = 0;
+    this.state.startTick = 0; this.state.race++; this.state.phase = 'loading';
+  }
+
+  private toLobby() {
+    this.state.players.forEach((p: PlayerState) => { p.ready = false; p.loaded = false; });
+    this.state.phase = 'lobby'; this.idleSince = Date.now(); void this.unlock();
+  }
+
+  private update() {
+    if (this.phase === 'lobby' || this.phase === 'results') {
+      if (Date.now() - this.idleSince > IDLE_LIMIT) void this.disconnect();
+      return;
+    }
+    const sim = this.sim!;
+    if (this.phase === 'loading') {
+      let wait = false; this.state.players.forEach((p: PlayerState) => { if (p.connected && !p.loaded) wait = true; });
+      if (wait && Date.now() - this.loadingSince < LOADING_LIMIT) return;
+      this.clockStart = performance.now();
+      sim.startTick = this.state.startTick = COUNTDOWN_TICKS + 90; this.state.phase = 'race';
+    }
+    // Wall-clock driven: the tick number never drifts, whatever the timer does.
+    const due = Math.floor((performance.now() - this.clockStart) / 1000 / DT);
+    if (due - sim.tick > 120) this.clockStart += (due - sim.tick - 1) * DT * 1000; // process was suspended
+    let n = 0;
+    while (sim.tick < due && n++ < 12) this.tick(sim);
+  }
+
+  private tick(sim: RaceSim) {
+    for (const d of this.drivers) {
+      const i = d.inputs.get(sim.tick);
+      if (i) { d.last = i; d.inputs.delete(sim.tick); }
+      else if (sim.tick - d.lastTick > 30) d.last = NEUTRAL; // silent for half a second: let go of the pedals
+      d.car.input = d.last;
+    }
+    sim.step();
+    if (sim.tick % SNAPSHOT_EVERY === 0) this.sendSnapshot(sim);
+    if (sim.tick % 15 === 0) this.score(sim);
+  }
+
+  private sendSnapshot(sim: RaceSim) {
+    const cars: CarSnapshot[] = this.drivers.map((d) => {
+      const state = new Float32Array(STATE_FLOATS); sim.save(d.car, state);
+      return { id: d.car.id, margin: d.lastTick - sim.tick, input: d.last, state };
+    });
+    this.broadcast(MSG_SNAPSHOT, encodeSnapshot({ tick: sim.tick, cars }));
+  }
+
+  private score(sim: RaceSim) {
+    const rank = sim.ranking();
+    let racing = 0;
+    rank.forEach((c, i) => {
+      const p = this.state.players.get(this.drivers.find((d) => d.car === c)!.sessionId) as PlayerState | undefined;
+      if (!p) return;
+      p.place = i + 1;
+      if (c.progress.finish) { if (!p.time) p.time = c.progress.finish * DT; this.firstFinish ||= sim.tick; }
+      else if (p.connected) racing++;
+    });
+    if (!rank.length || !racing || (this.firstFinish && sim.tick - this.firstFinish > FINISH_WINDOW) || sim.tick > RACE_LIMIT) {
+      this.state.phase = 'results'; this.idleSince = Date.now();
+    }
+  }
+}

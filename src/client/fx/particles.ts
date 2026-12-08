@@ -18,7 +18,7 @@ class Pool {
     const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: soft ? THREE.NormalBlending : THREE.AdditiveBlending, fog: soft });
     const pp: any = attribute('pp', 'vec4'), pc: any = attribute('pc', 'vec4');
     const a = pp.x.mul(3.7).add(pp.z.mul(1.9)).mul(soft ? 0.08 : 0), rot = vec2(positionGeometry.x.mul(cos(a)).sub(positionGeometry.y.mul(sin(a))), positionGeometry.x.mul(sin(a)).add(positionGeometry.y.mul(cos(a))));
-    m.vertexNode = cameraProjectionMatrix.mul(cameraViewMatrix.mul(vec4(pp.xyz, 1)).add(vec4(rot.mul(pp.w), 0, 0)));
+    m.vertexNode = cameraProjectionMatrix.mul(cameraViewMatrix.mul(vec4(pp.xyz, 1)).add((vec4 as any)(rot.mul(pp.w), 0, 0)));
     const col: any = varying(pc), d = uv().sub(0.5).length().mul(2);
     const n = soft ? (mx_noise_float as any)((vec3 as any)(uv().x.mul(3.2), uv().y.mul(3.2), col.a.mul(2).add(col.r.mul(9)))).mul(0.5).add(0.62) : 1;
     m.colorNode = col.rgb;

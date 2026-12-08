@@ -98,7 +98,7 @@ function asphaltMaterial(track: Track, o: RoadOptions) {
   const arm = texture(o.asphalt.arm, uvw).rgb;
   m.roughnessNode = mix(mix(arm.g.mul(0.9).add(0.08), float(0.62), worn.mul(0.5).add(lines.mul(0.4))), float(0.06), w);
   m.aoNode = sky.mul(mix(arm.r, float(1), far));
-  m.normalNode = normalMap(texture(o.asphalt.nor, uvw), vec2(float(1).sub(far).mul(float(1).sub(w.mul(0.85))).mul(0.9)));
+  m.normalNode = normalMap(texture(o.asphalt.nor, uvw), (vec2 as any)(float(1).sub(far).mul(float(1).sub(w.mul(0.85))).mul(0.9)));
   let glow: any = final.mul(vec3(1.0, 0.72, 0.42)).mul(tunnelLight(s, sky)).mul(2.6);
   if (o.reflection) glow = glow.add(o.reflection.rgb.mul(w.mul(0.62).add(puddle.mul(0.25))));
   m.emissiveNode = glow;

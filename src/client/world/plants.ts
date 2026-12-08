@@ -23,7 +23,7 @@ export async function plantMesh(assets: Assets, name: string, spots: PlantSpot[]
   const toCam = cameraPosition.xz.sub(spot.xz), dir = toCam.div(toCam.length().max(0.01));
   const right = vec3(dir.y, 0, dir.x.negate());
   const sway = sin(time.mul(1.3).add(seed.mul(40))).mul(positionGeometry.y.pow(2)).mul(0.018).mul(meta.height);
-  m.positionNode = spot.xyz.add(right.mul(positionGeometry.x.mul(meta.radius * 2).add(sway)).mul(spot.w)).add(vec3(0, positionGeometry.y.mul(meta.height).mul(spot.w), 0));
+  m.positionNode = spot.xyz.add(right.mul(positionGeometry.x.mul(meta.radius * 2).add(sway)).mul(spot.w)).add((vec3 as any)(0, positionGeometry.y.mul(meta.height).mul(spot.w), 0));
 
   const vDir: any = varying(dir), vSeed: any = varying(seed);
   // Which baked view faces the camera, with a per-plant rotation.
