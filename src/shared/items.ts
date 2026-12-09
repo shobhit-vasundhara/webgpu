@@ -9,7 +9,8 @@ export const SURGE_TIME = 1.15, CANISTER = 0.34;
 /** Places items from the shape of the road. Pure, so client and server always agree. */
 export function buildItems(t: Track): Item[] {
   const n = t.count, L = t.length, hw = t.def.halfWidth, out: Item[] = [];
-  const bend = (from: number, to: number) => { let m = 0; for (let s = from; s <= to; s += t.step) m = Math.max(m, Math.abs(t.curvature[((Math.round(s / t.step) % n) + n) % n])); return m; };
+  const at = (s: number) => t.curvature[((Math.round(s / t.step) % n) + n) % n]; // + turns left
+  const bend = (from: number, to: number) => { let m = 0; for (let s = from; s <= to; s += t.step) m = Math.max(m, Math.abs(at(s))); return m; };
   const open = (from: number, to: number) => { for (let s = from; s <= to; s += 12) if (['tunnel', 'bridge'].includes(t.kindAt(s / L) ?? '')) return false; return true; };
   // Ramps want a straight run-up and a long straight landing.
   const spots: [number, number][] = [];
@@ -18,11 +19,17 @@ export function buildItems(t: Track): Item[] {
   for (const [b, s] of spots.sort((a, c) => a[0] - c[0])) if (b < 0.0052 && ramps.length < 3 && ramps.every((r) => Math.abs(r - s) > L / 5)) ramps.push(s);
   let group = 0, flip = 1;
   for (const s of ramps) { out.push({ kind: 'ramp', s, lat: (flip *= -1) * (hw - RAMP.half - 1), group: group++ }); out.push({ kind: 'nitro', s: s + 46, lat: flip * (hw - RAMP.half - 1), group: group++ }); }
-  let k = 0;
-  for (let s = 150; s < L - 100; s += 125) {
+  // Pads reward a clean straight; apex canisters reward a tight, committed line through the bend. Both
+  // sit out half the eligible spots, so pickups are a deliberate find, not a freebie every few seconds.
+  let kPad = 0, kApex = 0;
+  for (let s = 150; s < L - 100; s += 170) {
     if (ramps.some((r) => s > r - 45 && s < r + 115)) continue;
-    if (bend(s - 5, s + 45) < 0.005 && k++ % 2 === 0) out.push({ kind: 'pad', s, lat: (flip *= -1) * hw * 0.45, group: group++ });
-    else { for (const lat of [-0.55, 0, 0.55]) out.push({ kind: 'nitro', s, lat: lat * hw, group }); group++; }
+    const b = bend(s - 5, s + 45);
+    if (b < 0.005) { if (kPad++ % 2 === 0) out.push({ kind: 'pad', s, lat: (flip *= -1) * hw * 0.45, group: group++ }); }
+    else if (kApex++ % 2 === 0) {
+      const side = at(s + 20) > 0 ? 1 : -1; // hugs the inside of the turn, where the racing line clips the apex
+      out.push({ kind: 'nitro', s, lat: side * hw * 0.72, group: group++ });
+    }
   }
   return out;
 }

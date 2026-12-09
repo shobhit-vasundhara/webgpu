@@ -26,6 +26,12 @@ import { Perf } from './ui/perf';
 import * as screens from './ui/screens';
 import { buildWorld, type World } from './world';
 
+// Loaded the moment this module parses, well before boot() ever runs, so by the time a loading
+// screen needs one it is usually already decoded - no pop, a real crossfade instead.
+const LOADING_ARTS = ['costa-aurelia', 'falken-pass', 'neon-district'];
+const loadingArt = new Map(LOADING_ARTS.map((id) => { const img = new Image(); img.src = `/assets/ui/loading-${id}.jpg`; return [id, img] as const; }));
+const decoded = (img: HTMLImageElement) => (img.decode ? img.decode().catch(() => undefined) : Promise.resolve());
+
 export type Screen = 'menu' | 'solo' | 'online' | 'garage' | 'profile' | 'settings' | 'lobby' | 'welcome' | 'career' | 'tracks';
 const SHOT: Record<Screen, Shot> = { menu: 'menu', solo: 'side', online: 'lobby', garage: 'garage', profile: 'side', settings: 'menu', lobby: 'lobby', welcome: 'garage', career: 'side', tracks: 'fly' };
 interface Race { session: Session; view: RaceView; hud: Hud; done: boolean; top: number; drift: number; hits: number; hitAt: number; style: Style; coach?: Coach; event?: CareerEvent; credits: number }
@@ -44,7 +50,10 @@ export class App {
   async boot() {
     this.ui.append(this.page, this.toastEl, this.loading); this.showLoading('Starting engine', 0);
     const q = new URLSearchParams(location.search);
-    this.engine = new Engine(this.canvas, this.settings.quality === 'auto' ? 'low' : this.settings.quality, q.has('webgl'));
+    // Chrome's WebGPU on Windows runs on Dawn/D3D12, which is well behind this game's WebGL2 path on
+    // the same hardware; macOS's Metal backend has no such gap, so only Windows needs the fallback.
+    const windows = /win/i.test((navigator as any).userAgentData?.platform ?? navigator.platform ?? navigator.userAgent);
+    this.engine = new Engine(this.canvas, this.settings.quality === 'auto' ? 'low' : this.settings.quality, q.has('webgl') || (windows && !q.has('webgpu')));
     await Promise.all([this.engine.init(), initPhysics(), document.fonts.load('800 20px "Saira Variable"').catch(() => null)]);
     const auto = this.settings.quality === 'auto', known = this.settings.tier?.gpu === this.gpuKey; if (!known) this.settings.tier = undefined;
     if (auto) this.engine.setQuality(this.settings.tier?.name ?? this.engine.guess());
@@ -88,7 +97,17 @@ export class App {
   }
 
   // --- World and loading ---------------------------------------------------
-  private showLoading(text: string, f: number) { this.loading.className = 'loading on'; if (!this.loading.firstChild) this.loading.append(h('div.logo', {}, h('b', {}, 'Apex'), h('b', {}, 'Horizon')), h('p'), h('div.bar', {}, h('i'))); this.loading.children[1].textContent = text; (this.loading.querySelector('i') as HTMLElement).style.transform = `scaleX(${f})`; }
+  private showLoading(text: string, f: number) {
+    if (!this.loading.firstChild) this.loading.append(h('img.loading-art'), h('div.loading-scrim'), h('div.loading-content', {}, h('div.logo', {}, h('b', {}, 'Apex'), h('b', {}, 'Horizon')), h('p'), h('div.bar', {}, h('i'))));
+    if (!this.loading.classList.contains('on')) {
+      this.loading.classList.add('on');
+      const art = this.loading.querySelector('.loading-art') as HTMLImageElement; art.classList.remove('on');
+      const img = loadingArt.get(LOADING_ARTS[(Math.random() * LOADING_ARTS.length) | 0])!;
+      decoded(img).then(() => { if (art.isConnected) { art.src = img.src; art.classList.add('on'); } });
+    }
+    (this.loading.querySelector('p') as HTMLElement).textContent = text;
+    (this.loading.querySelector('i') as HTMLElement).style.transform = `scaleX(${f})`;
+  }
   private hideLoading() { this.loading.classList.remove('on'); }
   private toast(t: string) { this.toastEl.textContent = t; this.toastEl.classList.remove('on'); void this.toastEl.offsetWidth; this.toastEl.classList.add('on'); }
 

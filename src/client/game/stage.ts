@@ -20,7 +20,9 @@ export class Stage {
     if (!world.look.night) return;
     // Night streets leave paint black, so the parked car gets a warm key and a cool rim.
     const { pos } = world.track.pose(at * world.track.length, -2.2), lamp = (c: number, i: number, x: number, y: number, z: number) => { const l = new THREE.SpotLight(c, i, 30, 0.6, 0.9, 1.6); const p = world.track.pose(at * world.track.length + z, x - 2.2, y).pos; l.position.set(p.x, p.y, p.z); l.target.position.set(pos.x, pos.y + 0.5, pos.z); world.scene.add(l, l.target); return l; };
-    this.key1 = lamp(0xffd9b0, 520, 5, 5.5, 5); this.key2 = lamp(0x59b8ff, 420, -5, 3.5, -5);
+    // Car sits only ~5-7 units from these lamps, far closer than any streetlight on track, so intensity
+    // must drop a lot to land at the same irradiance - 520/420 here blew out to a solid white flare with bloom on.
+    this.key1 = lamp(0xffd9b0, 70, 5, 5.5, 5); this.key2 = lamp(0x59b8ff, 55, -5, 3.5, -5);
   }
   /** Swaps in a player-supplied .glb for the parked car; pass null to go back to the stock model. */
   setCustom(file: File | null) { this.custom = file; this.key = ''; }

@@ -53,7 +53,7 @@ export interface World { scene: THREE.Scene; track: Track; hf: Heightfield; look
 const breathe = () => new Promise<void>((r) => setTimeout(r));
 
 export async function buildWorld(track: Track, renderer: THREE.WebGPURenderer, assets: Assets, q: Quality): Promise<World> {
-  const look = LOOKS[track.def.theme], scene = new THREE.Scene();
+  const look = { ...LOOKS[track.def.theme], ...track.def.look }, scene = new THREE.Scene();
   const [sky, ground, rock, low, asphalt, shoulder, concrete] = await Promise.all([
     createSky(renderer, assets, look.sky), assets.pbr(look.ground), assets.pbr(look.rock), assets.pbr(look.low),
     assets.pbr(look.asphalt), assets.pbr(look.shoulder), assets.pbr('concrete_wall_008'),

@@ -146,7 +146,10 @@ export function stepVehicle(body: RigidBody, st: VehicleState, spec: TunedSpec, 
   const limit = Math.min(MAX_STEER, Math.atan((WHEELBASE * gripAccel) / Math.max(speed * speed, 20)) + 0.1);
   let wheelAngle = st.steer * limit;
   // In a slide the front wheels point along the direction of travel, as a good driver would hold them.
-  if (st.slide > 0) wheelAngle = lerp(wheelAngle, clamp(-beta + st.steer * 0.2, -MAX_STEER, MAX_STEER), st.slide);
+  // Right at the kick, the slip angle (beta) has not built up yet, so the formula leans on direct steering
+  // instead - without this the car would briefly go near-straight no matter how hard the wheel is turned,
+  // which also stalls beta from ever developing: steering must lead the slide into existing, not follow it.
+  if (st.slide > 0) wheelAngle = lerp(wheelAngle, clamp(-beta + st.steer * lerp(0.7, 0.2, st.slide), -MAX_STEER, MAX_STEER), st.slide);
   tel.steerAngle = wheelAngle;
 
   // --- Wheels --------------------------------------------------------------

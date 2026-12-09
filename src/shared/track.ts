@@ -5,6 +5,14 @@ import { clamp, lerp, lookRotation, normalize, vec, cross, type Quat, type Vec3 
 export type TrackTheme = 'coast' | 'city' | 'mountain';
 /** A stretch of road, in fractions of a lap, with special construction or width. */
 export interface Section { from: number; to: number; kind: 'bridge' | 'tunnel' | 'inland' | 'narrow' }
+/** Lighting and sky mood a track can override on top of its theme's defaults, so two tracks sharing a
+ *  theme (and so its textures and building kit) can still look distinct - at no extra asset cost, since
+ *  every sky id here must already ship with the client. */
+export interface TrackLook {
+  sky?: { id: string; azimuth: number; gain: number; ground: number; haze: number; hazeAmount: number; hazeTop?: number; max?: number };
+  sun?: number; sunPower?: number; sunHeight?: number; env?: number; exposure?: number;
+  fog?: number; fogNear?: number; fogDensity?: number; night?: boolean;
+}
 export interface TrackDef {
   id: string;
   name: string;
@@ -19,6 +27,7 @@ export interface TrackDef {
   /** Closed loop of x, elevation, z. */
   points: [number, number, number][];
   sections: Section[];
+  look?: TrackLook;
 }
 export interface Surface {
   height: number; nx: number; ny: number; nz: number;
@@ -149,7 +158,9 @@ export class Track {
     out.grip = 1 - this.def.wetness * 0.12; out.rough = 0;
     if (over > 0) {
       if (over < 0.9) out.rough = 0.25; // rumble strip
-      else if (this.def.shoulderSurface !== 'concrete') { out.grip *= 0.68; out.rough = 1; }
+      // Concrete still grips better than loose gravel or grass, but cutting a corner always costs something:
+      // without this, a paved shoulder made the track limits meaningless and corners free to straight-line.
+      else { out.grip *= this.def.shoulderSurface === 'concrete' ? 0.88 : 0.68; out.rough = 1; }
     }
     return out;
   }
