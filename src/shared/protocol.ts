@@ -7,11 +7,21 @@ export const PlayerState = schema({
   slot: t.uint8(), name: t.string(), car: t.string(), paint: t.string(),
   ready: t.boolean(), connected: t.boolean(), loaded: t.boolean(),
   place: t.uint8(), time: t.float32(), ping: t.uint16(),
+  /** Drift score this round, judged on the server. */
+  style: t.uint32(),
+  /** Series table: running total, round wins, and what the last round added. */
+  points: t.uint16(), wins: t.uint8(), gained: t.uint8(),
 }, 'PlayerState');
 export type PlayerState = SchemaType<typeof PlayerState>;
 export type Phase = 'lobby' | 'loading' | 'race' | 'results';
 export const RoomState = schema({
   phase: t.string(), track: t.string(), host: t.string(), laps: t.uint8(), startTick: t.uint32(), race: t.uint16(),
+  /** 'race' or 'drift'. */
+  mode: t.string(),
+  /** Rounds in the series, and how many are done. A finished series restarts with the next race. */
+  rounds: t.uint8(), round: t.uint8(),
+  /** House rules, see Rules in sim.ts. */
+  items: t.boolean(), contact: t.boolean(),
   players: t.map(PlayerState),
 }, 'RoomState');
 export type RoomState = SchemaType<typeof RoomState>;

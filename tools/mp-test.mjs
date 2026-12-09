@@ -2,7 +2,7 @@
 // Drivers hold the throttle with the full driving assist, so inputs travel the same path as a person's.
 import { chromium } from 'playwright';
 const [url = 'http://localhost:2567/', dir = '.', players = '2'] = process.argv.slice(2), log = (...a) => console.log(((Date.now() - t0) / 1000).toFixed(1) + 's', ...a), t0 = Date.now();
-const assist = JSON.stringify({ assist: 'full', quality: 'low', master: 0 });
+const assist = JSON.stringify({ assist: 'full', quality: 'low', master: 0, onboarded: true, races: 3, version: 4 }); // straight to the menu, no coach; version keeps the assist on
 const open = async (name, to) => {
   const b = await chromium.launch({ channel: 'chrome', args: ['--enable-gpu', '--use-angle=metal', '--enable-unsafe-webgpu', '--ignore-gpu-blocklist', '--mute-audio'] });
   const p = await (await b.newContext({ viewport: { width: 1000, height: 640 } })).newPage();
@@ -11,7 +11,7 @@ const open = async (name, to) => {
   await p.goto(to); return { b, p, name, click: (t) => p.getByRole('button', { name: t }).first().click() };
 };
 const host = await open('Host', url); await host.p.waitForSelector('.menu', { timeout: 60000 });
-await host.click('Multiplayer'); await host.p.fill('.code', 'ZZZZZ'); await host.click('Join room'); await host.p.waitForFunction(() => document.querySelector('.error')?.textContent); log('wrong code:', await host.p.textContent('.error'));
+await host.click(/^Play with friends/); await host.p.fill('.code', 'ZZZZZ'); await host.click('Join room'); await host.p.waitForFunction(() => document.querySelector('.error')?.textContent); log('wrong code:', await host.p.textContent('.error'));
 await host.click('Create room'); await host.p.waitForSelector('.codebar strong', { timeout: 20000 }); const code = await host.p.textContent('.codebar strong'); log('room', code);
 const guests = []; for (let i = 1; i < +players; i++) { const g = await open('Guest ' + i, `${url}?room=${code}`); await g.p.waitForSelector('.code', { timeout: 60000 }); if ((await g.p.inputValue('.code')) !== code) throw Error('invite link did not fill in the code'); await g.click('Join room'); await g.p.waitForSelector('.codebar'); guests.push(g); }
 await host.p.getByRole('button', { name: 'Neon District' }).click(); await guests[0].p.waitForFunction(() => document.querySelector('.track.on b')?.textContent === 'Neon District', null, { timeout: 30000 }); log('track change reached guest');

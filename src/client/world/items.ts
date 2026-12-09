@@ -7,7 +7,7 @@ import { instances } from './structures';
 
 /** Boost pads, nitro canisters and kickers, drawn from the same list the simulation uses. */
 export class ItemsView {
-  readonly group = new THREE.Group(); private cans: THREE.InstancedMesh[] = []; private home: THREE.Matrix4[] = []; private groups: number[] = []; private back = new Map<number, number>(); private t = 0;
+  readonly group = new THREE.Group(); private pads: THREE.Object3D; private cans: THREE.InstancedMesh[] = []; private home: THREE.Matrix4[] = []; private groups: number[] = []; private back = new Map<number, number>(); private t = 0;
   constructor(track: Track, night: boolean) {
     const at = (s: number, lat: number, lift: number) => { const { pos, rot } = track.pose(s, lat, lift); return new THREE.Matrix4().compose(new THREE.Vector3(pos.x, pos.y, pos.z), new THREE.Quaternion(rot.x, rot.y, rot.z, rot.w), new THREE.Vector3(1, 1, 1)); };
     const glow = night ? 1 : 1.9;
@@ -16,7 +16,7 @@ export class ItemsView {
     const chev = smoothstep(0.42, 0.5, abs(fract(u.y.mul(3).add(x.mul(0.8)).sub(time.mul(2.2))).sub(0.5)).mul(2)), frame = smoothstep(0.9, 0.94, x);
     pad.colorNode = mix(vec3(1.0, 0.2, 0.02), vec3(1.0, 0.62, 0.1), chev).mul(chev.mul(1.5).add(frame.mul(1.6)).add(0.18)).mul(glow); pad.opacityNode = chev.mul(0.75).add(frame).add(0.4).min(1);
     const pg = new THREE.PlaneGeometry(4.2, 7.5).rotateX(-Math.PI / 2).rotateY(Math.PI);
-    this.group.add(instances(pg, pad, track.items.filter((i) => i.kind === 'pad').map((i) => at(i.s, i.lat, 0.03)), false));
+    this.pads = instances(pg, pad, track.items.filter((i) => i.kind === 'pad').map((i) => at(i.s, i.lat, 0.03)), false); this.group.add(this.pads);
     // Canisters: pressure bottle with collars and valve, turning above the road.
     const parts = ([[new THREE.CapsuleGeometry(0.24, 0.5, 6, 18), 1], [new THREE.TorusGeometry(0.25, 0.035, 8, 22).rotateX(Math.PI / 2).translate(0, 0.2, 0), 0], [new THREE.TorusGeometry(0.25, 0.035, 8, 22).rotateX(Math.PI / 2).translate(0, -0.2, 0), 0], [new THREE.CylinderGeometry(0.07, 0.1, 0.2, 12).translate(0, 0.56, 0), 0], [new THREE.TorusGeometry(0.1, 0.025, 6, 14).translate(0, 0.7, 0), 0]] as [THREE.BufferGeometry, number][])
       .map(([g, k]) => g.setAttribute('body', new THREE.BufferAttribute(new Float32Array(g.getAttribute('position').count).fill(k), 1)));
@@ -46,5 +46,7 @@ export class ItemsView {
   take(group: number) { if (this.groups.includes(group)) { this.back.set(group, this.t + 4); this.show(group, false); } }
   update(dt: number) { this.t += dt; for (const [g, t] of this.back) if (this.t > t) { this.back.delete(g); this.show(g, true); } }
   reset() { for (const g of this.back.keys()) this.show(g, true); this.back.clear(); }
+  /** A room that races without pickups shows none. Ramps are road, so they stay. */
+  setPickups(on: boolean) { this.pads.visible = on; for (const m of this.cans) m.visible = on; }
   private show(group: number, on: boolean) { const zero = new THREE.Matrix4().makeScale(0, 0, 0); this.groups.forEach((g, i) => { if (g === group) for (const m of this.cans) m.setMatrixAt(i, on ? this.home[i] : zero); }); for (const m of this.cans) m.instanceMatrix.needsUpdate = true; }
 }

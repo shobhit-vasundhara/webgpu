@@ -1,8 +1,10 @@
 import { Room, matchMaker, type Client } from '@colyseus/core';
 import { CARS, PAINTS, ROOM_TUNE } from '../shared/cars';
 import { COUNTDOWN_TICKS, DT, MAX_PLAYERS, SNAPSHOT_EVERY } from '../shared/constants';
+import { DriftMeter } from '../shared/drift-meter';
 import { NEUTRAL, type DriverInput } from '../shared/input';
 import { decodeInputs, encodeSnapshot, MSG_INPUT, MSG_SNAPSHOT, PlayerState, RoomState, type CarSnapshot, type JoinOptions, type Phase } from '../shared/protocol';
+import { award, driftOrder, MODES, resetSeries, SERIES, type Mode } from '../shared/series';
 import { initPhysics, RaceSim, STATE_FLOATS, type SimCar } from '../shared/sim';
 import { DEFAULT_TRACK, getTrack, TRACKS } from '../shared/tracks';
 
@@ -10,7 +12,7 @@ const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O or 1/I
 const RECONNECT_SECONDS = 30, LOADING_LIMIT = 4 * 60_000, FINISH_WINDOW = 40 * 60, RACE_LIMIT = 12 * 60 * 60, IDLE_LIMIT = 20 * 60_000;
 const MAX_LEAD = 60; // ticks an input may lie in the future
 
-interface Driver { car: SimCar; sessionId: string; inputs: Map<number, DriverInput>; last: DriverInput; lastTick: number }
+interface Driver { car: SimCar; sessionId: string; inputs: Map<number, DriverInput>; last: DriverInput; lastTick: number; drift: DriftMeter }
 
 async function freeCode(): Promise<string> {
   for (;;) {
@@ -42,8 +44,24 @@ export class RaceRoom extends Room<{ state: RoomState }> {
     laps: (client: Client, v: unknown) => {
       if (!this.isHost(client) || this.phase !== 'lobby' || typeof v !== 'number') return;
       this.state.laps = Math.round(Math.max(1, Math.min(9, v)));
-      this.state.players.forEach((p: PlayerState) => { p.ready = false; });
+      this.unready();
     },
+    mode: (client: Client, v: unknown) => {
+      if (!this.isHost(client) || this.phase !== 'lobby' || !MODES.includes(v as Mode)) return;
+      this.state.mode = v as Mode; this.unready();
+    },
+    rules: (client: Client, v: { items?: unknown; contact?: unknown }) => {
+      if (!this.isHost(client) || this.phase !== 'lobby') return;
+      if (typeof v?.items === 'boolean') this.state.items = v.items;
+      if (typeof v?.contact === 'boolean') this.state.contact = v.contact;
+      this.unready();
+    },
+    // Locked while a series runs, so nobody's points change meaning half way through; reset ends it early.
+    rounds: (client: Client, v: unknown) => {
+      if (!this.isHost(client) || this.phase !== 'lobby' || this.midSeries || typeof v !== 'number' || !SERIES.includes(v)) return;
+      this.state.rounds = v; this.newSeries(); this.unready();
+    },
+    reset: (client: Client) => { if (this.isHost(client) && this.phase === 'lobby') this.newSeries(); },
     start: (client: Client) => { if (this.isHost(client) && this.phase === 'lobby') this.startLoading(client); },
     loaded: (client: Client, race: unknown) => { const p = this.me(client); if (p && race === this.state.race) p.loaded = true; },
     kick: (client: Client, id: unknown) => {
@@ -74,6 +92,9 @@ export class RaceRoom extends Room<{ state: RoomState }> {
   private get phase() { return this.state.phase as Phase; }
   private me(c: Client): PlayerState | undefined { return this.state.players.get(c.sessionId); }
   private isHost(c: Client) { return this.state.host === c.sessionId; }
+  private get midSeries() { return this.state.round > 0 && this.state.round < this.state.rounds; }
+  private unready() { this.state.players.forEach((p: PlayerState) => { p.ready = false; }); }
+  private newSeries() { this.state.round = 0; resetSeries(this.state.players.values() as Iterable<PlayerState>); }
 
   async onCreate(o: JoinOptions) {
     await initPhysics();
@@ -83,6 +104,7 @@ export class RaceRoom extends Room<{ state: RoomState }> {
     this.patchRate = 50;
     const track = typeof o.track === 'string' && Object.hasOwn(TRACKS, o.track) ? o.track : DEFAULT_TRACK;
     this.state.phase = 'lobby'; this.state.track = track; this.state.laps = TRACKS[track].laps; this.state.host = ''; this.state.startTick = 0; this.state.race = 0;
+    this.state.mode = 'race'; this.state.rounds = 1; this.state.round = 0; this.state.items = true; this.state.contact = true;
     this.onMessageBytes(MSG_INPUT, (c: Client, b: Uint8Array) => this.receiveInputs(c, b));
     this.setTimestep(() => this.update(), 1000 / 120);
   }
@@ -93,7 +115,7 @@ export class RaceRoom extends Room<{ state: RoomState }> {
     let slot = 0; while (used.has(slot)) slot++;
     Object.assign(p, {
       slot, name: cleanName(o?.name), car: CARS.find((c) => c.id === o?.car)?.id ?? CARS[0].id, paint: PAINTS.find((c) => c.id === o?.paint)?.id ?? PAINTS[0].id,
-      ready: false, connected: true, loaded: false, place: 0, time: 0, ping: 0,
+      ready: false, connected: true, loaded: false, place: 0, time: 0, ping: 0, style: 0, points: 0, wins: 0, gained: 0,
     });
     this.state.players.set(client.sessionId, p);
     if (!this.state.host) this.state.host = client.sessionId;
@@ -126,11 +148,12 @@ export class RaceRoom extends Room<{ state: RoomState }> {
     if (all.filter(([, p]) => p.connected).length < 2) return client.send('notice', 'Invite at least one friend first.');
     if (waiting.length) return client.send('notice', `Waiting for ${waiting.map(([, p]) => p.name).join(', ')}.`);
     void this.lock();
-    for (const [, p] of all) { p.loaded = false; p.place = 0; p.time = 0; }
+    if (this.state.round >= this.state.rounds) this.newSeries(); // the last series is over: this race opens the next
+    for (const [, p] of all) { p.loaded = false; p.place = 0; p.time = 0; p.style = 0; p.gained = 0; }
     this.sim?.dispose();
-    const sim = (this.sim = new RaceSim(getTrack(this.state.track), this.state.laps)); sim.autoStop = true;
+    const sim = (this.sim = new RaceSim(getTrack(this.state.track), this.state.laps, { items: this.state.items, contact: this.state.contact })); sim.autoStop = true;
     this.drivers = all.sort((a, b) => a[1].slot - b[1].slot).map(([sessionId, p], i) =>
-      ({ sessionId, car: sim.addCar(p.slot, p.car, i, ROOM_TUNE), inputs: new Map(), last: NEUTRAL, lastTick: 0 }));
+      ({ sessionId, car: sim.addCar(p.slot, p.car, i, ROOM_TUNE), inputs: new Map(), last: NEUTRAL, lastTick: 0, drift: new DriftMeter() }));
     this.loadingSince = Date.now(); this.firstFinish = 0;
     this.state.startTick = 0; this.state.race++; this.state.phase = 'loading';
   }
@@ -170,6 +193,8 @@ export class RaceRoom extends Room<{ state: RoomState }> {
       d.car.input = d.last;
     }
     sim.step();
+    // Drift is judged here, on the authoritative simulation, the same way the HUD judges it.
+    if (sim.tick >= sim.startTick) for (const d of this.drivers) { if (!d.car.progress.finish) d.drift.update(d.car, DT); else if (d.drift.slide) d.drift.bank(); }
     if (sim.tick % SNAPSHOT_EVERY === 0) this.sendSnapshot(sim);
     if (sim.tick % 15 === 0) this.score(sim);
   }
@@ -183,16 +208,20 @@ export class RaceRoom extends Room<{ state: RoomState }> {
   }
 
   private score(sim: RaceSim) {
-    const rank = sim.ranking();
+    const rank = sim.ranking(), field: PlayerState[] = [];
     let racing = 0;
     rank.forEach((c, i) => {
       const d = this.drivers.find((x) => x.car === c)!, p = this.state.players.get(d.sessionId) as PlayerState | undefined;
       if (!p) return;
-      p.place = i + 1;
+      p.place = i + 1; p.style = Math.round(d.drift.total); field.push(p);
       if (c.progress.finish) { if (!p.time) p.time = c.progress.finish * DT; this.firstFinish ||= sim.tick; }
       else if (p.connected) racing++;
     });
+    const drift = this.state.mode === 'drift', order = drift ? driftOrder(field) : field;
+    if (drift) order.forEach((p, i) => { p.place = i + 1; });
     if (!rank.length || !racing || (this.firstFinish && sim.tick - this.firstFinish > FINISH_WINDOW) || sim.tick > RACE_LIMIT) {
+      // Points land in the same patch as the phase change, so every results screen opens on the final table.
+      award(order, drift ? 'drift' : 'race'); this.state.round++;
       this.state.phase = 'results'; this.idleSince = Date.now();
     }
   }

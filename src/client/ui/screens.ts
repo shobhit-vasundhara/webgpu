@@ -1,6 +1,7 @@
 import { CARS, getCar, MAX_UPGRADE, PAINTS, ROOM_TUNE, tune, type UpgradeKind } from '../../shared/cars';
 import { MAX_PLAYERS } from '../../shared/constants';
 import type { PlayerState, RoomState } from '../../shared/protocol';
+import { movement, SERIES, standings as order, type Mode } from '../../shared/series';
 import { getTrack, TRACKS } from '../../shared/tracks';
 import type { App } from '../app';
 import { brief, CAR_STARS, EVENTS, eventOpen, goalText, levelCost, nextEvent, price, setLevel, TEST_MODE, totalStars, unlocked, type CareerEvent } from '../game/career';
@@ -28,11 +29,11 @@ export function solo(app: App) {
   const draw = () => {
     const track = trackPicker(app, app.track, (id) => app.setTrack(id)), drift = app.mode === 'drift';
     el.replaceChildren(h('div.scroll', {}, back(app, () => app.go('menu')), head('Quick race'), track,
-      h('label.row', {}, 'Mode', segmented([['race', 'Race'], ['drift', 'Drift']], app.mode, (v) => { app.mode = v; draw(); })),
+      h('div.row', {}, 'Mode', segmented([['race', 'Race'], ['drift', 'Drift']], app.mode, (v) => { app.mode = v; draw(); })),
       // A drift run is a free-form practice session, not a race: rivals and difficulty are meaningless here.
       drift ? h('p.hint', {}, 'Chain slides for style points, no rivals, no finish line.')
-        : [h('label.row', {}, 'Rivals', segmented([[0, 'None'], [3, '3'], [5, '5'], [7, '7']], app.rivals, (v) => { app.rivals = v; })),
-          h('label.row', {}, 'Difficulty', segmented([[0.35, 'Relaxed'], [0.75, 'Skilled'], [1.05, 'Expert']], app.difficulty, (v) => { app.difficulty = v; }))]),
+        : [h('div.row', {}, 'Rivals', segmented([[0, 'None'], [3, '3'], [5, '5'], [7, '7']], app.rivals, (v) => { app.rivals = v; })),
+          h('div.row', {}, 'Difficulty', segmented([[0.35, 'Relaxed'], [0.75, 'Skilled'], [1.05, 'Expert']], app.difficulty, (v) => { app.difficulty = v; }))]),
       h('div.solo-foot', {}, h('button.primary', { onclick: () => app.startQuick() }, drift ? 'Start drift run' : 'Start race')));
   };
   draw(); return el;
@@ -130,9 +131,14 @@ export class LobbyScreen {
   constructor(private app: App, private me: string, private code: string) {}
   say(t: string) { this.notice.textContent = t; }
   render(s: RoomState) {
-    const list = ([...s.players.entries()] as [string, PlayerState][]).sort((a, b) => a[1].slot - b[1].slot), mine = s.players.get(this.me) as PlayerState | undefined, host = s.host === this.me;
+    // Mid-series (or just after one) the roster doubles as the points table, so it is listed in table order.
+    const table = s.rounds > 1 && s.round > 0, midSeries = table && s.round < s.rounds;
+    const list = ([...s.players.entries()] as [string, PlayerState][]).sort((a, b) => (table ? b[1].points - a[1].points || b[1].wins - a[1].wins : 0) || a[1].slot - b[1].slot), mine = s.players.get(this.me) as PlayerState | undefined, host = s.host === this.me;
     // Re-render only on change, so focus and hover survive the patch stream.
-    const sig = JSON.stringify([s.host, s.track, s.laps, this.app.lan[0], list.map(([id, p]) => [id, p.name, p.car, p.paint, p.ready, p.connected, Math.round(p.ping / 10)])]); if (sig === this.last || !mine) return; this.last = sig;
+    const sig = JSON.stringify([s.host, s.track, s.laps, s.mode, s.rounds, s.round, s.items, s.contact, this.app.lan[0], list.map(([id, p]) => [id, p.name, p.car, p.paint, p.ready, p.connected, p.points, Math.round(p.ping / 10)])]); if (sig === this.last || !mine) return; this.last = sig;
+    const send = (type: string, v?: unknown) => this.app.lobby.room?.send(type, v), drift = s.mode === 'drift';
+    const onOff = (v: boolean, set: (on: boolean) => void) => host ? segmented([[1, 'On'], [0, 'Off']], +v, (n) => set(!!n)) : h('span', {}, v ? 'On' : 'Off');
+    const round = s.round >= s.rounds ? 1 : s.round + 1, go = s.rounds > 1 ? `Start round ${round} of ${s.rounds}` : drift ? 'Start drift battle' : 'Start race';
     const home = /^(localhost|127\.)/.test(location.hostname) && this.app.lan.length > 0;
     const focus = [...this.el.querySelectorAll('button')].indexOf(document.activeElement as HTMLButtonElement), link = `${home ? `http://${this.app.lan[0]}${location.port ? `:${location.port}` : ''}` : location.origin}/?room=${this.code}`;
     const waiting = list.filter(([id, p]) => p.connected && !p.ready && id !== s.host).length, few = list.filter(([, p]) => p.connected).length < 2;
@@ -146,16 +152,23 @@ export class LobbyScreen {
     this.el.replaceChildren(h('div.lobby-scroll', {}, h('button.back', { onclick: () => this.app.leaveRoom() }, 'Leave room'),
       h('div.codebar', {}, h('div', {}, h('label', {}, 'Room code'), h('strong', {}, this.code)), copy), h('p.hint.link', {}, link, home && h('span', {}, ' works for friends on your Wi-Fi.')),
       host ? trackPicker(this.app, s.track, (id) => this.app.lobby.room?.send('track', id)) : trackPicker(this.app, s.track),
-      h('label.row', {}, 'Laps', host ? segmented([1, 2, 3, 5, 7].map((n): [number, string] => [n, String(n)]), s.laps, (v) => this.app.lobby.room?.send('laps', v)) : h('span', {}, `${s.laps}`)),
-      h('div.grid-head', {}, h('label', {}, `Drivers ${list.length}/${MAX_PLAYERS}`)),
-      h('ol.drivers', {}, list.map(([id, p]) => h(`li${p.connected ? '' : '.off'}${id === this.me ? '.you' : ''}`, {},
+      h('div.row', {}, 'Laps', host ? segmented([1, 2, 3, 5, 7].map((n): [number, string] => [n, String(n)]), s.laps, (v) => send('laps', v)) : h('span', {}, `${s.laps}`)),
+      h('div.row', {}, 'Mode', host ? segmented<Mode>([['race', 'Race'], ['drift', 'Drift battle']], s.mode as Mode, (v) => send('mode', v)) : h('span', {}, drift ? 'Drift battle' : 'Race')),
+      drift && h('p.hint', {}, 'Highest style score wins the round. Laps set how long the battle runs.'),
+      h('div.row', {}, 'Series', midSeries ? h('span.series-live', {}, `Round ${s.round + 1} of ${s.rounds}`, host && h('button', { onclick: () => send('reset') }, 'End series'))
+        : host ? segmented(SERIES.map((n): [number, string] => [n, n === 1 ? 'Single race' : `${n} rounds`]), s.rounds, (v) => send('rounds', v)) : h('span', {}, s.rounds > 1 ? `${s.rounds} rounds` : 'Single race')),
+      h('div.row', {}, 'Pickups', onOff(s.items, (on) => send('rules', { items: on }))),
+      h('div.row', {}, 'Collisions', onOff(s.contact, (on) => send('rules', { contact: on }))),
+      h('div.grid-head', {}, h('label', {}, table ? (midSeries ? `Standings after round ${s.round} of ${s.rounds}` : 'Final standings') : `Drivers ${list.length}/${MAX_PLAYERS}`)),
+      h(table ? 'ol.drivers.series' : 'ol.drivers', {}, list.map(([id, p]) => h(`li${p.connected ? '' : '.off'}${id === this.me ? '.you' : ''}`, {},
         h('i', { style: `background:#${PAINTS.find((x) => x.id === p.paint)!.color.toString(16).padStart(6, '0')}` }),
         h('b', {}, p.name + (id === this.me ? ' (you)' : '')), h('span', {}, getCar(p.car).name),
+        table && h('strong.pts', {}, `${p.points} pts`),
         h('span', {}, p.connected ? `${Math.round(p.ping / 10) * 10} ms` : 'Reconnecting'),
         h(p.ready || id === s.host ? 'em.ok' : 'em', {}, id === s.host ? 'Host' : p.ready ? 'Ready' : 'Not ready'),
         host && id !== this.me && h('button.kick', { onclick: () => this.app.lobby.room?.send('kick', id), ariaLabel: `Remove ${p.name}` }, 'Remove'))))),
-      h('div.actions', {}, host ? h('button.primary', { disabled: few || waiting > 0, onclick: () => this.app.lobby.room?.send('start') }, few ? 'Waiting for friends to join' : waiting ? `Waiting for ${waiting} to ready up` : 'Start race')
-        : h(mine.ready ? 'button.ghost' : 'button.primary', { onclick: () => this.app.lobby.room?.send('ready', !mine.ready) }, mine.ready ? 'Cancel ready' : 'Ready'), h('button.ghost', { onclick: () => this.app.go('garage') }, 'Change car')), this.notice);
+      h('div.actions', {}, host ? h('button.primary', { disabled: few || waiting > 0, onclick: () => send('start') }, few ? 'Waiting for friends to join' : waiting ? `Waiting for ${waiting} to ready up` : go)
+        : h(mine.ready ? 'button.ghost' : 'button.primary', { onclick: () => send('ready', !mine.ready) }, mine.ready ? 'Cancel ready' : 'Ready'), h('button.ghost', { onclick: () => this.app.go('garage') }, 'Change car')), this.notice);
     if (focus >= 0) this.el.querySelectorAll('button')[focus]?.focus();
   }
 }
@@ -221,10 +234,10 @@ export function settings(app: App, close: () => void) {
   const num = (k: keyof Settings, label: string, min: number, max: number) => h('label.row', {}, label, h('input', { type: 'range', min, max, step: 0.01, value: String(s[k]), oninput: (e: Event) => { (s as any)[k] = +(e.target as HTMLInputElement).value; app.save(); } }));
   const draw = () => {
     const body: HTMLElement[] = tab === 'Graphics' ? [
-      h('label.row', {}, 'Quality', segmented([['auto', 'Auto'], ['lite', 'Lite'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra']], s.quality, (v) => { s.quality = v; app.save(); app.applyQuality(); })), h('p.hint', {}, `Running ${app.engine.quality.name} on ${app.engine.backend}. Shadows and scenery density update when the next track loads.`),
-      h('label.row', {}, 'Speed blur', segmented([[1, 'On'], [0, 'Off']], +s.speedBlur, (v) => { s.speedBlur = !!v; app.save(); })), num('shake', 'Camera shake', 0, 1), h('label.row', {}, 'Speed units', segmented([['kmh', 'km/h'], ['mph', 'mph']], s.units, (v) => { s.units = v; app.save(); }))]
+      h('div.row', {}, 'Quality', segmented([['auto', 'Auto'], ['lite', 'Lite'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra']], s.quality, (v) => { s.quality = v; app.save(); app.applyQuality(); })), h('p.hint', {}, `Running ${app.engine.quality.name} on ${app.engine.backend}. Shadows and scenery density update when the next track loads.`),
+      h('div.row', {}, 'Speed blur', segmented([[1, 'On'], [0, 'Off']], +s.speedBlur, (v) => { s.speedBlur = !!v; app.save(); })), num('shake', 'Camera shake', 0, 1), h('div.row', {}, 'Speed units', segmented([['kmh', 'km/h'], ['mph', 'mph']], s.units, (v) => { s.units = v; app.save(); }))]
       : tab === 'Sound' ? [num('master', 'Master', 0, 1), num('engine', 'Engines', 0, 1), num('effects', 'Effects', 0, 1)]
-      : tab === 'Controls' ? [h('label.row', {}, 'Driving', segmented([['full', 'Easy'], ['brake', 'Normal'], ['off', 'Pro']], s.assist, (v) => { s.assist = v; app.save(); })), ...(Object.keys(ACTIONS) as Action[]).map((a) => h('div.row', {}, ACTIONS[a], h('button.key', { onclick: (e: Event) => bind(e.currentTarget as HTMLElement, a) }, s.keys[a].map(keyName).join('  or  ')))),
+      : tab === 'Controls' ? [h('div.row', {}, 'Driving', segmented([['full', 'Easy'], ['brake', 'Normal'], ['off', 'Pro']], s.assist, (v) => { s.assist = v; app.save(); })), ...(Object.keys(ACTIONS) as Action[]).map((a) => h('div.row', {}, ACTIONS[a], h('button.key', { onclick: (e: Event) => bind(e.currentTarget as HTMLElement, a) }, s.keys[a].map(keyName).join('  or  ')))),
         num('keySensitivity', 'Keyboard steering', 0.5, 1), num('padSensitivity', 'Gamepad steering', 0.5, 1.5), num('deadZone', 'Stick dead zone', 0, 0.4), h('p.hint', {}, app.input.padName ? `Connected: ${app.input.padName}` : 'Gamepad: triggers drive, A drifts, B nitro, Y camera, Back recovers.'), h('button.ghost', { onclick: () => { s.keys = structuredClone(DEFAULT_KEYS); app.save(); draw(); } }, 'Reset keys')]
       : [h('p', {}, 'Car based on “Car Concept” by Eric Chadwick, Darmstadt Graphics Group, and Unity Fan. CC BY 4.0, via Khronos glTF Sample Assets. Modified: logos removed, parts merged, levels of detail and aero parts added.'), h('p', {}, '“BMW M4 Competition M Package” by SRT Performance, CC BY 4.0. “(FREE) Porsche 911 Carrera 4S” by Karol Miklas (Lionsharp Studios), CC BY-SA 4.0; our modified version is shared under the same licence. “FREE 1975 Porsche 911 (930) Turbo” by Karol Miklas (Lionsharp Studios), CC BY 4.0. “Nissan GTR R35” by Ciasny, CC BY 4.0. All via Sketchfab. Modified: repainted, parts removed and merged, levels of detail added. BMW, Porsche and Nissan names and designs belong to their owners, who are not affiliated with this game.'), h('p', {}, 'Skies, ground textures, plants and rocks from Poly Haven, CC0.'), h('p', {}, 'Built with three.js, Rapier and Colyseus. Typeface: Saira, SIL Open Font License.')];
     el.replaceChildren(back(app, close), head('Settings'), h('div.tabs', { role: 'tablist' }, ['Graphics', 'Sound', 'Controls', 'Credits'].map((t) => h(t === tab ? 'button.on' : 'button', { role: 'tab', ariaSelected: String(t === tab), onclick: () => { tab = t; draw(); } }, t))), h('div.body', {}, body));
@@ -236,10 +249,26 @@ export function settings(app: App, close: () => void) {
   draw(); return el;
 }
 
-export interface ResultRow { name: string; car: string; time: number; me: boolean }
-export function results(rows: ResultRow[], stats: [string, string][], buttons: HTMLElement[], award?: HTMLElement) {
-  const place = rows.findIndex((r) => r.me) + 1, mine = rows[place - 1], lead = rows[0]?.time;
-  return h('section.panel.results', {}, h('header', {}, h('h1', {}, mine?.time ? (place === 1 ? 'Victory' : `${ordinal(place)} place`) : 'Not classified'), h('p', {}, clock(mine?.time ?? 0))), award,
-    h('ol', {}, rows.map((r, i) => h(r.me ? 'li.me' : 'li', { style: `animation-delay:${i * 60}ms` }, h('b', {}, String(i + 1)), h('span', {}, r.name), h('span', {}, r.car), h('em', {}, r.time ? (i ? `+${(r.time - lead).toFixed(3)}` : clock(r.time)) : 'DNF')))),
-    h('dl', {}, stats.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])), h('div.actions', {}, buttons));
+/** `score` set: a drift round, ranked and shown on style score instead of time. */
+export interface ResultRow { name: string; car: string; time: number; score?: number; me: boolean }
+export function results(rows: ResultRow[], stats: [string, string][], buttons: HTMLElement[], award?: HTMLElement, table?: HTMLElement) {
+  const place = rows.findIndex((r) => r.me) + 1, mine = rows[place - 1], lead = rows[0]?.time, drift = mine?.score !== undefined;
+  const pts = (n = 0) => `${n.toLocaleString('en')} pts`;
+  return h('section.panel.results', {}, h('header', {}, h('h1', {}, mine?.time || mine?.score ? (place === 1 ? 'Victory' : `${ordinal(place)} place`) : 'Not classified'), h('p', {}, drift ? `${(mine.score ?? 0).toLocaleString('en')} style points` : clock(mine?.time ?? 0))), award,
+    h('ol', {}, rows.map((r, i) => h(r.me ? 'li.me' : 'li', { style: `animation-delay:${i * 60}ms` }, h('b', {}, String(i + 1)), h('span', {}, r.name), h('span', {}, r.car), h('em', {}, drift ? pts(r.score) : r.time ? (i ? `+${(r.time - lead).toFixed(3)}` : clock(r.time)) : 'DNF')))),
+    table, h('dl', {}, stats.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])), h('div.actions', {}, buttons));
+}
+
+/** The series table under a round's results. After the last round it crowns the champion. */
+export function standings(players: PlayerState[], me: PlayerState | undefined, round: number, rounds: number) {
+  const table = order(players), done = round >= rounds, champ = table[0];
+  return h('section.standings', {},
+    done && champ ? h('div.champion', {}, h('small', {}, champ === me ? 'You won the series' : 'Series champion'), h('b', {}, champ.name), h('span', {}, `${champ.points} points · ${champ.wins} ${champ.wins === 1 ? 'win' : 'wins'}`)) : null,
+    h('h3', {}, done ? 'Final standings' : `Standings after round ${round} of ${rounds}`),
+    h('ol', {}, table.map((p, i) => {
+      const m = movement(players, p);
+      return h(p === me ? 'li.me' : 'li', { style: `animation-delay:${i * 60}ms` }, h('b', {}, String(i + 1)), h('span', {}, p.name),
+        h(m > 0 ? 'i.up' : m < 0 ? 'i.down' : 'i', { ariaLabel: m ? `${m > 0 ? 'up' : 'down'} ${Math.abs(m)}` : 'no change' }, m > 0 ? `▲${m}` : m < 0 ? `▼${-m}` : '–'),
+        h('em', {}, p.gained ? `+${p.gained}` : ''), h('strong', {}, String(p.points)));
+    })));
 }

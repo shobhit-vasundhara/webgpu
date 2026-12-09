@@ -31,6 +31,17 @@ export class SimCar {
 /** Full per-car state as a flat array, used by snapshots and rollback. */
 export const STATE_FLOATS = 30;
 
+/** House rules a room host can change. Client and server must build the race with the same ones. */
+export interface Rules {
+  /** Boost pads and nitro canisters. Ramps are part of the road and stay. */
+  items: boolean;
+  /** Cars collide with each other. Off, they pass through, so a race is won on pace alone. */
+  contact: boolean;
+}
+export const DEFAULT_RULES: Readonly<Rules> = Object.freeze({ items: true, contact: true });
+/** Rapier collision groups: member of group 1, filtering nothing, so no contact with any collider. Cars are the only colliders. */
+const NO_CONTACT = 0x0001_0000;
+
 /** The one race simulation. Runs in the browser for single player and prediction, and on the server as authority. */
 export class RaceSim {
   readonly world: RAPIER.World;
@@ -40,7 +51,7 @@ export class RaceSim {
   /** Online: cars roll to a stop after finishing, on server and client alike. */
   autoStop = false;
 
-  constructor(readonly track: Track, readonly laps: number) {
+  constructor(readonly track: Track, readonly laps: number, readonly rules: Readonly<Rules> = DEFAULT_RULES) {
     this.world = new RAPIER.World(vec(0, -GRAVITY, 0));
     this.world.timestep = DT;
   }
@@ -52,11 +63,10 @@ export class RaceSim {
         .setAdditionalMassProperties(spec.mass, vec(), inertia(spec.mass), { x: 0, y: 0, z: 0, w: 1 }),
     );
     const { hull } = spec, len = (hull.front + hull.rear) / 2;
-    this.world.createCollider(
-      RAPIER.ColliderDesc.roundCuboid(hull.halfWidth - 0.2, BODY.halfHeight - 0.15, len - 0.2, 0.15)
-        .setTranslation(0, 0.2, (hull.front - hull.rear) / 2 - BODY.comZ).setDensity(0).setFriction(0.12).setRestitution(0.18),
-      body,
-    );
+    const shape = RAPIER.ColliderDesc.roundCuboid(hull.halfWidth - 0.2, BODY.halfHeight - 0.15, len - 0.2, 0.15)
+      .setTranslation(0, 0.2, (hull.front - hull.rear) / 2 - BODY.comZ).setDensity(0).setFriction(0.12).setRestitution(0.18);
+    if (!this.rules.contact) shape.setCollisionGroups(NO_CONTACT);
+    this.world.createCollider(shape, body);
     const car = new SimCar(id, body, specId, up);
     this.place(car, slot);
     this.cars.push(car);
@@ -134,7 +144,7 @@ export class RaceSim {
       if (!pr.finish) pr.next = (pr.next + 1) % CHECKPOINTS;
     }
     pr.s = s;
-    if (!locked) this.useItems(c, s);
+    if (!locked && this.rules.items) this.useItems(c, s);
     const up = rotate(c.body.rotation(), vec(0, 1, 0));
     const lost = Math.abs(c.tel.lateral) > track.wall[i] + 4 || p.y < track.py[i] - 6 || !Number.isFinite(p.x);
     pr.stuck = up.y < 0.35 ? pr.stuck + DT : 0;

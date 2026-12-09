@@ -1,12 +1,21 @@
 import { PAINTS } from '../../shared/cars';
 import { CHECKPOINTS, DT, TICK_RATE } from '../../shared/constants';
 import { IDLE_RPM, REDLINE } from '../../shared/vehicle';
+import type { SimCar } from '../../shared/sim';
 import type { RaceView } from '../game/race-view';
 import type { Settings } from '../game/settings';
 import type { Style } from '../game/style';
 import { clock, h, outline, svg } from './dom';
 
 const REV = 28;
+/** What the race is about: the intro card, a live line under it, and for a drift battle the order and score column of the board. */
+export interface Goal {
+  title: string; text: string; live?: () => string;
+  /** Board order, best first. Default: race position. */
+  order?: () => SimCar[];
+  /** Board column for each car. Default: time gap to the local car. */
+  label?: (car: SimCar) => string;
+}
 /** In-race display. Writes to the DOM only when a value changes. */
 export class Hud {
   readonly el: HTMLElement;
@@ -14,10 +23,10 @@ export class Hud {
   private cache = new Map<Node, string>(); private dots = new Map<number, Element>(); private map; private rows: HTMLElement[] = [];
   private pos = h('b'); private of = h('span'); private lap = h('b'); private lapOf = h('span'); private time = h('div.time'); private best = h('div.sub'); private speed = h('b'); private gear = h('i'); private revs = h('div.revs', {}, Array.from({ length: REV }, () => h('i')));
   private nitro = h('i'); private nitroBox = h('div.nitro', {}, this.nitro); private gates = h('i'); private count = h('div.count'); private msg = h('div.msg'); private net = h('div.net'); private board = h('ol.board'); private drift = h('div.drift');
-  private goal: { live?: () => string }; private brief = h('div.brief'); private pops = h('div.pops'); private turn = h('div.turn'); private goalEl = h('div.goal'); private score = h('b', {}, '0');
+  private goal: Goal; private brief = h('div.brief'); private pops = h('div.pops'); private turn = h('div.turn'); private goalEl = h('div.goal'); private score = h('b', {}, '0');
   private lastCount = 99; private lapNo = 0; private lapStart = 0; private lapBest = 0; private wrong = 0; private flash = 0; private boardAt = 0;
 
-  constructor(private view: RaceView, private settings: Settings, private style: Style, goal: { title: string; text: string; live?: () => string }, onPause: () => void) {
+  constructor(private view: RaceView, private settings: Settings, private style: Style, goal: Goal, onPause: () => void) {
     const { session } = view, t = session.sim.track, sim0 = session.sim; this.map = outline(t.px, t.pz);
     const s = svg('svg', { viewBox: '-6 -6 112 112', class: 'map' }, svg('path', { d: this.map.path, class: 'road' }), svg('path', { d: this.map.path, class: 'line' }));
     for (const it of t.items) if (it.kind !== 'nitro') { const q = t.pose(it.s).pos, [x, y] = this.map.at(q.x, q.z); s.append(svg('circle', { cx: x, cy: y, r: 2, class: it.kind })); }
@@ -37,7 +46,7 @@ export class Hud {
 
   update(dt: number, ping: number, connected: boolean) {
     const { session } = this.view, { sim } = session, me = this.view.local.car, st = me.state, pr = me.progress, race = (sim.tick - sim.startTick) * DT;
-    const rank = sim.ranking(), place = rank.indexOf(me) + 1;
+    const rank = this.goal.order?.() ?? sim.ranking(), place = rank.indexOf(me) + 1;
     this.set(this.pos, String(place)); this.set(this.of, `/${rank.length}`); this.set(this.lap, String(Math.min(sim.laps, Math.max(1, pr.lap)))); this.set(this.lapOf, `/${sim.laps}`);
     this.set(this.time, clock(pr.finish ? pr.finish * DT : Math.max(0.001, race)));
     this.gates.style.transform = `scaleX(${(pr.lap === 0 ? 0 : ((pr.next + CHECKPOINTS - 1) % CHECKPOINTS) / CHECKPOINTS).toFixed(3)})`;
@@ -54,7 +63,7 @@ export class Hud {
       this.rows.forEach((li, i) => {
         const c = rank[i]; li.hidden = !c; if (!c) return; const r = session.racers.find((x) => x.id === c.id)!;
         this.set(li.children[0], String(i + 1)); this.set(li.children[1], r.name); li.classList.toggle('me', c === me);
-        const gap = (sim.distance(c) - mine) / Math.max(25, Math.abs(me.tel.speed)); this.set(li.children[2], c === me ? '' : c.progress.finish ? 'FIN' : `${gap > 0 ? '−' : '+'}${Math.abs(gap).toFixed(1)}`);
+        const gap = (sim.distance(c) - mine) / Math.max(25, Math.abs(me.tel.speed)); this.set(li.children[2], this.goal.label ? this.goal.label(c) : c === me ? '' : c.progress.finish ? 'FIN' : `${gap > 0 ? '−' : '+'}${Math.abs(gap).toFixed(1)}`);
       });
     }
     // Countdown follows the race clock, which is the server's clock when online.

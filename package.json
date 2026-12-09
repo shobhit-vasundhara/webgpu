@@ -42,6 +42,7 @@
     "start": "NODE_ENV=production node dist/server/index.js",
     "assets": "node tools/fetch-assets.mjs && node tools/build-textures.mjs && node tools/build-car.mjs && node tools/build-props.mjs && node tools/bake-impostors.mjs",
     "test:ui": "node tools/ui-test.mjs",
-    "test:net": "node tools/mp-test.mjs"
+    "test:net": "node tools/mp-test.mjs",
+    "test:series": "node tools/series-test.mjs"
   }
 }

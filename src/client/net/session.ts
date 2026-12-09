@@ -23,7 +23,8 @@ export class NetSession implements Session {
 
   constructor(private room: Room<any, RoomState>) {
     const s = room.state, players = ([...s.players.entries()] as [string, PlayerState][]).sort((a, b) => a[1].slot - b[1].slot);
-    this.sim = new RaceSim(getTrack(s.track), s.laps); this.sim.autoStop = true;
+    // Prediction must run the race the server runs, house rules included.
+    this.sim = new RaceSim(getTrack(s.track), s.laps, { items: s.items, contact: s.contact }); this.sim.autoStop = true;
     this.localId = s.players.get(room.sessionId)!.slot;
     players.forEach(([, p], i) => {
       this.racers.push({ id: p.slot, name: p.name, car: p.car, paint: p.paint, human: true });

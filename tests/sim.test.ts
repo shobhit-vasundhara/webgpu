@@ -3,14 +3,16 @@ import { AiDriver, RacingLine } from '../src/shared/ai';
 import { CARS } from '../src/shared/cars';
 import { CHECKPOINTS } from '../src/shared/constants';
 import { F_HANDBRAKE, F_NITRO, F_RECOVER, NEUTRAL, quantize, readInput, writeInput } from '../src/shared/input';
+import { DriftMeter } from '../src/shared/drift-meter';
 import { decodeInputs, decodeSnapshot, encodeInputs, encodeSnapshot } from '../src/shared/protocol';
-import { initPhysics, RaceSim, STATE_FLOATS } from '../src/shared/sim';
+import { award, driftOrder, movement, resetSeries, standings, type Entry } from '../src/shared/series';
+import { DEFAULT_RULES, initPhysics, RaceSim, STATE_FLOATS, type Rules } from '../src/shared/sim';
 import { getTrack, TRACKS } from '../src/shared/tracks';
 import { torqueCurve, tyreCurve } from '../src/shared/vehicle';
 
 beforeAll(() => initPhysics());
-const make = (n = 1, track = 'coastal') => {
-  const sim = new RaceSim(getTrack(track), 1); sim.startTick = 0;
+const make = (n = 1, track = 'coastal', rules: Rules = DEFAULT_RULES) => {
+  const sim = new RaceSim(getTrack(track), 1, rules); sim.startTick = 0;
   for (let i = 0; i < n; i++) sim.addCar(i, CARS[i % 3].id, i);
   return sim;
 };
@@ -106,6 +108,64 @@ describe('race rules', () => {
     const sim = make(); sim.startTick = 120; const p = { ...sim.cars[0].body.translation() };
     go(sim, 119, { throttle: 1 }); const q = sim.cars[0].body.translation();
     expect(Math.hypot(p.x - q.x, p.z - q.z)).toBeLessThan(0.05); go(sim, 60, { throttle: 1 }); expect(sim.cars[0].tel.speed).toBeGreaterThan(8);
+  });
+});
+
+describe('house rules', () => {
+  // Car 1 parked dead ahead of car 0, which drives straight into it.
+  const crash = (contact: boolean) => {
+    const sim = make(2, 'coastal', { items: true, contact }), [a, b] = sim.cars; go(sim, 1); // one step, so a has a lateral position to aim along
+    const p = sim.track.pose(a.progress.s + 30, a.tel.lateral, 0.44);
+    b.body.setTranslation(p.pos, true); b.body.setRotation(p.rot, true); b.state.hint = -1; go(sim, 60);
+    const start = { ...b.body.translation() }; let closest = Infinity;
+    for (let t = 0; t < 240; t++) { a.input = { ...NEUTRAL, throttle: 1 }; b.input = NEUTRAL; sim.step(); const q = a.body.translation(), r = b.body.translation(); closest = Math.min(closest, Math.hypot(q.x - r.x, q.z - r.z)); }
+    const end = b.body.translation();
+    return { closest, pushed: Math.hypot(end.x - start.x, end.z - start.z) };
+  };
+  it('collisions on: a car blocks and is shoved', () => { const r = crash(true); expect(r.closest).toBeGreaterThan(1.6); expect(r.pushed).toBeGreaterThan(2); });
+  it('collisions off: cars pass through each other', () => { const r = crash(false); expect(r.closest).toBeLessThan(0.6); expect(r.pushed).toBeLessThan(0.05); });
+  it('pickups off: canisters and pads do nothing', () => {
+    const sim = make(1, 'coastal', { items: false, contact: true }), c = sim.cars[0], it = sim.track.items.find((x) => x.kind === 'nitro')!, p = sim.track.pose(it.s - 12, it.lat, 0.44);
+    c.body.setTranslation(p.pos, true); c.body.setRotation(p.rot, true); c.body.setLinvel({ x: p.fwd.x * 50, y: p.fwd.y * 50, z: p.fwd.z * 50 }, true); c.state.hint = -1; c.state.gear = 4; c.state.nitro = 0.1;
+    go(sim, 30, { throttle: 1 }); expect(c.state.nitro).toBeLessThan(0.15); expect(c.state.surge).toBe(0);
+  });
+});
+
+describe('drift scoring', () => {
+  it('scores a held slide, banks it when the car straightens, ignores straight driving', () => {
+    const sim = make(), c = sim.cars[0], m = new DriftMeter(), run = (n: number, i: object) => { for (let t = 0; t < n; t++) { c.input = { ...NEUTRAL, ...i }; sim.step(); m.update(c, 1 / 60); } };
+    run(240, { throttle: 1 }); expect(m.total).toBe(0);
+    run(15, { throttle: 1, steer: 1, flags: F_HANDBRAKE }); run(30, { throttle: 1, steer: 1 });
+    expect(m.slide).toBeGreaterThan(20); expect(m.banked).toBe(0);
+    run(20, { throttle: 1, steer: -1 }); run(60, { throttle: 0.5 });
+    expect(m.slide).toBe(0); expect(m.banked).toBeGreaterThan(20);
+  });
+  it('banks a slide held over the line', () => { const m = new DriftMeter(); m.slide = 340.4; expect(m.bank()).toBe(340); expect(m.total).toBe(340); m.slide = 12; expect(m.bank()).toBe(0); expect(m.total).toBe(340); });
+});
+
+describe('series', () => {
+  const field = (...rows: [time: number, style: number][]): Entry[] => rows.map(([time, style], i) => ({ place: i + 1, time, style, points: 0, wins: 0, gained: 0 }));
+  it('pays finishers in order and a DNF nothing', () => {
+    const f = field([60, 0], [61, 0], [0, 0]); award(f, 'race');
+    expect(f.map((p) => p.gained)).toEqual([10, 8, 0]); expect(f.map((p) => p.wins)).toEqual([1, 0, 0]);
+  });
+  it('ranks a drift round on style, and pays anyone who scored', () => {
+    const f = driftOrder(field([60, 500], [61, 2400], [0, 900], [62, 0]));
+    expect(f.map((p) => p.style)).toEqual([2400, 900, 500, 0]);
+    award(f, 'drift'); expect(f.map((p) => p.gained)).toEqual([10, 8, 6, 0]);
+  });
+  it('keeps a running table across rounds, with movement', () => {
+    const [a, b, c] = field([60, 0], [61, 0], [62, 0]), all = [a, b, c];
+    award([a, b, c], 'race'); award([c, a, b], 'race'); // table a 18, c 16, b 14
+    a.time = 0; award([c, b, a], 'race'); // a does not finish the last round
+    expect([a, b, c].map((p) => p.points)).toEqual([10 + 8 + 0, 8 + 6 + 8, 6 + 10 + 10]);
+    expect(standings(all)).toEqual([c, b, a]); expect(c.wins).toBe(2); expect(a.wins).toBe(1);
+    expect(movement(all, c)).toBe(1); expect(movement(all, b)).toBe(1); expect(movement(all, a)).toBe(-2);
+  });
+  it('a player who leaves just drops off the table, and a reset clears it', () => {
+    const all = field([60, 0], [61, 0], [62, 0]); award(all, 'race'); const left = all.splice(0, 1)[0];
+    expect(standings(all).map((p) => p.points)).toEqual([8, 6]); expect(left.points).toBe(10);
+    resetSeries(all); expect(all.every((p) => p.points === 0 && p.wins === 0 && p.gained === 0)).toBe(true);
   });
 });
 
