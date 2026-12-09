@@ -73,6 +73,8 @@ circle.pad{fill:var(--hot)!important}circle.ramp{fill:#ffc23d!important}circle.n
 @media(pointer:coarse){.hud .br{right:210px;bottom:14px;width:150px}.hud .bl{left:auto;right:20px;top:90px;bottom:auto}.hud .score{display:none}.hud .coach{bottom:120px}}
 
 .parts{display:grid;gap:8px}.part{display:grid;grid-template-columns:64px 1fr auto;gap:12px;align-items:center}.part span{color:var(--dim)}.part button{padding:8px 14px;font-size:14px}
+.levels{display:flex;gap:4px}.lv{width:26px;height:26px;padding:0!important;font-size:12px;font-weight:700;text-align:center;box-shadow:inset 0 0 0 1px var(--line);color:var(--dim)}.lv.on{background:var(--hot);color:#160600;box-shadow:none}.lv:disabled{opacity:.35}
+.custom-car{display:grid;gap:6px}.custom-car button{align-self:start}
 .waiting{z-index:3}
 .map circle.rival{stroke:#fff;stroke-width:1.5}.map text{font-size:7px;font-weight:700;fill:#fff;stroke:#0a0c0f;stroke-width:2;paint-order:stroke}
 .garage .cars{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;border:0}.garage .cars button{border:1px solid var(--line);padding:10px 8px;margin:0;font-size:14px;line-height:1.2;text-align:center}.garage .cars button.on{border-color:var(--hot)}.garage h1{font-size:40px}

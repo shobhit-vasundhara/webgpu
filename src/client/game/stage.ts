@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { damp } from '../../shared/math';
+import { getCar } from '../../shared/cars';
 import { CarModel } from '../car/model';
 import type { Assets } from '../render/assets';
 import type { Engine } from '../render/engine';
@@ -13,7 +14,7 @@ const SHOTS: Record<Shot, { yaw: number; pitch: number; dist: number; fov: numbe
 };
 /** The car parked on the actual track: backdrop for every menu, and the garage turntable. */
 export class Stage {
-  private model?: CarModel; private key = ''; private yaw = 0.2; private pitch = 0.12; private dist = 9; private fov = 40; private shift = 0; private drag = 0; private lift = 0; private t = 0; private token = 0;
+  private model?: CarModel; private key = ''; private custom: File | null = null; private yaw = 0.2; private pitch = 0.12; private dist = 9; private fov = 40; private shift = 0; private drag = 0; private lift = 0; private t = 0; private token = 0;
   shot: Shot = 'menu'; private fly = 0; private dip = 0; private aim?: THREE.Vector3; get flown() { return (this.fly / this.world.track.length) % 1; } private key1?: THREE.SpotLight; private key2?: THREE.SpotLight;
   constructor(private engine: Engine, private assets: Assets, readonly world: World, private at: number) { engine.renderer.toneMappingExposure = world.look.exposure;
     if (!world.look.night) return;
@@ -21,9 +22,12 @@ export class Stage {
     const { pos } = world.track.pose(at * world.track.length, -2.2), lamp = (c: number, i: number, x: number, y: number, z: number) => { const l = new THREE.SpotLight(c, i, 30, 0.6, 0.9, 1.6); const p = world.track.pose(at * world.track.length + z, x - 2.2, y).pos; l.position.set(p.x, p.y, p.z); l.target.position.set(pos.x, pos.y + 0.5, pos.z); world.scene.add(l, l.target); return l; };
     this.key1 = lamp(0xffd9b0, 520, 5, 5.5, 5); this.key2 = lamp(0x59b8ff, 420, -5, 3.5, -5);
   }
+  /** Swaps in a player-supplied .glb for the parked car; pass null to go back to the stock model. */
+  setCustom(file: File | null) { this.custom = file; this.key = ''; }
   async show(car: string, paint: string) {
     if (this.key !== car) {
-      const mine = ++this.token; this.key = car; const m = await CarModel.create(this.assets, car, paint);
+      const mine = ++this.token; this.key = car;
+      const m = await (this.custom ? CarModel.createCustom(this.custom, getCar(car), paint) : CarModel.create(this.assets, car, paint));
       if (mine !== this.token) { m.dispose(); return; }
       const { pos, rot } = this.world.track.pose(this.at * this.world.track.length, -2.2); m.root.position.set(pos.x, pos.y, pos.z); m.root.quaternion.set(rot.x, rot.y, rot.z, rot.w);
       m.setState({ steer: 0.32, compression: [0, 0, 0, 0], spin: [0, 0.4, 0.9, 0.2], brake: 0, boost: 0, lights: 1, airborne: 0 }); m.setPaint(paint); this.world.scene.add(m.root);

@@ -23,7 +23,16 @@ export const CAR_STARS: Record<string, number> = { m4: 0, vantara: 0, p911: 2, k
 const PRICES = [400, 800, 1400, 2200, 3200];
 /** Cost of the next level, or 0 when fully upgraded. */
 export const price = (s: Settings, k: UpgradeKind) => (s.upgrades[k] >= MAX_UPGRADE ? 0 : PRICES[s.upgrades[k]]);
-export function buy(s: Settings, k: UpgradeKind) { const p = price(s, k); if (!p || (!TEST_MODE && s.credits < p)) return false; if (!TEST_MODE) s.credits -= p; s.upgrades[k]++; return true; }
+/** Buying several levels at once costs each rung in between; selling one back refunds half what it cost. */
+export const levelCost = (from: number, to: number) => { let c = 0; for (let i = from; i < to; i++) c += PRICES[i]; return c; };
+export function buy(s: Settings, k: UpgradeKind) { return setLevel(s, k, s.upgrades[k] + 1); }
+export function setLevel(s: Settings, k: UpgradeKind, level: number) {
+  level = Math.max(0, Math.min(MAX_UPGRADE, Math.floor(level) || 0));
+  const cur = s.upgrades[k]; if (level === cur) return true;
+  if (level > cur) { const cost = levelCost(cur, level); if (!TEST_MODE) { if (s.credits < cost) return false; s.credits -= cost; } }
+  else if (!TEST_MODE) s.credits += Math.round(levelCost(level, cur) * 0.5);
+  s.upgrades[k] = level; return true;
+}
 export const prize = (place: number, newStars: number, style: number) => 200 + ([300, 200, 100][place - 1] ?? 0) + newStars * 250 + Math.min(300, Math.round(style / 200) * 10);
 export const totalStars = (s: Settings) => Object.values(s.stars).reduce((a, b) => a + b, 0);
 export const unlocked = (s: Settings, car: string) => TEST_MODE || totalStars(s) >= (CAR_STARS[car] ?? 0);

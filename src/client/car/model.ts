@@ -3,8 +3,93 @@ import { uniform, vec3, float, mix, normalView, positionViewDirection, positionL
 import { grain } from '../render/noise';
 import { detail } from '../render/quality';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { BODY, getCar, PAINTS, type CarSpec } from '../../shared/cars';
 import type { Assets } from '../render/assets';
+
+/** A one-off loader for player-supplied files: never touches the Assets URL cache. */
+const customLoader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+export const MAX_CUSTOM_MB = 80;
+
+/** Most car exports split the body into several meshes (panels, glass, trim) - no single one spans
+ *  the whole car, so picking "the biggest mesh" measures a fender, not the car. Instead, union the
+ *  boxes of whichever meshes carry the bulk of the triangles (heaviest first), stopping once they
+ *  account for 90% of the total: that reaches the real car length while a sparse stray plane or a
+ *  tiny unused part, carrying little of that mass, drops out on its own. */
+function carBox(scene: THREE.Object3D): THREE.Box3 {
+  const parts: { box: THREE.Box3; tris: number }[] = []; let total = 0;
+  scene.traverse((o) => {
+    const m = o as THREE.Mesh; if (!m.isMesh) return;
+    const g = m.geometry, tris = (g.index ? g.index.count : (g.attributes.position?.count ?? 0)) / 3;
+    if (!tris) return;
+    const box = new THREE.Box3().setFromObject(m);
+    if (box.isEmpty()) return;
+    parts.push({ box, tris }); total += tris;
+  });
+  const box = new THREE.Box3();
+  if (!parts.length) return box.setFromObject(scene);
+  parts.sort((a, b) => b.tris - a.tris);
+  let acc = 0;
+  for (const p of parts) { box.union(p.box); acc += p.tris; if (acc >= total * 0.9) break; }
+  return box;
+}
+
+const REAR_HINTS = /wing|spoiler|exhaust|muffler|taillight|tail_light|tail light|brakelight|brake_light|rear/i;
+const FRONT_HINTS = /headlight|head_light|head light|bumper_?f|hood|bonnet|grille|grill|front/i;
+/** Nose is +Z by this game's convention (see BODY.frontZ). A part named like a rear wing, exhaust or
+ *  taillight (or, failing that, one named like a headlight or grille) says which end is which, so a
+ *  model authored facing the other way gets turned around instead of racing backwards. */
+function faceForward(scene: THREE.Group) {
+  scene.updateMatrixWorld(true);
+  const mid = carBox(scene).getCenter(new THREE.Vector3()).z, v = new THREE.Vector3();
+  let rearZ = 0, rearN = 0, frontZ = 0, frontN = 0;
+  scene.traverse((o) => {
+    const mesh = o as THREE.Mesh, mat = mesh.isMesh && !Array.isArray(mesh.material) ? mesh.material : undefined;
+    const label = `${o.name} ${mat?.name ?? ''}`;
+    o.getWorldPosition(v);
+    if (REAR_HINTS.test(label)) { rearZ += v.z; rearN++; }
+    else if (FRONT_HINTS.test(label)) { frontZ += v.z; frontN++; }
+  });
+  const flip = rearN && frontN ? rearZ / rearN > frontZ / frontN : rearN ? rearZ / rearN > mid : frontN ? frontZ / frontN < mid : false;
+  if (flip) scene.rotation.y += Math.PI;
+}
+
+/** A player's file arrives at an arbitrary scale, pivot and facing, sometimes with stray geometry
+ *  (a leftover ground plane, a reference backdrop, an unused spare part) that has nothing to do with
+ *  the car itself. Fitting against that geometry would wreck the scale and position of everything,
+ *  so it's measured off the car body alone, and anything sitting well clear of it is dropped. */
+function fitToCar(scene: THREE.Group, spec: CarSpec) {
+  scene.updateMatrixWorld(true);
+  const size0 = carBox(scene).getSize(new THREE.Vector3());
+  if (size0.x > size0.z) scene.rotation.y += Math.PI / 2;
+  faceForward(scene);
+  scene.position.set(0, 0, 0); scene.scale.setScalar(1); scene.updateMatrixWorld(true);
+
+  const rough = carBox(scene);
+  const roughSize = rough.getSize(new THREE.Vector3());
+
+  // Drop anything whose own bounds sit well outside the shell's: a spoiler bolted on survives, a
+  // backdrop plane or an alternate part parked off to the side does not.
+  const margin = new THREE.Vector3(Math.max(roughSize.x, 1), Math.max(roughSize.y, 1) + 2, Math.max(roughSize.z, 1));
+  const region = rough.clone().expandByVector(margin);
+  for (const child of [...scene.children]) {
+    const b = new THREE.Box3().setFromObject(child);
+    if (!b.isEmpty() && !region.intersectsBox(b)) scene.remove(child);
+  }
+
+  // The mass-trimmed box above is only for picking out strays: it can leave out low-poly parts
+  // (wheels, mirrors, a splitter) that still touch the ground or stick out past the body. Once
+  // strays are gone, measuring everything left gives the car's true footprint and lowest point,
+  // so the car sits on the track instead of sinking partway into it.
+  const box = new THREE.Box3().setFromObject(scene);
+  const size = box.getSize(new THREE.Vector3()), center = box.getCenter(new THREE.Vector3());
+  const span = Math.max(size.x, size.z, 1e-4);
+  const scale = Math.min(50, Math.max(0.02, (spec.hull.front + spec.hull.rear) / span));
+
+  scene.scale.setScalar(scale);
+  scene.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
+}
 
 const EXHAUST: Record<CarSpec['model'], [number, number, number]> = { concept: [0.34, 0.36, -1.9], m4: [0.12, 0.32, -2.38], p911: [0.6, 0.22, -2.05], p930: [0.52, 0.2, -2.1], r35: [0.62, 0.34, -2.18] };
 const WHEELS = ['WheelFrontL', 'WheelFrontR', 'WheelRearL', 'WheelRearR'];
@@ -31,6 +116,19 @@ export class CarModel {
     return new CarModel(lods.map((l) => l.scene), getCar(carId), paint);
   }
 
+  /** A player's own .glb, kept to a single level of detail. Wheel spin/steer only works if meshes follow the game's WheelFrontL/R, WheelRearL/R naming; paint swatches only tint a material named "Paint 1". Neither is required to drive. */
+  static async createCustom(file: File, spec: CarSpec, paint: string) {
+    if (file.size > MAX_CUSTOM_MB * 1024 * 1024) throw new Error(`File is over ${MAX_CUSTOM_MB} MB`);
+    const url = URL.createObjectURL(file);
+    try {
+      const gltf = await customLoader.loadAsync(url);
+      fitToCar(gltf.scene, spec);
+      return new CarModel([gltf.scene], spec, paint);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
   private constructor(sources: THREE.Group[], spec: CarSpec, paint: string) {
     for (let i = 0; i < 4; i++) { const h = new THREE.Group(); this.hubs.push(h); this.root.add(h); }
     const wheelLods = this.hubs.map((h) => { const l = new THREE.LOD(); h.add(l); return l; });
@@ -40,11 +138,11 @@ export class CarModel {
       for (const part of parts) {
         this.dress(part);
         const w = WHEELS.findIndex((n) => part.name.startsWith(n));
-        if (w < 0) { body.add(part); continue; }
+        if (w < 0) { body.attach(part); continue; }
         this.wheels[w].copy(part.position); part.position.set(0, 0, 0);
         let lv = wheelLods[w].levels[level]?.object;
         if (!lv) { lv = new THREE.Group(); wheelLods[w].addLevel(lv, dist, 0.1); }
-        lv.add(part);
+        lv.attach(part);
         if (part.name.includes('_spin')) this.spins[w].push(part);
       }
       this.lod.addLevel(body, dist, 0.1);

@@ -1,4 +1,5 @@
 import { SpotLight } from 'three/webgpu';
+import { getCar } from '../../shared/cars';
 import { CarModel } from '../car/model';
 import { CarView } from '../car/view';
 import { Particles } from '../fx/particles';
@@ -17,9 +18,9 @@ export class RaceView {
   private lamp?: SpotLight;
   private fx: Particles; private skids = new Skids();
 
-  static async create(engine: Engine, assets: Assets, session: Session, settings: Settings, cached?: World) {
+  static async create(engine: Engine, assets: Assets, session: Session, settings: Settings, cached?: World, customCar?: File | null) {
     const world = cached ?? (await buildWorld(session.sim.track, engine.renderer, assets, engine.quality));
-    const models = await Promise.all(session.racers.map((r) => CarModel.create(assets, r.car, r.paint)));
+    const models = await Promise.all(session.racers.map((r) => (customCar && r.id === session.localId ? CarModel.createCustom(customCar, getCar(r.car), r.paint) : CarModel.create(assets, r.car, r.paint))));
     const v = new RaceView(engine, world, session, settings);
     session.sim.cars.forEach((c) => {
       const i = session.racers.findIndex((r) => r.id === c.id);

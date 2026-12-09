@@ -104,7 +104,13 @@ export function stepVehicle(body: RigidBody, st: VehicleState, spec: TunedSpec, 
   // --- Drift state ---------------------------------------------------------
   const beta = Math.atan2(-vLat, Math.max(Math.abs(vLong), 2)); // + when the nose points left of travel
   if (!st.drift) {
-    if (handbrake && !locked && speed > 13 && Math.abs(st.steer) > 0.25 && st.air < 0.1) st.drift = Math.sign(st.steer);
+    // Handbrake kicks the tail out on command; easing off the throttle or just carrying too much
+    // speed into a bend lets the rear step out on its own, same as a real lift-off or power slide.
+    const kicked = handbrake && Math.abs(st.steer) > 0.25;
+    // Needs real steering input committed into the slide, not just zero steer "agreeing" with it -
+    // otherwise plain straight-line instability (hard braking, a bump) silently started a drift.
+    const natural = Math.abs(beta) > 0.19 && Math.abs(st.steer) > 0.15 && Math.sign(beta) === Math.sign(st.steer);
+    if (!locked && speed > 12 && st.air < 0.1 && (kicked || natural)) st.drift = Math.sign(st.steer);
   } else {
     const counter = st.steer * st.drift;
     if (speed < 9 || vLong < 0 || st.air > 0.5 || counter < -0.55 || (throttle < 0.1 && !handbrake && counter < 0.2)
@@ -254,7 +260,7 @@ export function stepVehicle(body: RigidBody, st: VehicleState, spec: TunedSpec, 
     if (st.drift) {
       const target = st.drift * spec.driftAngle * clamp(0.62 + 0.38 * st.steer * st.drift + (handbrake ? 0.12 : 0), 0.3, 1.1);
       const turn = (st.drift * gripAccel * 0.72) / Math.max(speed, 12);
-      want = turn + (target - beta) * 3.4; gain = 9;
+      want = turn + (target - beta) * 3.4; gain = lerp(3.2, 9, st.slide); // ramps in with st.slide, not a snap on entry
     } else {
       want = clamp((vLong * Math.tan(wheelAngle)) / WHEELBASE, -gripAccel / Math.max(speed, 6), gripAccel / Math.max(speed, 6));
       gain = lerp(3.2, 6, st.slide);

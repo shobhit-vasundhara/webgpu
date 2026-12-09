@@ -1,4 +1,5 @@
 import { CARS, getCar, type Upgrades } from '../shared/cars';
+import { MAX_CUSTOM_MB } from './car/model';
 import { DT } from '../shared/constants';
 import type { PlayerState } from '../shared/protocol';
 import { initPhysics } from '../shared/sim';
@@ -32,6 +33,8 @@ interface Race { session: Session; view: RaceView; hud: Hud; done: boolean; top:
 /** Game flow: boot, menus, races. Subsystems never talk to each other directly; they meet here. */
 export class App {
   readonly settings = loadSettings(); readonly audio = new GameAudio(this.settings); readonly input = new InputSystem(this.settings); readonly lobby = new Lobby();
+  /** A player's own .glb, swapped in locally for their own car only; never saved, never sent to other players. */
+  customCar: File | null = null; customCarError = '';
   engine!: Engine; event?: CareerEvent; lan: string[] = []; track = DEFAULT_TRACK; rivals = 5; difficulty = 0.75;
   private assets!: Assets; private world?: World; private worldQuality = ''; private stage?: Stage; private race?: Race; private lobbyScreen?: screens.LobbyScreen; private perf!: Perf;
   private last = 0; private paused = false; private loading = h('div.loading'); private screen: Screen = 'menu'; private page = h('div.page'); private toastEl = h('div.toast', { role: 'status' }); private raceNo = -1; private connected = true; private busy: Promise<void> = Promise.resolve();
@@ -108,6 +111,15 @@ export class App {
   applyQuality() { const q = this.settings.quality; this.engine.auto = true; if (q === 'auto') this.settings.tier = undefined; this.engine.setQuality(q === 'auto' ? this.engine.guess() : q); }
   save() { saveSettings(this.settings); }
   saveCar() { this.save(); void this.stage?.show(this.settings.car, this.settings.paint); this.lobby.room?.send('car', { car: this.settings.car, paint: this.settings.paint }); }
+  /** Local-only: everyone else, and the server, still see the stock car for this slot. */
+  async setCustomCar(file: File | null) {
+    this.customCarError = '';
+    if (file && !/\.(glb|gltf)$/i.test(file.name)) { this.customCarError = 'Pick a .glb or .gltf file'; return; }
+    if (file && file.size > MAX_CUSTOM_MB * 1024 * 1024) { this.customCarError = `File is over ${MAX_CUSTOM_MB} MB`; return; }
+    this.customCar = file; this.stage?.setCustom(file);
+    try { await this.stage?.show(this.settings.car, this.settings.paint); }
+    catch { this.customCarError = 'Could not read that model'; this.customCar = null; this.stage?.setCustom(null); await this.stage?.show(this.settings.car, this.settings.paint); }
+  }
 
   go(s: Screen, arg = '') {
     this.screen = s; this.stage?.setShot(SHOT[s]);
@@ -131,7 +143,7 @@ export class App {
   private async startRace(session: Session) {
     this.showLoading('Forming the grid', 0.9); this.endRace();
     this.stage?.dispose(); this.stage = undefined;
-    const view = await RaceView.create(this.engine, this.assets, session, this.settings, this.world), event = session.online ? undefined : this.event, style = new Style(session, view.local.car);
+    const view = await RaceView.create(this.engine, this.assets, session, this.settings, this.world, this.customCar), event = session.online ? undefined : this.event, style = new Style(session, view.local.car);
     const goal = event ? { title: event.name, text: brief(event), live: event.mode === 'drift' ? () => `Drift ${Math.round(style.drift + style.live)} / ${event.goals.find((g) => style.drift < g) ?? event.goals[2]}` : event.mode === 'time' ? () => `Target ${event.goals.slice().reverse().find((g) => (session.sim.tick - session.sim.startTick) * DT < g) ?? 'missed'}${' s'}` : undefined } : { title: session.online ? 'Race your friends' : 'Quick race', text: session.sim.cars.length > 1 ? `Beat ${session.sim.cars.length - 1} rivals to the line.` : 'Set your best lap.' };
     const hud = new Hud(view, this.settings, style, goal, () => this.setPaused(true)), coach = this.settings.onboarded && this.settings.races ? undefined : new Coach(this.settings, this.input.padName ? 'pad' : matchMedia('(pointer:coarse)').matches ? 'touch' : 'keys', () => undefined);
     if (coach) hud.el.append(coach.el); if (matchMedia('(pointer:coarse)').matches) hud.el.append(touchPad(this.input)); this.world!.items.reset();

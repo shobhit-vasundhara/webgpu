@@ -3,7 +3,7 @@ import { MAX_PLAYERS } from '../../shared/constants';
 import type { PlayerState, RoomState } from '../../shared/protocol';
 import { getTrack, TRACKS } from '../../shared/tracks';
 import type { App } from '../app';
-import { brief, buy, CAR_STARS, EVENTS, eventOpen, goalText, nextEvent, price, TEST_MODE, totalStars, unlocked, type CareerEvent } from '../game/career';
+import { brief, CAR_STARS, EVENTS, eventOpen, goalText, levelCost, nextEvent, price, setLevel, TEST_MODE, totalStars, unlocked, type CareerEvent } from '../game/career';
 import { DEFAULT_KEYS, type Action, type Settings } from '../game/settings';
 import { clock, h, ordinal, outline, svg } from './dom';
 
@@ -106,12 +106,32 @@ export class LobbyScreen {
   }
 }
 
+function customImport(app: App, draw: () => void) {
+  const input = h<HTMLInputElement>('input', { type: 'file', accept: '.glb,.gltf', style: 'display:none', onchange: async (e: Event) => { await app.setCustomCar((e.target as HTMLInputElement).files?.[0] ?? null); draw(); } });
+  return h('div.custom-car', {}, input,
+    h('button.ghost', { onclick: () => input.click() }, app.customCar ? `Model: ${app.customCar.name}` : 'Import my own car model (.glb)'),
+    app.customCar && h('button.ghost', { onclick: async () => { await app.setCustomCar(null); draw(); } }, 'Use stock model'),
+    app.customCarError && h('p.hint', {}, app.customCarError),
+    app.customCar && h('p.hint', {}, 'Shown only on your own screen. Wheels spin only if the model names them WheelFrontL/R, WheelRearL/R; paint swatches only tint a material named "Paint 1".'));
+}
+
 export function garage(app: App) {
   const s = app.settings, el = h('section.panel.garage');
   const draw = () => {
     const car = getCar(s.car), bar = (l: string, v: number) => h('div.stat', {}, h('span', {}, l), h('div', {}, h('i', { style: `transform:scaleX(${v})` })));
     const online = !!app.lobby.room, t = tune(car, online ? ROOM_TUNE : s.upgrades), kmh = s.units === 'kmh', speed = (v: number) => `${Math.round(v * (kmh ? 3.6 : 2.23694))} ${kmh ? 'km/h' : 'mph'}`;
-    const part = (k: UpgradeKind, name: string, gain: string) => { const cost = price(s, k); return h('div.part', {}, h('b', {}, name), h('span', {}, `Level ${s.upgrades[k]} of ${MAX_UPGRADE}. ${cost ? gain : 'Fully upgraded'}`), h('button.ghost', { disabled: !cost || (!TEST_MODE && s.credits < cost), onclick: () => { if (buy(s, k)) { app.save(); draw(); } } }, cost ? (TEST_MODE ? 'Upgrade' : `${cost} credits`) : 'Max')); };
+    const part = (k: UpgradeKind, name: string, gain: string) => {
+      const lv = s.upgrades[k], cost = price(s, k);
+      const dots = Array.from({ length: MAX_UPGRADE }, (_, i) => i + 1).map((n) => {
+        const up = n > lv, c = up ? levelCost(lv, n) : levelCost(n, lv);
+        return h(n <= lv ? 'button.lv.on' : 'button.lv', {
+          disabled: up && !TEST_MODE && s.credits < c,
+          title: TEST_MODE ? '' : up ? `${c} credits` : `Sell back to level ${n - 1}, refund ${Math.round(c * 0.5)}`,
+          onclick: () => { if (setLevel(s, k, n === lv ? n - 1 : n)) { app.save(); draw(); } },
+        }, String(n));
+      });
+      return h('div.part', {}, h('b', {}, name), h('span', {}, `Level ${lv} of ${MAX_UPGRADE}. ${cost ? gain : 'Fully upgraded'}`), h('div.levels', {}, dots));
+    };
     const next = tune(car, { ...s.upgrades, engine: s.upgrades.engine + 1 });
     const change = () => { app.saveCar(); draw(); };
     el.replaceChildren(back(app, () => app.go(app.lobby.room ? 'lobby' : 'menu')), head(car.name, car.tagline),
@@ -120,6 +140,7 @@ export function garage(app: App) {
       bar('Top speed', (t.cap * 3.6) / 290), bar('Acceleration', car.stats.acceleration), bar('Handling', car.stats.handling), bar('Drift', car.stats.drift), bar('Nitro', car.stats.nitro),
       online ? h('p.hint', {}, 'Friends race with equal upgrades.') : h('div.parts', {}, h('label', {}, `Upgrades, for all your cars. ${TEST_MODE ? 'Unlimited credits while testing.' : `You have ${s.credits} credits.`}`), part('engine', 'Engine', `Next: ${speed(next.cap)} limit`), part('grip', 'Tyres', 'Next: more grip'), part('nitro', 'Nitro', 'Next: longer, faster boost')),
       h('dl', {}, h('dt', {}, 'Speed limit'), h('dd', {}, speed(t.cap)), h('dt', {}, 'With nitro'), h('dd', {}, speed(t.nitroCap)), h('dt', {}, 'Drive'), h('dd', {}, car.driveFront > 0.2 ? `AWD ${Math.round(car.driveFront * 100)}/${Math.round(100 - car.driveFront * 100)}` : 'Rear-biased')),
+      customImport(app, draw),
       h('p.hint', {}, 'Drag to look around the car.'));
   };
   draw(); return el;
