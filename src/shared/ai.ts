@@ -43,13 +43,15 @@ export class AiDriver {
     const f = rotate(q, vec(0, 0, 1)), l = rotate(q, vec(1, 0, 0));
     const v = Math.max(0, car.tel.speed), i = Math.max(0, car.state.hint);
 
-    // Pick a lane around slower traffic.
+    // Pick a lane around slower traffic. Only a car actually being caught from behind counts as
+    // traffic to go around - a rival holding an even pace alongside is a real fight for the spot,
+    // not an obstacle, so it keeps its line instead of reflexively ceding the lane.
     let lane = this.bias, blocked = false;
     for (const o of sim.cars) {
       if (o === car) continue;
       const t = o.body.translation(), dx = t.x - p.x, dz = t.z - p.z;
-      const ahead = dx * f.x + dz * f.z, side = dx * l.x + dz * l.z;
-      if (ahead > -3 && ahead < 8 + Math.max(4, (v - o.tel.speed) * 1.4) && Math.abs(side) < 2.9) {
+      const ahead = dx * f.x + dz * f.z, side = dx * l.x + dz * l.z, closing = v - o.tel.speed;
+      if (ahead > -3 && ahead < 8 + Math.max(4, closing * 1.4) && Math.abs(side) < 2.9 && closing > 1.5) {
         lane = side > 0 ? -3.4 : 3.4;
         if (ahead > 2 && ahead < 7 && Math.abs(side) < 2 && v > o.tel.speed + 1) blocked = true;
       }

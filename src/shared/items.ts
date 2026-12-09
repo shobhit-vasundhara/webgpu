@@ -16,17 +16,18 @@ export function buildItems(t: Track): Item[] {
   const spots: [number, number][] = [];
   for (let s = 260; s < L - 330; s += 12) if (open(s - 20, s + 160)) spots.push([bend(s - 45, s + 135), s]);
   const ramps: number[] = [];
-  for (const [b, s] of spots.sort((a, c) => a[0] - c[0])) if (b < 0.0052 && ramps.length < 3 && ramps.every((r) => Math.abs(r - s) > L / 5)) ramps.push(s);
+  for (const [b, s] of spots.sort((a, c) => a[0] - c[0])) if (b < 0.0052 && ramps.length < 5 && ramps.every((r) => Math.abs(r - s) > L / 7)) ramps.push(s);
   let group = 0, flip = 1;
   for (const s of ramps) { out.push({ kind: 'ramp', s, lat: (flip *= -1) * (hw - RAMP.half - 1), group: group++ }); out.push({ kind: 'nitro', s: s + 46, lat: flip * (hw - RAMP.half - 1), group: group++ }); }
-  // Pads reward a clean straight; apex canisters reward a tight, committed line through the bend. Both
-  // sit out half the eligible spots, so pickups are a deliberate find, not a freebie every few seconds.
+  // Pads reward a clean straight; apex canisters reward a tight, committed line through the bend. A
+  // third of eligible spots sit out, so pickups still feel like a find and not wallpaper, but closer
+  // spacing than before means meaningfully more of the track has something worth fighting for.
   let kPad = 0, kApex = 0;
-  for (let s = 150; s < L - 100; s += 170) {
+  for (let s = 150; s < L - 100; s += 130) {
     if (ramps.some((r) => s > r - 45 && s < r + 115)) continue;
     const b = bend(s - 5, s + 45);
-    if (b < 0.005) { if (kPad++ % 2 === 0) out.push({ kind: 'pad', s, lat: (flip *= -1) * hw * 0.45, group: group++ }); }
-    else if (kApex++ % 2 === 0) {
+    if (b < 0.005) { if (kPad++ % 3 !== 0) out.push({ kind: 'pad', s, lat: (flip *= -1) * hw * 0.45, group: group++ }); }
+    else if (kApex++ % 3 !== 0) {
       const side = at(s + 20) > 0 ? 1 : -1; // hugs the inside of the turn, where the racing line clips the apex
       out.push({ kind: 'nitro', s, lat: side * hw * 0.72, group: group++ });
     }

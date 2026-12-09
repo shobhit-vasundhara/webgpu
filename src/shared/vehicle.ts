@@ -92,7 +92,10 @@ export function stepVehicle(body: RigidBody, st: VehicleState, spec: TunedSpec, 
   else if (st.gear < 0 && vLong > -1.5 && (input.throttle > 0.1 || input.brake < 0.05)) st.gear = 1;
 
   const reversing = Math.sign(input.steer) !== Math.sign(st.steer) || Math.abs(input.steer) < Math.abs(st.steer);
-  st.steer = approach(st.steer, input.steer, DT * (reversing ? 8.5 : lerp(7.5, 5, clamp01(speed / 65))));
+  // Winding further into a turn ramps in slower than releasing or countersteering does (still 8.5): a
+  // full key-press used to reach the dynamic steer limit in well under 150ms even at normal speed, so
+  // any tap read as a snap and left no room to meter a corner in smoothly. Unwinding stays quick.
+  st.steer = approach(st.steer, input.steer, DT * (reversing ? 8.5 : lerp(5, 3, clamp01(speed / 65))));
 
   // --- Ground under the car ------------------------------------------------
   track.surface(p.x, p.z, st.hint, surf);
@@ -109,7 +112,10 @@ export function stepVehicle(body: RigidBody, st: VehicleState, spec: TunedSpec, 
     const kicked = handbrake && Math.abs(st.steer) > 0.25;
     // Needs real steering input committed into the slide, not just zero steer "agreeing" with it -
     // otherwise plain straight-line instability (hard braking, a bump) silently started a drift.
-    const natural = Math.abs(beta) > 0.19 && Math.abs(st.steer) > 0.15 && Math.sign(beta) === Math.sign(st.steer);
+    // The threshold sits well past the tyre's own peak-grip angle (8 deg, see tyreCurve): a tight,
+    // grip-limited corner already runs a natural slip close to that peak, and triggering off it would
+    // escalate ordinary hard cornering into a much wider involuntary drift the driver never asked for.
+    const natural = Math.abs(beta) > 0.26 && Math.abs(st.steer) > 0.15 && Math.sign(beta) === Math.sign(st.steer);
     if (!locked && speed > 12 && st.air < 0.1 && (kicked || natural)) st.drift = Math.sign(st.steer);
   } else {
     const counter = st.steer * st.drift;

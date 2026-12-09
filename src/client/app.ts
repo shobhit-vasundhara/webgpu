@@ -42,6 +42,8 @@ export class App {
   /** A player's own .glb, swapped in locally for their own car only; never saved, never sent to other players. */
   customCar: File | null = null; customCarError = '';
   engine!: Engine; event?: CareerEvent; lan: string[] = []; track = DEFAULT_TRACK; rivals = 5; difficulty = 0.75;
+  /** Quick race only: drift swaps out rivals for an open style-score goal, on whatever track is picked. */
+  mode: 'race' | 'drift' = 'race';
   private assets!: Assets; private world?: World; private worldQuality = ''; private stage?: Stage; private race?: Race; private lobbyScreen?: screens.LobbyScreen; private perf!: Perf;
   private last = 0; private paused = false; private loading = h('div.loading'); private screen: Screen = 'menu'; private page = h('div.page'); private toastEl = h('div.toast', { role: 'status' }); private raceNo = -1; private connected = true; private busy: Promise<void> = Promise.resolve();
 
@@ -91,7 +93,13 @@ export class App {
     this.input.onPadChange = (n) => { this.toast(n ? 'Gamepad connected' : 'Gamepad disconnected'); if (!n && this.race && !this.race.session.online && !this.race.done) this.setPaused(true); };
     this.page.addEventListener('pointerover', (e) => { if ((e.target as HTMLElement).closest?.('button') && !(e.relatedTarget as HTMLElement)?.closest?.('button')) this.audio.ui('move'); });
     this.page.addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest('button'); if (b && !b.classList.contains('back')) this.audio.ui('select'); });
-    let drag = false; this.canvas.addEventListener('pointerdown', (e) => { drag = true; this.canvas.setPointerCapture(e.pointerId); }); this.canvas.addEventListener('pointerup', () => { drag = false; });
+    // Listens on the window, not just the canvas, so a drag can start anywhere empty - including over
+    // the menu panel, which sits on top of the canvas and would otherwise swallow the pointerdown and
+    // leave half the screen unable to spin the car. Only real controls opt out, via closest().
+    let drag = false;
+    const draggable = (t: EventTarget | null) => !(t as HTMLElement | null)?.closest?.('button,a,input,select,textarea');
+    addEventListener('pointerdown', (e) => { if (!draggable(e.target)) return; drag = true; e.preventDefault(); this.canvas.setPointerCapture(e.pointerId); });
+    this.canvas.addEventListener('pointerup', () => { drag = false; });
     this.canvas.addEventListener('pointermove', (e) => { if (drag) this.stage?.rotate(e.movementX, e.movementY); });
     document.addEventListener('visibilitychange', () => { if (document.hidden && this.race && !this.race.session.online && !this.race.done) this.setPaused(true); });
   }
@@ -152,7 +160,9 @@ export class App {
     const { name, paint } = this.settings, car = unlocked(this.settings, this.settings.car) ? this.settings.car : 'm4';
     // Career rivals get faster through the season. Quick races match your own car.
     const up = this.settings.upgrades, level = e ? Math.round(e.difficulty * 2) : Math.floor((up.engine + up.grip + up.nitro) / 3), rivals: Upgrades = { engine: level, grip: level, nitro: level };
-    await this.startRace(new LocalSession(this.track, { name, car, paint }, e?.rivals ?? this.rivals, e?.difficulty ?? this.difficulty, e?.laps, up, rivals));
+    // Drift mode is a free run against your own style score, not rivals, same as a career drift event.
+    const rivalCount = e?.rivals ?? (this.mode === 'drift' ? 0 : this.rivals);
+    await this.startRace(new LocalSession(this.track, { name, car, paint }, rivalCount, e?.difficulty ?? this.difficulty, e?.laps, up, rivals));
   }
   startEvent(e: CareerEvent) { this.event = e; return this.startSolo(); }
   startQuick() { this.event = undefined; return this.startSolo(); }
@@ -163,7 +173,11 @@ export class App {
     this.showLoading('Forming the grid', 0.9); this.endRace();
     this.stage?.dispose(); this.stage = undefined;
     const view = await RaceView.create(this.engine, this.assets, session, this.settings, this.world, this.customCar), event = session.online ? undefined : this.event, style = new Style(session, view.local.car);
-    const goal = event ? { title: event.name, text: brief(event), live: event.mode === 'drift' ? () => `Drift ${Math.round(style.drift + style.live)} / ${event.goals.find((g) => style.drift < g) ?? event.goals[2]}` : event.mode === 'time' ? () => `Target ${event.goals.slice().reverse().find((g) => (session.sim.tick - session.sim.startTick) * DT < g) ?? 'missed'}${' s'}` : undefined } : { title: session.online ? 'Race your friends' : 'Quick race', text: session.sim.cars.length > 1 ? `Beat ${session.sim.cars.length - 1} rivals to the line.` : 'Set your best lap.' };
+    const quickDrift = !event && !session.online && this.mode === 'drift';
+    const goal = event
+      ? { title: event.name, text: brief(event), live: event.mode === 'drift' ? () => `Drift ${Math.round(style.drift + style.live)} / ${event.goals.find((g) => style.drift < g) ?? event.goals[2]}` : event.mode === 'time' ? () => `Target ${event.goals.slice().reverse().find((g) => (session.sim.tick - session.sim.startTick) * DT < g) ?? 'missed'}${' s'}` : undefined }
+      : quickDrift ? { title: 'Drift run', text: 'Chain slides for style points. No rivals, no clock.', live: () => `${Math.round(style.drift + style.live)} points` }
+      : { title: session.online ? 'Race your friends' : 'Quick race', text: session.sim.cars.length > 1 ? `Beat ${session.sim.cars.length - 1} rivals to the line.` : 'Set your best lap.' };
     const hud = new Hud(view, this.settings, style, goal, () => this.setPaused(true)), coach = this.settings.onboarded && this.settings.races ? undefined : new Coach(this.settings, this.input.padName ? 'pad' : matchMedia('(pointer:coarse)').matches ? 'touch' : 'keys', () => undefined);
     if (coach) hud.el.append(coach.el); if (matchMedia('(pointer:coarse)').matches) hud.el.append(touchPad(this.input)); this.world!.items.reset();
     style.onEvent = (t, p, k) => hud.pop(t, p, k); style.onItem = (k, g) => { this.audio.pickup(k === 'pad'); this.world?.items.take(g); };

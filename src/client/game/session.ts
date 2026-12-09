@@ -1,7 +1,7 @@
 import { AiDriver, RacingLine } from '../../shared/ai';
 import { CARS, PAINTS, STOCK, type Upgrades } from '../../shared/cars';
 import { COUNTDOWN_TICKS, DT } from '../../shared/constants';
-import type { DriverInput } from '../../shared/input';
+import { NEUTRAL, type DriverInput } from '../../shared/input';
 import { RaceSim, type SimCar } from '../../shared/sim';
 import { getTrack } from '../../shared/tracks';
 
@@ -53,7 +53,10 @@ export class LocalSession implements Session {
       this.acc -= DT;
       const me = this.sim.cars[0], t = performance.now(), pace = this.sim.distance(me);
       me.input = this.driveSelf || me.progress.finish ? this.autopilot!.drive(this.sim, pace) : sample();
-      for (const a of this.ai) a.car.input = a.drive(this.sim, pace);
+      // Hold the grid during the countdown: steering toward the racing line this early is what
+      // was sliding every rival off its staggered box and into one lane before lights out.
+      const locked = this.sim.tick < this.sim.startTick;
+      for (const a of this.ai) a.car.input = locked ? NEUTRAL : a.drive(this.sim, pace);
       this.sim.step();
       this.physicsMs += (performance.now() - t - this.physicsMs) * 0.05;
       this.onTick?.();

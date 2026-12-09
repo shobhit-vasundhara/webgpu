@@ -39,6 +39,11 @@ export class RaceRoom extends Room<{ state: RoomState }> {
       this.state.track = v; this.state.laps = TRACKS[v].laps;
       this.state.players.forEach((p: PlayerState) => { p.ready = false; });
     },
+    laps: (client: Client, v: unknown) => {
+      if (!this.isHost(client) || this.phase !== 'lobby' || typeof v !== 'number') return;
+      this.state.laps = Math.round(Math.max(1, Math.min(9, v)));
+      this.state.players.forEach((p: PlayerState) => { p.ready = false; });
+    },
     start: (client: Client) => { if (this.isHost(client) && this.phase === 'lobby') this.startLoading(client); },
     loaded: (client: Client, race: unknown) => { const p = this.me(client); if (p && race === this.state.race) p.loaded = true; },
     kick: (client: Client, id: unknown) => {

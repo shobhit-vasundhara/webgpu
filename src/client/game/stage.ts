@@ -44,7 +44,12 @@ export class Stage {
   setShot(s: Shot) { if (s !== this.shot) { this.shot = s; this.drag = 0; this.lift = 0; this.fly = 0; this.aim = undefined; } }
   update(dt: number) {
     const s = SHOTS[this.shot], cam = this.engine.camera; if (!this.model) return; this.t += dt;
-    this.yaw = damp(this.yaw, s.yaw + this.drag + Math.sin(this.t * 0.12) * s.spin * 8, 4, dt); this.pitch = damp(this.pitch, s.pitch + this.lift, 4, dt); this.dist = damp(this.dist, s.dist, 3, dt); this.fov = damp(this.fov, s.fov, 3, dt); this.shift = damp(this.shift, innerWidth > 900 ? s.shift : 0, 3, dt);
+    const targetYaw = s.yaw + this.drag + Math.sin(this.t * 0.12) * s.spin * 8;
+    // A long drag (or a shot change dropping it back to 0) can leave the target many turns away from
+    // where the car last sat; catch this.yaw up by whole turns first so it always eases the short way,
+    // instead of visibly spinning through every turn in between to get there.
+    this.yaw += Math.round((targetYaw - this.yaw) / (Math.PI * 2)) * Math.PI * 2;
+    this.yaw = damp(this.yaw, targetYaw, 4, dt); this.pitch = damp(this.pitch, s.pitch + this.lift, 4, dt); this.dist = damp(this.dist, s.dist, 3, dt); this.fov = damp(this.fov, s.fov, 3, dt); this.shift = damp(this.shift, innerWidth > 900 ? s.shift : 0, 3, dt);
     if (this.shot === 'fly') {
       // Tour of the circuit, a few metres above the racing line.
       const { track } = this.world, s = (this.fly += dt * 48), a = track.pose(s, 0, 7.5).pos, b = track.pose(s + 45, 0, 2).pos, t = new THREE.Vector3(b.x, b.y, b.z);

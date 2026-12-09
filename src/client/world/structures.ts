@@ -89,9 +89,11 @@ export function buildStructures(track: Track, sky: Float32Array, hf: Heightfield
   const lamp = new THREE.MeshBasicNodeMaterial({ color: new THREE.Color(1, 0.74, 0.42).multiplyScalar(9) });
   const lamps: THREE.Matrix4[] = [];
   for (const r of ranges(track, (i) => kind(i) === 'tunnel')) {
+    // A real tunnel bore clears a lane car by metres on every side, not centimetres: hugging the road
+    // width read as a tight squeeze. Extra margin plus a taller arch gives the bore actual headroom.
     const ring = (i: number, grow = 0): ProfilePoint[] => {
-      const w = track.wall[i] + 0.15 + grow, p: ProfilePoint[] = [[-w, -0.4, 0], [-w, 2.6, 3]];
-      for (let a = 0; a <= 10; a++) { const t = Math.PI * (1 - a / 10); p.push([Math.cos(t) * w, 2.6 + Math.sin(t) * (5.2 + grow), 3 + a * 1.9]); }
+      const w = track.wall[i] + 2.2 + grow, p: ProfilePoint[] = [[-w, -0.4, 0], [-w, 2.6, 3]];
+      for (let a = 0; a <= 10; a++) { const t = Math.PI * (1 - a / 10); p.push([Math.cos(t) * w, 2.6 + Math.sin(t) * (6.4 + grow), 3 + a * 1.9]); }
       p.push([w, 2.6, 25], [w, -0.4, 28]);
       return p;
     };
