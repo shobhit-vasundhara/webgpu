@@ -1,5 +1,5 @@
 import { RacingLine } from '../../shared/ai';
-import { F_HANDBRAKE, type DriverInput } from '../../shared/input';
+import { F_ANALOG, F_HANDBRAKE, type DriverInput } from '../../shared/input';
 import { clamp, clamp01, rotate, vec } from '../../shared/math';
 import type { SimCar } from '../../shared/sim';
 import type { Track } from '../../shared/track';
@@ -16,7 +16,8 @@ const lines = new WeakMap<Track, RacingLine>();
  * the side being pressed. It therefore cannot over-rotate, and it stays off the barriers. Drifts are left to the driver.
  */
 export function assist(level: AssistLevel, input: DriverInput, car: SimCar, track: Track): DriverInput {
-  if (level === 'off' || car.state.hint < 0) return input;
+  // On a shortcut the main road's line means nothing: the driver steers.
+  if (level === 'off' || car.state.hint < 0 || car.tel.road >= 0) return input;
   let line = lines.get(track); if (!line) lines.set(track, (line = new RacingLine(track)));
   const i = car.state.hint, n = track.count, v = car.tel.speed, out = { ...input }, sliding = car.state.drift !== 0 || (input.flags & F_HANDBRAKE) !== 0;
   if (sliding || v < 5) return out;
@@ -30,5 +31,7 @@ export function assist(level: AssistLevel, input: DriverInput, car: SimCar, trac
   // Facing far from the road direction (after a crash, or turning round): the player has full control.
   if (f.x * track.tx[i] + f.z * track.tz[i] < 0.5) return out;
   out.steer = level === 'full' || held ? steer : steer * 0.6;
+  // The aim controller recomputes every tick; it was tuned against the keyboard's steering ramp, so keep that ramp.
+  out.flags &= ~F_ANALOG;
   return out;
 }

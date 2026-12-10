@@ -48,6 +48,32 @@ export class Heightfield {
       }
       this.h[k] = y;
     }
+    if (track.paths.length) this.carvePaths(near);
+  }
+
+  /** Shortcuts get the same treatment as the road, and count as road for anything placed by distance. */
+  private carvePaths(near: Int32Array) {
+    const { track, n } = this, city = track.def.theme === 'city';
+    for (const p of track.paths) {
+      let a = 1e9, b = -1e9, c = 1e9, d = -1e9;
+      for (let i = 0; i < p.count; i++) { a = Math.min(a, p.px[i]); b = Math.max(b, p.px[i]); c = Math.min(c, p.pz[i]); d = Math.max(d, p.pz[i]); }
+      const reach = 60, x0 = Math.max(0, Math.floor((a - reach - this.x0) / CELL)), x1 = Math.min(n - 1, Math.ceil((b + reach - this.x0) / CELL));
+      const z0 = Math.max(0, Math.floor((c - reach - this.z0) / CELL)), z1 = Math.min(n - 1, Math.ceil((d + reach - this.z0) / CELL));
+      for (let zi = z0; zi <= z1; zi++) for (let xi = x0; xi <= x1; xi++) {
+        const k = zi * n + xi, x = this.x0 + xi * CELL, z = this.z0 + zi * CELL;
+        let j = 0, best = Infinity;
+        for (let i = 0; i < p.count; i++) { const q = (p.px[i] - x) ** 2 + (p.pz[i] - z) ** 2; if (q < best) { best = q; j = i; } }
+        const dist = Math.sqrt(best);
+        if (dist < Math.abs(this.dist[k])) this.dist[k] = dist * (Math.sign(this.dist[k]) || 1);
+        if (city) { if (dist < p.wall[j] + 2) this.h[k] = -0.7; continue; }
+        // Leave the main road's own cut alone where the two meet.
+        const m = near[k], mainOut = Math.hypot(x - track.px[m], z - track.pz[m]) - track.wall[m] - 2;
+        if (mainOut <= 0) continue;
+        // Wide, gentle banks: a narrow cut would leave the shortcut in a dark canyon.
+        const out = Math.max(0, dist - p.wall[j] - 2), w = out <= 0 ? 1 : 1 - smoothstep(0, 32, out);
+        if (w > 0) this.h[k] = lerp(this.h[k], p.py[j] - 0.45 - (out > 0 ? 0 : 0.25), w * Math.min(1, mainOut / 4));
+      }
+    }
   }
 
   private mask(kind: string, feather: number) {

@@ -1,9 +1,9 @@
 import type { RigidBody } from '@dimforge/rapier3d-compat';
 import { BODY, type TunedSpec } from './cars';
 import { DT, GRAVITY } from './constants';
-import { F_HANDBRAKE, F_NITRO, type DriverInput } from './input';
+import { F_ANALOG, F_HANDBRAKE, F_MANUAL, F_NITRO, F_SHIFT_DOWN, F_SHIFT_UP, type DriverInput } from './input';
 import { add, approach, clamp, clamp01, cross, dot, lerp, rotate, vec, type Vec3 } from './math';
-import type { Surface, Track } from './track';
+import { newSurface, type Track } from './track';
 
 /** Simulation state outside the rigid body. Everything that influences future ticks must live here. */
 export interface VehicleState {
@@ -20,9 +20,10 @@ export interface VehicleState {
   surge: number; // seconds of boost-pad thrust left
   item: number; // item group last used, -1 once well past it
   hint: number; // nearest track sample
+  launch: number; // seconds the throttle has been held on the grid, judged when the lights go out
 }
 export const newVehicleState = (): VehicleState => ({
-  steer: 0, gear: 1, shift: 0, rpm: 900, nitro: 0.35, boosting: 0, drift: 0, slide: 0, air: 0, draft: 0, surge: 0, item: -1, hint: -1,
+  steer: 0, gear: 1, shift: 0, rpm: 900, nitro: 0.35, boosting: 0, drift: 0, slide: 0, air: 0, draft: 0, surge: 0, item: -1, hint: -1, launch: 0,
 });
 
 /** Read-only output for visuals and sound. Never feeds back into the simulation. */
@@ -33,12 +34,21 @@ export interface Telemetry {
   wheelSpeed: [number, number, number, number]; // rad/s
   slip: [number, number, number, number]; // 0..1 sliding intensity
   rough: number; scrape: number; impact: number; lateral: number; offTrack: boolean;
+  /** Road under the car's centre: -1 the main road, else the shortcut's number. */
+  road: number;
   contactPoint: Vec3;
+  /** Reward earned this tick: 0 none, BONUS_LAUNCH or BONUS_SHIFT. */
+  bonus: number;
 }
+export const BONUS_LAUNCH = 1, BONUS_SHIFT = 2;
+/** Throttle first pressed this close to the green light, and still held, gives a launch surge. */
+export const LAUNCH_WINDOW = 1.0;
+/** Upshifts in a manual gearbox inside this rev band are clean: no torque cut and a short surge. */
+export const SHIFT_BAND = [0.88, 1.0] as const;
 export const newTelemetry = (): Telemetry => ({
   speed: 0, slipAngle: 0, steerAngle: 0, throttle: 0, brake: 0,
   compression: [0, 0, 0, 0], contact: [true, true, true, true], wheelSpeed: [0, 0, 0, 0], slip: [0, 0, 0, 0],
-  rough: 0, scrape: 0, impact: 0, lateral: 0, offTrack: false, contactPoint: vec(),
+  rough: 0, scrape: 0, impact: 0, lateral: 0, offTrack: false, road: -1, contactPoint: vec(), bonus: 0,
 });
 
 export const IDLE_RPM = 900, REDLINE = 8200;
@@ -70,7 +80,7 @@ export function inertia(mass: number): Vec3 {
   return vec((mass * (4.3 ** 2 + 1.1 ** 2)) / 12, (mass * (4.3 ** 2 + 2.1 ** 2)) / 14, (mass * (2.1 ** 2 + 1.1 ** 2)) / 12);
 }
 
-const surf: Surface = { height: 0, nx: 0, ny: 1, nz: 0, lateral: 0, index: 0, t: 0, grip: 1, rough: 0 };
+const surf = newSurface();
 
 export function stepVehicle(body: RigidBody, st: VehicleState, spec: TunedSpec, input: DriverInput, track: Track, tel: Telemetry, locked: boolean) {
   const m = spec.mass, I = inertia(m);
@@ -92,16 +102,21 @@ export function stepVehicle(body: RigidBody, st: VehicleState, spec: TunedSpec, 
   else if (st.gear < 0 && vLong > -1.5 && (input.throttle > 0.1 || input.brake < 0.05)) st.gear = 1;
 
   const reversing = Math.sign(input.steer) !== Math.sign(st.steer) || Math.abs(input.steer) < Math.abs(st.steer);
+  const analog = (input.flags & F_ANALOG) !== 0;
   // Winding further into a turn ramps in slower than releasing or countersteering does (still 8.5): a
   // full key-press used to reach the dynamic steer limit in well under 150ms even at normal speed, so
   // any tap read as a snap and left no room to meter a corner in smoothly. Unwinding stays quick.
-  st.steer = approach(st.steer, input.steer, DT * (reversing ? 8.5 : lerp(5, 3, clamp01(speed / 65))));
+  // A stick or wheel is already metered by the driver's hand, so it only gets a light filter against
+  // jitter: the same slow ramp there felt like the car ignored the first tenth of a second of input.
+  const wind = analog ? lerp(11, 6.5, clamp01(speed / 65)) : lerp(5, 3, clamp01(speed / 65));
+  st.steer = approach(st.steer, input.steer, DT * (reversing ? (analog ? 14 : 8.5) : wind));
+  tel.bonus = 0;
 
   // --- Ground under the car ------------------------------------------------
   track.surface(p.x, p.z, st.hint, surf);
   st.hint = surf.index;
   const gripHere = surf.grip;
-  tel.lateral = surf.lateral;
+  tel.lateral = surf.lateral; tel.road = surf.road;
   const n0 = vec(surf.nx, surf.ny, surf.nz);
 
   // --- Drift state ---------------------------------------------------------
@@ -109,7 +124,10 @@ export function stepVehicle(body: RigidBody, st: VehicleState, spec: TunedSpec, 
   if (!st.drift) {
     // Handbrake kicks the tail out on command; easing off the throttle or just carrying too much
     // speed into a bend lets the rear step out on its own, same as a real lift-off or power slide.
-    const kicked = handbrake && Math.abs(st.steer) > 0.25;
+    // Brake drift: a stab of the brake while staying on the throttle into a bend at speed. Both pedals at
+    // once never happens by accident, so it cannot surprise a driver who is simply braking for a corner.
+    const feint = throttle > 0.5 && brake > 0.3 && Math.abs(st.steer) > 0.4 && speed > 18;
+    const kicked = (handbrake && Math.abs(st.steer) > 0.25) || feint;
     // Needs real steering input committed into the slide, not just zero steer "agreeing" with it -
     // otherwise plain straight-line instability (hard braking, a bump) silently started a drift.
     // The threshold sits well past the tyre's own peak-grip angle (8 deg, see tyreCurve): a tight,
@@ -131,10 +149,25 @@ export function stepVehicle(body: RigidBody, st: VehicleState, spec: TunedSpec, 
   const targetRpm = locked ? IDLE_RPM + throttle * 5200 : Math.max(wheelRpm, speed < 14 ? launch : IDLE_RPM) + st.slide * 700 * throttle;
   st.rpm = lerp(st.rpm, Math.min(targetRpm, REDLINE * 1.03), 0.28);
   st.shift = Math.max(0, st.shift - DT);
-  if (st.gear > 0 && !st.shift && !locked) {
-    const down = st.gear > 1 ? wheelRpm * (spec.gears[st.gear - 2] / spec.gears[st.gear - 1]) : Infinity;
+  const down = st.gear > 1 ? wheelRpm * (spec.gears[st.gear - 2] / spec.gears[st.gear - 1]) : Infinity;
+  if ((input.flags & F_MANUAL) !== 0) {
+    if (st.gear > 0 && !locked) {
+      if (input.flags & F_SHIFT_UP && st.gear < spec.gears.length) {
+        const clean = throttle > 0.5 && wheelRpm >= REDLINE * SHIFT_BAND[0] && wheelRpm <= REDLINE * SHIFT_BAND[1];
+        st.gear++; st.shift = clean ? 0 : 0.11;
+        if (clean) { st.surge = Math.max(st.surge, 0.08); tel.bonus = BONUS_SHIFT; }
+      } else if (input.flags & F_SHIFT_DOWN && st.gear > 1 && down < REDLINE * 1.04) { st.gear--; st.shift = 0.08; } // refuses a shift that would over-rev
+      else if (vLong < 3 && st.gear > 1) st.gear = 1; // rolled to a stop: pull away in first
+    }
+  } else if (st.gear > 0 && !st.shift && !locked) {
     if (wheelRpm > REDLINE * 0.93 && st.gear < spec.gears.length) { st.gear++; st.shift = 0.11; }
     else if (down < REDLINE * (throttle > 0.6 ? 0.76 : 0.62)) { st.gear--; st.shift = 0.08; }
+  }
+  // Launch: judged on the first tick after the lights go out.
+  if (locked) st.launch = throttle > 0.5 ? st.launch + DT : 0;
+  else if (st.launch > 0) {
+    if (st.launch <= LAUNCH_WINDOW + DT && throttle > 0.5) { st.surge = Math.max(st.surge, 0.3); tel.bonus = BONUS_LAUNCH; }
+    st.launch = 0;
   }
   let drive = st.shift || locked ? 0 : (throttle * spec.torque * torqueCurve(Math.max(wheelRpm, 2600)) * ratio * 0.92) / BODY.wheelRadius;
   drive *= clamp01((spec.cap - vLong) / 2.5); // governor
@@ -267,7 +300,8 @@ export function stepVehicle(body: RigidBody, st: VehicleState, spec: TunedSpec, 
     const r = dot(w, up);
     let want: number, gain: number;
     if (st.drift) {
-      const target = st.drift * spec.driftAngle * clamp(0.62 + 0.38 * st.steer * st.drift + (handbrake ? 0.12 : 0), 0.3, 1.1);
+      // Steering sets the angle; throttle adds to it (power on swings the tail wider, lifting tucks it in).
+      const target = st.drift * spec.driftAngle * clamp(0.62 + 0.38 * st.steer * st.drift + (handbrake ? 0.12 : 0) + (throttle - 0.6) * 0.2, 0.3, 1.1);
       const turn = (st.drift * gripAccel * 0.72) / Math.max(speed, 12);
       want = turn + (target - beta) * 3.4; gain = lerp(3.2, 9, st.slide); // ramps in with st.slide, not a snap on entry
     } else {
@@ -311,9 +345,9 @@ function barriers(body: RigidBody, spec: TunedSpec, st: VehicleState, track: Tra
       const v = add(body.linvel(), cross(body.angvel(), r));
       if (v.y < 0) body.applyImpulseAtPoint(vec(0, -v.y * m * 0.2, 0), vec(x, p.y + r.y, z), true);
     }
-    const depth = Math.abs(surf.lateral) - track.wallAt(surf.index, surf.t);
+    const depth = Math.abs(surf.lateral) - surf.wall;
     if (depth <= 0) continue;
-    const s = -Math.sign(surf.lateral), nx = s * lateralX(track, surf), nz = s * lateralZ(track, surf);
+    const s = -Math.sign(surf.lateral), nx = s * surf.ax, nz = s * surf.az;
     const v = add(body.linvel(), cross(body.angvel(), r));
     const vn = v.x * nx + v.z * nz;
     fixX = Math.abs(nx * depth) > Math.abs(fixX) ? nx * depth : fixX;
@@ -334,5 +368,3 @@ function barriers(body: RigidBody, spec: TunedSpec, st: VehicleState, track: Tra
   tel.scrape = scrape;
   if (fixX || fixY || fixZ) body.setTranslation(vec(p.x + fixX, p.y + fixY, p.z + fixZ), true);
 }
-const lateralX = (t: Track, s: Surface) => lerp(t.lx[s.index], t.lx[(s.index + 1) % t.count], s.t);
-const lateralZ = (t: Track, s: Surface) => lerp(t.lz[s.index], t.lz[(s.index + 1) % t.count], s.t);

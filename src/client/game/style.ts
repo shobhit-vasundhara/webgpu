@@ -1,10 +1,14 @@
 import { DriftMeter } from '../../shared/drift-meter';
 import type { SimCar } from '../../shared/sim';
+import { BONUS_LAUNCH } from '../../shared/vehicle';
 import type { Session } from './session';
 
 /** Watches the local car and turns good driving into points and callouts. Reads the simulation only. */
 export class Style {
   total = 0; jumps = 0; onEvent?: (text: string, points: number, kind: 'good' | 'item') => void; onItem?: (kind: 'pad' | 'nitro', group: number) => void;
+  /** The local car drove onto a shortcut. */
+  onShortcut?: (path: number) => void;
+  private bonusTick = -1; private road = -1; private cutLap = new Map<number, number>();
   private item = -1; private meter = new DriftMeter(); private air = 0; private draft = 0; private place = 0; private near = new Map<number, number>(); private t = 0; private placeAt = 0;
   constructor(private session: Session, private me: SimCar) {}
   /** Banked drift points: the score of a drift event or drift battle. */
@@ -18,6 +22,17 @@ export class Style {
     // A slide still held over the line counts, the same as on the race server.
     if (this.me.progress.finish && this.meter.slide) this.drifted(this.meter.bank());
     if (sim.tick < sim.startTick || this.me.progress.finish) return;
+    const b = this.me.bonus;
+    if (b.tick > this.bonusTick) { this.bonusTick = b.tick; if (b.kind === BONUS_LAUNCH) this.add('Perfect launch', 150); else this.add('Clean shift', 25); }
+    // A shortcut pays once a lap: finding the way in is the skill, not looping through it.
+    if (tel.road !== this.road) {
+      this.road = tel.road;
+      if (tel.road >= 0) {
+        this.onShortcut?.(tel.road);
+        const lap = this.me.progress.lap;
+        if (this.cutLap.get(tel.road) !== lap) { this.cutLap.set(tel.road, lap); this.add('Shortcut', 120); }
+      }
+    }
     if (st.item !== this.item) {
       this.item = st.item; const it = sim.track.items.find((x) => x.group === st.item);
       if (it && it.kind !== 'ramp') { this.onItem?.(it.kind, it.group); this.onEvent?.(it.kind === 'pad' ? 'Boost!' : 'Nitro +34%', 0, 'item'); }

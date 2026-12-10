@@ -23,4 +23,6 @@ export const coastal: TrackDef = {
     { from: 0.405, to: 0.47, kind: 'tunnel' },
     { from: 0.745, to: 0.815, kind: 'bridge' },
   ],
+  // Hidden: a gravel fire road through the hills cuts inside the last big sweep before the line.
+  shortcuts: [{ from: 0.84, to: 0.95, via: [[0.895, 140]], halfWidth: 4.5, surface: 'gravel' }],
 };

@@ -1,18 +1,33 @@
 import type { TrackDef } from '../track';
-import { cornerLoop } from './gen';
+import { circuit } from './gen';
 
-// Alternates big sweepers (committing to a long, held slide) with tight hairpins (a sharp kick-turn),
-// at radii already proven on Uptown Grid (22-50) and Harbor Quarter (55-90) - no new, untested geometry.
-const CORNERS: [number, number, number][] = [
-  [-500, 300, 85], [-150, 420, 70], [250, 380, 28], [480, 180, 90],
-  [480, -200, 40], [150, -380, 24], [-250, -340, 75], [-480, -80, 55],
-];
-const ELEVATION = 20;
+// A mountain touge built for the slide. Corners come in linked chains, so one drift flicks straight
+// into the next (the transitions are where points are won), broken up by two hairpins that need a
+// proper handbrake kick and a long left that rewards holding one angle all the way round.
+// Wide road and gravel run-off: an ambitious line runs wide, and a miss costs speed, not the run.
 export const drift: TrackDef = {
   id: 'drift', name: 'Hairpin Ridge', subtitle: 'Mountain touge, built for the slide', theme: 'mountain',
-  // Extra-wide track and shoulder, gravel not concrete: a drift line runs wide through the exit and a
-  // missed one should cost speed, not the run, the way a touge road's runoff does.
-  laps: 3, halfWidth: 8.5, shoulder: 3.5, shoulderSurface: 'gravel', wetness: 0,
-  points: cornerLoop(CORNERS, [-500, 80]).map(([x, , z]) => [x, ELEVATION, z]),
+  laps: 3, halfWidth: 8.5, shoulder: 3.5, shoulderSurface: 'gravel', wetness: 0, ramps: 2,
+  points: circuit([
+    { s: 200 },
+    { r: 60, a: 75, y: 2 }, { r: 55, a: -70, y: 2 }, // opening flick: left into right
+    { s: 90, y: 6 },
+    { r: 26, a: 165, y: 4 }, // first hairpin
+    { s: 130, y: 10 },
+    { r: 45, a: -85, y: 3 }, { r: 45, a: 85, y: 3 }, { r: 45, a: -60, y: 2 }, // the snake
+    { s: 110 },
+    { r: 70, a: 120, y: -6 }, // long left, one held angle
+    { s: 330, y: -14 },
+    { r: 24, a: -170, y: -4 }, // second hairpin
+    { s: 120, y: -8 },
+    { r: 50, a: 90, y: -2 }, { s: 40 }, { r: 38, a: 110, y: -2 }, // tightening left pair
+    { s: 260 },
+    { r: 80, a: 100 },
+    { s: 150 },
+  ], [0, 30, 0], 0),
   sections: [],
+  // Same mountains, sun a little higher and trees set back, so the road is not striped with shade.
+  look: { sunHeight: 0.6, env: 1.05, exposure: 0.8, treeGap: 11 },
+  // Hidden: a gravel cut across the inside of the long left, for anyone who would rather save time than slide.
+  shortcuts: [{ from: 0.38, to: 0.49, via: [[0.435, 80]], halfWidth: 4.5, surface: 'gravel' }],
 };

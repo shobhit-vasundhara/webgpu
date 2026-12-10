@@ -232,13 +232,25 @@ export class CarModel {
   }
 
   private flameMesh() {
-    const g = new THREE.ConeGeometry(0.062, 0.8, 14, 8, true).translate(0, 0.4, 0).rotateX(-Math.PI / 2);
-    const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false });
-    const l = uv().y, n = grain(vec3(uv().x.mul(6), l.mul(4).add(time.mul(18)), time.mul(3)));
-    const a = smoothstep(1.0, 0.15, l.add(n.mul(0.35))).mul(this.flame);
-    m.colorNode = mix(tslColor(0x9fd8ff).mul(3.2), tslColor(0x2347ff).mul(2.2), smoothstep(0.05, 0.55, l)).mul(sin(time.mul(70)).mul(0.12).add(0.9));
-    m.opacityNode = a;
-    const mesh = new THREE.Mesh(g, m); mesh.renderOrder = 5; return mesh;
+    // Two shells: a tight blue-white core with shock diamonds, and a wider, softer plume that warms to orange at the tip.
+    const g = new THREE.Group();
+    const shell = (r: number, len: number, core: boolean) => {
+      const geo = new THREE.ConeGeometry(r, len, 16, 10, true).translate(0, len / 2, 0).rotateX(-Math.PI / 2);
+      const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false });
+      const l = uv().y, flick = grain(vec3(uv().x.mul(5), l.mul(3).sub(time.mul(core ? 26 : 14)), time.mul(4))).mul(0.5).add(0.5);
+      const pulse = sin(time.mul(43)).mul(0.08).add(sin(time.mul(17)).mul(0.06)).add(0.86);
+      if (core) {
+        const diamonds = smoothstep(0.55, 1, sin(l.mul(31).sub(0.6)).mul(0.5).add(0.5)).mul(smoothstep(0.75, 0.2, l));
+        m.colorNode = mix(tslColor(0xd8ecff).mul(2.4), tslColor(0x3a5cff).mul(1.6), smoothstep(0.0, 0.6, l)).add(tslColor(0xffffff).mul(diamonds.mul(1.8))).mul(pulse);
+        m.opacityNode = smoothstep(1.0, 0.2, l.add(flick.mul(0.25))).mul(this.flame);
+      } else {
+        m.colorNode = mix(tslColor(0x4f6dff).mul(0.9), tslColor(0xff7a2a).mul(1.1), smoothstep(0.35, 0.95, l)).mul(flick.mul(0.6).add(0.55)).mul(pulse);
+        m.opacityNode = smoothstep(1.0, 0.3, l.add(flick.mul(0.4))).mul(smoothstep(0, 0.12, l)).mul(0.55).mul(this.flame);
+      }
+      const mesh = new THREE.Mesh(geo, m); mesh.renderOrder = 5; return mesh;
+    };
+    g.add(shell(0.05, 0.62, true), shell(0.1, 0.95, false));
+    return g;
   }
 
   /** Soft contact shadow: cheap ambient occlusion under the floor. */

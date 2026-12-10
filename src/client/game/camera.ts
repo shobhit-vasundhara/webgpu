@@ -2,8 +2,11 @@ import * as THREE from 'three/webgpu';
 import { clamp, damp, lerp } from '../../shared/math';
 import type { Telemetry } from '../../shared/vehicle';
 
-export type CameraMode = 'chase' | 'far' | 'hood';
+export type CameraMode = 'chase' | 'far' | 'hood' | 'bumper';
 const UP = new THREE.Vector3(0, 1, 0);
+const ORDER: CameraMode[] = ['chase', 'far', 'hood', 'bumper'];
+// Scratch vectors: the camera runs every frame, and per-frame garbage shows up as collector pauses.
+const F = new THREE.Vector3(), P = new THREE.Vector3(), U = new THREE.Vector3();
 
 /** Chase camera. Tracks the interpolated chassis, so it is never out of step with the car. */
 export class ChaseCamera {
@@ -14,10 +17,10 @@ export class ChaseCamera {
   private look = new THREE.Vector3();
 
   snap() { this.ready = false; }
-  cycle() { this.mode = this.mode === 'chase' ? 'far' : this.mode === 'far' ? 'hood' : 'chase'; this.snap(); }
+  cycle() { this.mode = ORDER[(ORDER.indexOf(this.mode) + 1) % ORDER.length]; this.snap(); }
 
   update(cam: THREE.PerspectiveCamera, pos: THREE.Vector3, rot: THREE.Quaternion, tel: Telemetry, vel: { x: number; y: number; z: number }, boost: number, lookBack: boolean, dt: number) {
-    const f = new THREE.Vector3(0, 0, 1).applyQuaternion(rot), speed = Math.hypot(vel.x, vel.z), k = clamp(speed / 90, 0, 1.2);
+    const f = F.set(0, 0, 1).applyQuaternion(rot), speed = Math.hypot(vel.x, vel.z), k = clamp(speed / 90, 0, 1.2);
     const heading = Math.atan2(f.x, f.z);
     // In a slide, look part of the way toward where the car is actually going.
     const travel = speed > 6 && tel.speed > 0 ? Math.atan2(vel.x, vel.z) : heading;
@@ -41,13 +44,15 @@ export class ChaseCamera {
     const n = (s: number) => Math.sin(this.t * s) * 0.6 + Math.sin(this.t * s * 1.73 + 1.3) * 0.4;
 
     const yaw = this.yaw + (lookBack ? Math.PI : 0), dx = Math.sin(yaw), dz = Math.cos(yaw);
-    if (this.mode === 'hood') {
-      const p = new THREE.Vector3(0, 1.02, 0.95).applyQuaternion(rot).add(pos);
+    if (this.mode === 'hood' || this.mode === 'bumper') {
+      // Bumper sits low at the nose for the strongest sense of speed; hood keeps the bonnet in view.
+      const bumper = this.mode === 'bumper', p = P.set(0, bumper ? 0.62 : 1.02, bumper ? 2.05 : 0.95).applyQuaternion(rot).add(pos);
       cam.position.copy(p);
-      this.look.copy(p).addScaledVector(lookBack ? f.negate() : f, 10); this.look.y += n(37) * buzz * 12;
-      cam.up.copy(UP.clone().lerp(new THREE.Vector3(0, 1, 0).applyQuaternion(rot), 0.5).normalize());
+      this.look.copy(p).addScaledVector(lookBack ? f.negate() : f, 10); this.look.y += n(37) * buzz * (bumper ? 16 : 12);
+      cam.up.copy(UP).lerp(U.set(0, 1, 0).applyQuaternion(rot), bumper ? 0.7 : 0.5).normalize();
       cam.lookAt(this.look);
-      if (cam.fov !== this.fov + 8) { cam.fov = this.fov + 8; cam.updateProjectionMatrix(); }
+      const fov = this.fov + (bumper ? 4 : 8);
+      if (cam.fov !== fov) { cam.fov = fov; cam.updateProjectionMatrix(); }
       return;
     }
     const slope = lookBack ? -Math.sin(this.pitch) : Math.sin(this.pitch);

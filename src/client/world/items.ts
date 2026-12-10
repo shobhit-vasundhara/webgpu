@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
-import { abs, attribute, float, fract, hash, instanceIndex, mix, positionLocal, smoothstep, time, uv, vec3, sin, cos } from 'three/tsl';
+import { abs, attribute, float, floor, fract, hash, instanceIndex, max, min, mix, positionLocal, positionWorld, smoothstep, step, time, uv, vec3, sin, cos } from 'three/tsl';
+import { grain } from '../render/noise';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RAMP } from '../../shared/items';
 import type { Track } from '../../shared/track';
@@ -11,12 +12,28 @@ export class ItemsView {
   constructor(track: Track, night: boolean) {
     const at = (s: number, lat: number, lift: number) => { const { pos, rot } = track.pose(s, lat, lift); return new THREE.Matrix4().compose(new THREE.Vector3(pos.x, pos.y, pos.z), new THREE.Quaternion(rot.x, rot.y, rot.z, rot.w), new THREE.Vector3(1, 1, 1)); };
     const glow = night ? 1 : 1.9;
-    // Pads: chevrons running forward inside a lit frame.
-    const pad = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }), u = uv(), x = abs(u.x.sub(0.5)).mul(2);
-    const chev = smoothstep(0.42, 0.5, abs(fract(u.y.mul(3).add(x.mul(0.8)).sub(time.mul(2.2))).sub(0.5)).mul(2)), frame = smoothstep(0.9, 0.94, x);
-    pad.colorNode = mix(vec3(1.0, 0.2, 0.02), vec3(1.0, 0.62, 0.1), chev).mul(chev.mul(1.5).add(frame.mul(1.6)).add(0.18)).mul(glow); pad.opacityNode = chev.mul(0.75).add(frame).add(0.4).min(1);
+    // Pads: a steel tread plate set into the road, hazard paint round the edge and recessed LED chevrons that
+    // chase forward one row at a time, like approach lights. Lit like the road, so only the LEDs glow.
+    const pad = new THREE.MeshStandardNodeMaterial({ polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }), u = uv(), x = abs(u.x.sub(0.5)).mul(2);
+    const wp = positionWorld.xz, grime = grain(wp.mul(0.9)).mul(0.5).add(0.5);
+    // Diamond tread: two crossing sets of short raised bars.
+    const bar = (k: number) => smoothstep(0.32, 0.12, abs(fract(wp.x.mul(2.6).add(wp.y.mul(2.6 * k))).sub(0.5))).mul(smoothstep(0.3, 0.1, abs(fract(wp.x.mul(2.6 * k).sub(wp.y.mul(2.6))).sub(0.5))));
+    const tread = max(bar(1), bar(-1));
+    const end = min(u.y, float(1).sub(u.y)), border = max(smoothstep(0.86, 0.875, x), smoothstep(0.05, 0.04, end));
+    const hazard = step(0.5, fract(u.x.mul(4.2).add(u.y.mul(7.5)).mul(0.9)));
+    const N = 4, row = u.y.mul(N).add(x.mul(0.9)), id = floor(row), cell = fract(row);
+    const inside = smoothstep(0.78, 0.74, x).mul(step(0.09, u.y)).mul(step(u.y, 0.92));
+    const line = smoothstep(0.24, 0.17, abs(cell.sub(0.5))).mul(inside), dots = smoothstep(0.46, 0.3, abs(fract(u.x.mul(14)).sub(0.5)));
+    const phase = fract(time.mul(1.5).sub(id.div(N))), chase = float(1).sub(phase).pow(3);
+    const steel = vec3(0.16, 0.17, 0.18).mul(tread.mul(0.5).add(0.75)).mul(grime.mul(0.35).add(0.75));
+    const paint = mix(vec3(0.02), vec3(0.95, 0.66, 0.03), hazard).mul(grime.mul(0.3).add(0.7));
+    const lens = vec3(0.35, 0.12, 0.02);
+    pad.colorNode = mix(mix(steel, paint, border), lens, line);
+    pad.metalnessNode = mix(float(0.75), float(0.1), max(border, line)); pad.roughnessNode = mix(mix(mix(float(0.5), float(0.36), tread), float(0.55), border), float(0.7), line);
+    // Saturated amber that stays amber after tone mapping; the lit row runs brighter, never white.
+    pad.emissiveNode = mix(vec3(1, 0.22, 0.01), vec3(1, 0.5, 0.06), chase).mul(line).mul(mix(float(1), dots, 0.25)).mul(chase.mul(1.6).add(0.7)).mul(night ? 1.1 : 2.2);
     const pg = new THREE.PlaneGeometry(4.2, 7.5).rotateX(-Math.PI / 2).rotateY(Math.PI);
-    this.pads = instances(pg, pad, track.items.filter((i) => i.kind === 'pad').map((i) => at(i.s, i.lat, 0.03)), false); this.group.add(this.pads);
+    this.pads = instances(pg, pad, track.items.filter((i) => i.kind === 'pad').map((i) => at(i.s, i.lat, 0.03)), false); this.pads.receiveShadow = true; this.group.add(this.pads);
     // Canisters: pressure bottle with collars and valve, turning above the road.
     const parts = ([[new THREE.CapsuleGeometry(0.24, 0.5, 6, 18), 1], [new THREE.TorusGeometry(0.25, 0.035, 8, 22).rotateX(Math.PI / 2).translate(0, 0.2, 0), 0], [new THREE.TorusGeometry(0.25, 0.035, 8, 22).rotateX(Math.PI / 2).translate(0, -0.2, 0), 0], [new THREE.CylinderGeometry(0.07, 0.1, 0.2, 12).translate(0, 0.56, 0), 0], [new THREE.TorusGeometry(0.1, 0.025, 6, 14).translate(0, 0.7, 0), 0]] as [THREE.BufferGeometry, number][])
       .map(([g, k]) => g.setAttribute('body', new THREE.BufferAttribute(new Float32Array(g.getAttribute('position').count).fill(k), 1)));

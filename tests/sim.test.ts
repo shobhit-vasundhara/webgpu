@@ -2,13 +2,13 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { AiDriver, RacingLine } from '../src/shared/ai';
 import { CARS } from '../src/shared/cars';
 import { CHECKPOINTS } from '../src/shared/constants';
-import { F_HANDBRAKE, F_NITRO, F_RECOVER, NEUTRAL, quantize, readInput, writeInput } from '../src/shared/input';
+import { F_ANALOG, F_HANDBRAKE, F_MANUAL, F_NITRO, F_RECOVER, F_SHIFT_DOWN, F_SHIFT_UP, NEUTRAL, quantize, readInput, writeInput } from '../src/shared/input';
 import { DriftMeter } from '../src/shared/drift-meter';
 import { decodeInputs, decodeSnapshot, encodeInputs, encodeSnapshot } from '../src/shared/protocol';
 import { award, driftOrder, movement, resetSeries, standings, type Entry } from '../src/shared/series';
 import { DEFAULT_RULES, initPhysics, RaceSim, STATE_FLOATS, type Rules } from '../src/shared/sim';
 import { getTrack, TRACKS } from '../src/shared/tracks';
-import { torqueCurve, tyreCurve } from '../src/shared/vehicle';
+import { BONUS_LAUNCH, BONUS_SHIFT, REDLINE, torqueCurve, tyreCurve } from '../src/shared/vehicle';
 
 beforeAll(() => initPhysics());
 const make = (n = 1, track = 'coastal', rules: Rules = DEFAULT_RULES) => {
@@ -39,6 +39,44 @@ describe.each(Object.keys(TRACKS))('track %s', (id) => {
     const sim = make(1, id), ai = new AiDriver(sim.cars[0], new RacingLine(sim.track), 1);
     while (!sim.cars[0].progress.finish && sim.tick < 60 * 240) { ai.car.input = ai.drive(sim, 0); sim.step(); }
     expect(sim.cars[0].progress.finish).toBeGreaterThan(60 * 30);
+  });
+});
+
+describe.each(Object.keys(TRACKS).filter((id) => getTrack(id).paths.length))('shortcuts on %s', (id) => {
+  const t = getTrack(id);
+  it('are drivable, and really are shorter', () => {
+    for (const p of t.paths) {
+      for (let i = 0; i < p.count; i++) { expect(Math.abs(p.curvature[i])).toBeLessThan(1 / 18); expect(Math.abs(p.ty[i])).toBeLessThan(0.16); }
+      // Progress runs continuously along a shortcut, so checkpoints it skips still tick over; keep them modest anyway.
+      expect(p.span).toBeLessThan(t.length / 6);
+      expect(p.length).toBeLessThan(p.span);
+    }
+    // Junctions sit on open road: a gap in a tunnel wall or a bridge parapet would lead nowhere.
+    for (const p of t.paths) for (let s = p.sFrom - 30; s < p.sFrom + 60; s += 6) {
+      expect(['tunnel', 'bridge']).not.toContain(t.kindAt(s / t.length));
+      expect(['tunnel', 'bridge']).not.toContain(t.kindAt((s + p.span - 30) / t.length));
+    }
+    // The barrier opens where each one meets the road, on one side only.
+    expect([...t.gapL, ...t.gapR].some((g) => g)).toBe(true);
+  });
+  it('a car can drive through one and still finish the lap', () => {
+    const sim = make(1, id), c = sim.cars[0], ai = new AiDriver(c, new RacingLine(sim.track), 1), p = t.paths[0];
+    let on = 0, phase = 0; // 0 racing to the entry, 1 following the shortcut, 2 racing home
+    while (!c.progress.finish && sim.tick < 60 * 300) {
+      const q = c.body.translation(), s = c.progress.s;
+      if (phase === 0 && c.progress.lap === 1 && s > p.sFrom - 90 && s < p.sFrom + 10) phase = 1;
+      if (phase === 1) {
+        let j = 0, best = Infinity; for (let i = 0; i < p.count; i++) { const d = (p.px[i] - q.x) ** 2 + (p.pz[i] - q.z) ** 2; if (d < best) { best = d; j = i; } }
+        const k = Math.min(p.count - 1, j + 4), f = c.body.linvel(), h = Math.atan2(f.x, f.z), want = Math.atan2(p.px[k] - q.x, p.pz[k] - q.z);
+        const turn = Math.atan2(Math.sin(want - h), Math.cos(want - h));
+        c.input = { ...NEUTRAL, steer: Math.max(-1, Math.min(1, turn * 3)), throttle: c.tel.speed < 19 ? 0.8 : 0, brake: c.tel.speed > 24 ? 0.5 : 0 };
+        if (c.tel.road >= 0) on++;
+        if (j >= p.count - 3 || (on > 30 && c.tel.road < 0)) phase = 2;
+      } else c.input = ai.drive(sim, 0);
+      sim.step();
+    }
+    expect(on).toBeGreaterThan(60);
+    expect(c.progress.finish).toBeGreaterThan(0);
   });
 });
 
@@ -84,6 +122,7 @@ describe.each(Object.keys(TRACKS))('items on %s', (id) => {
   it('pads surge, canisters refill, ramps fly and land upright', () => {
     const a = at('pad'); go(a.sim, 50, { throttle: 1 }); expect(a.c.tel.speed).toBeGreaterThan(57);
     const b = at('nitro'); b.c.state.nitro = 0.1; go(b.sim, 30, { throttle: 1 }); expect(b.c.state.nitro).toBeGreaterThan(0.4);
+    if (!getTrack(id).items.some((x) => x.kind === 'ramp')) return; // a circuit with no ramps
     const r = at('ramp'); let air = 0; for (let k = 0; k < 150; k++) { go(r.sim, 1, { throttle: 1 }); air = Math.max(air, r.c.state.air); }
     expect(air).toBeGreaterThan(0.4); expect(air).toBeLessThan(1.6); expect(r.c.state.air).toBe(0); expect(r.c.tel.speed).toBeGreaterThan(40);
   });
@@ -131,6 +170,40 @@ describe('house rules', () => {
   });
 });
 
+describe('controls', () => {
+  it('follows a stick more closely than a key', () => {
+    const key = make(), pad = make(); go(key, 120, { throttle: 1 }); go(pad, 120, { throttle: 1 });
+    go(key, 4, { throttle: 1, steer: 1 }); go(pad, 4, { throttle: 1, steer: 1, flags: F_ANALOG });
+    expect(pad.cars[0].state.steer).toBeGreaterThan(key.cars[0].state.steer * 1.5);
+  });
+  it('manual gearbox holds gear until told, refuses an over-revving downshift', () => {
+    const sim = make(), c = sim.cars[0];
+    go(sim, 300, { throttle: 1, flags: F_MANUAL }); expect(c.state.gear).toBe(1);
+    go(sim, 1, { throttle: 1, flags: F_MANUAL | F_SHIFT_UP }); expect(c.state.gear).toBe(2);
+    go(sim, 240, { throttle: 1, flags: F_MANUAL }); expect(c.state.gear).toBe(2);
+    go(sim, 1, { throttle: 1, flags: F_MANUAL | F_SHIFT_DOWN }); expect(c.state.gear).toBe(2); // first would blow past the limiter
+    go(sim, 240, { brake: 1, flags: F_MANUAL }); expect(c.state.gear).toBeLessThanOrEqual(1); // stopped: back to first or reverse
+  });
+  it('rewards a clean upshift near the red line', () => {
+    const sim = make(), c = sim.cars[0];
+    let t = 0; while (t++ < 400) { go(sim, 1, { throttle: 1, flags: F_MANUAL }); const rpm = Math.abs(c.tel.speed) / 0.385 * c.spec.gears[0] * c.spec.finalDrive * 9.549; if (rpm > REDLINE * 0.9) break; }
+    go(sim, 1, { throttle: 1, flags: F_MANUAL | F_SHIFT_UP });
+    expect(c.state.gear).toBe(2); expect(c.bonus.kind).toBe(BONUS_SHIFT); expect(c.state.shift).toBe(0);
+  });
+  it('gives a launch surge only for throttle timed to the lights', () => {
+    const run = (hold: number) => { const sim = make(); sim.startTick = 240; go(sim, 240 - hold); go(sim, hold, { throttle: 1 }); go(sim, 1, { throttle: 1 }); return sim.cars[0]; };
+    const timed = run(30), early = run(200);
+    expect(timed.bonus.kind).toBe(BONUS_LAUNCH); expect(timed.state.surge).toBeGreaterThan(0);
+    expect(early.bonus.kind).toBe(0);
+  });
+  it('starts a drift from a brake stab on the throttle, but not from braking alone', () => {
+    const feint = make(), plain = make();
+    go(feint, 240, { throttle: 1 }); go(plain, 240, { throttle: 1 });
+    go(feint, 10, { throttle: 1, brake: 1, steer: 1 }); go(plain, 10, { brake: 1, steer: 1 });
+    expect(feint.cars[0].state.drift).toBe(1); expect(plain.cars[0].state.drift).toBe(0);
+  });
+});
+
 describe('drift scoring', () => {
   it('scores a held slide, banks it when the car straightens, ignores straight driving', () => {
     const sim = make(), c = sim.cars[0], m = new DriftMeter(), run = (n: number, i: object) => { for (let t = 0; t < n; t++) { c.input = { ...NEUTRAL, ...i }; sim.step(); m.update(c, 1 / 60); } };
@@ -171,7 +244,7 @@ describe('series', () => {
 
 describe('networking primitives', () => {
   it('round-trips inputs and rejects malformed packets', () => {
-    const i = quantize({ throttle: 0.4, brake: 1, steer: -0.37, flags: 5 }), v = new DataView(new ArrayBuffer(4));
+    const i = quantize({ throttle: 0.4, brake: 1, steer: -0.37, flags: F_HANDBRAKE | F_RECOVER | F_ANALOG | F_MANUAL | F_SHIFT_DOWN }), v = new DataView(new ArrayBuffer(4));
     writeInput(v, 0, i); expect(readInput(v, 0)).toEqual(i);
     expect(decodeInputs(encodeInputs(77, [i, i]))).toEqual({ first: 77, list: [i, i] });
     for (const bad of [new Uint8Array(0), new Uint8Array([0, 0, 0, 0, 9]), new Uint8Array([0, 0, 0, 0, 255, 1]), {} as Uint8Array]) expect(decodeInputs(bad)).toBeNull();

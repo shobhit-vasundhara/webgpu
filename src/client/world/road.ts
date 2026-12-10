@@ -54,6 +54,46 @@ export function buildRoad(track: Track, sky: Float32Array, o: RoadOptions): THRE
   return group;
 }
 
+/** Shortcut roads: narrower, unlined, and gravel or dirt unless paved. Drawn a touch under the main road so
+ *  that the main road wins wherever the two overlap at a junction. */
+export function buildPaths(track: Track, o: RoadOptions): THREE.Group {
+  const group = new THREE.Group(), city = track.def.theme === 'city';
+  for (const p of track.paths) {
+    const paved = p.def.surface === 'paved', hw = p.halfWidth;
+    const mat = pathMaterial(paved ? o.asphalt : o.shoulder, paved ? o.tint : o.shoulderTint, p.def.surface === 'dirt', hw, city);
+    // Where it still runs on the main road (the lead-in at each end), tuck it under the asphalt.
+    let hint = -1;
+    const sink = Array.from({ length: p.count }, (_, i) => {
+      const j = (hint = track.locate(p.px[i], p.pz[i], hint)), lat = Math.abs((p.px[i] - track.px[j]) * track.lx[j] + (p.pz[i] - track.pz[j]) * track.lz[j]);
+      return 0.5 * Math.min(1, Math.max(0, (track.wall[j] + 1 - lat) / 3));
+    });
+    for (const [a, b] of chunks([0, p.count - 1])) {
+      const g = sweep(p, a, b, (i) => { const w = p.wall[i] + 0.4, y = -0.04 - sink[i]; return [[w + 1.8, -0.95, w + 1.8], [w, y, w], [hw, y, hw], [0, y, 0], [-hw, y, -hw], [-w, y, -w], [-w - 1.8, -0.95, -w - 1.8]]; });
+      g.setAttribute('sky', new THREE.BufferAttribute(new Float32Array(g.getAttribute('position').count).fill(city ? 0.5 : 1), 1));
+      const m = new THREE.Mesh(g, mat); m.receiveShadow = true; m.matrixAutoUpdate = false; group.add(m);
+    }
+  }
+  return group;
+}
+
+function pathMaterial(set: PbrSet, tint: number, dirt: boolean, hw: number, city: boolean) {
+  const m = new THREE.MeshStandardNodeMaterial({ metalness: 0, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 4 });
+  const r: any = attribute('road', 'vec2'), sky: any = attribute('sky', 'float'), uvw = vec2(r.y, r.x).mul(0.3);
+  const patch = grain(positionWorld.xz.mul(0.3)).mul(0.5).add(0.5);
+  // Two packed wheel ruts down the middle, loose stuff piled at the edges.
+  const rut = smoothstep(0.9, 0.2, abs(abs(r.y).sub(hw * 0.38)));
+  const edge = smoothstep(hw - 1.2, hw + 0.6, abs(r.y));
+  const tone = dirt ? vec3(0.62, 0.48, 0.36) : vec3(1);
+  let c: any = texture(set.diff, uvw).rgb.mul(vec3(...new THREE.Color(tint).toArray())).mul(tone).mul(patch.mul(0.4).add(0.75));
+  c = c.mul(float(1).sub(rut.mul(0.22))).mul(float(1).add(edge.mul(0.12)));
+  m.colorNode = c;
+  m.roughnessNode = mix(float(0.92), float(0.8), rut);
+  if (!detail.lite) m.normalNode = normalMap(texture(set.nor, uvw));
+  m.aoNode = sky;
+  if (city) m.emissiveNode = c.mul(vec3(1.0, 0.8, 0.6)).mul(0.35);
+  return m;
+}
+
 const tunnelLight = (s: any, sky: any): any => {
   // Warm pools under ceiling lamps every 18 m.
   const d = abs(fract(s.div(18)).sub(0.5)).mul(18);

@@ -5,8 +5,9 @@ import { drift } from './drift';
 import { harbor } from './harbor';
 import { mountain } from './mountain';
 import { uptown } from './uptown';
+import { valley } from './valley';
 
-export const TRACKS: Record<string, TrackDef> = { [coastal.id]: coastal, [city.id]: city, [mountain.id]: mountain, [harbor.id]: harbor, [uptown.id]: uptown, [drift.id]: drift };
+export const TRACKS: Record<string, TrackDef> = { [coastal.id]: coastal, [city.id]: city, [mountain.id]: mountain, [harbor.id]: harbor, [uptown.id]: uptown, [drift.id]: drift, [valley.id]: valley };
 export const DEFAULT_TRACK = coastal.id;
 const cache = new Map<string, Track>();
 export function getTrack(id: string): Track {

@@ -6,7 +6,7 @@ import { Particles } from '../fx/particles';
 import { Skids } from '../fx/skids';
 import type { Assets } from '../render/assets';
 import type { Engine } from '../render/engine';
-import { buildWorld, type World } from '../world';
+import { buildWorld, reflected, type World } from '../world';
 import { ChaseCamera } from './camera';
 import type { Session } from './session';
 import type { Settings } from './settings';
@@ -24,6 +24,7 @@ export class RaceView {
     const v = new RaceView(engine, world, session, settings);
     session.sim.cars.forEach((c) => {
       const i = session.racers.findIndex((r) => r.id === c.id);
+      if (world.reflects) reflected(models[i].root);
       world.scene.add(models[i].root); v.views.push(new CarView(c, models[i]));
     });
     session.onTick = () => { for (const x of v.views) x.capture(); };
@@ -33,7 +34,7 @@ export class RaceView {
   private constructor(readonly engine: Engine, readonly world: World, readonly session: Session, private settings: Settings) {
     this.fx = new Particles(engine.quality.particles, world.look.night ? 0.28 : 0.85);
     world.scene.add(this.fx.group, this.skids.mesh);
-    if (world.look.night) { this.lamp = new SpotLight(0xdfeaff, 900, 95, 0.46, 0.75, 1.7); world.scene.add(this.lamp, this.lamp.target); }
+    if (world.look.night) { this.lamp = new SpotLight(0xdfeaff, 900, 95, 0.46, 0.75, 1.7); world.scene.add(this.lamp, this.lamp.target); if (world.reflects) reflected(this.lamp); }
     engine.renderer.toneMappingExposure = world.look.exposure;
   }
   get local() { return this.views.find((v) => v.car.id === this.session.localId)!; }

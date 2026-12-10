@@ -8,6 +8,7 @@ import type { World } from '../world';
 import type { CarModel } from './model';
 
 const OFFSET = new THREE.Vector3(0, -BODY.comHeight, -BODY.comZ);
+const LEFT = new THREE.Vector3(), W = new THREE.Vector3(); // per-frame scratch
 
 /** Binds one simulated car to its model: interpolates between ticks and turns telemetry into motion and effects. */
 export class CarView {
@@ -54,7 +55,7 @@ export class CarView {
     this.model.setState({ steer: this.steer, compression: this.comp, spin: this.spin, brake: this.brake, boost: this.boost, lights: 1, airborne: state.air });
     if (!near) return;
 
-    const left = new THREE.Vector3(1, 0, 0).applyQuaternion(this.rot), w = new THREE.Vector3();
+    const left = LEFT.set(1, 0, 0).applyQuaternion(this.rot), w = W;
     for (let i = 0; i < 4; i++) {
       const front = i < 2;
       w.set(this.model.wheels[i].x, 0, this.model.wheels[i].z).applyQuaternion(root.quaternion).add(root.position);

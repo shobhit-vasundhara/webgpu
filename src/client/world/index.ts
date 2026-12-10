@@ -12,7 +12,7 @@ import { buildCity } from './city';
 import { ItemsView } from './items';
 import { buildOcean } from './ocean';
 import { plantMesh, type PlantSpot } from './plants';
-import { buildRoad, skyVisibility } from './road';
+import { buildPaths, buildRoad, skyVisibility } from './road';
 import { boxUv, buildStructures, instances } from './structures';
 import { buildTerrain } from './terrain';
 
@@ -22,6 +22,7 @@ interface Look {
   ground: string; rock: string; low: string; groundTint: number; rockTint: number; lowLine: number; lowBlend: number;
   asphalt: string; asphaltTint: number; shoulder: string; shoulderTint: number; centreLine: number;
   trees: [name: string, share: number, min: number, max: number][]; bushes: [string, number, number][]; treeTint: number;
+  treeGap?: number;
 }
 export const LOOKS: Record<TrackTheme, Look> = {
   coast: {
@@ -48,7 +49,13 @@ export const LOOKS: Record<TrackTheme, Look> = {
   },
 };
 
-export interface World { scene: THREE.Scene; track: Track; hf: Heightfield; look: Look; sky: Float32Array; items: ItemsView; sun: THREE.DirectionalLight; update(camera: THREE.Camera): void; dispose(): void }
+/** Camera layer seen by the city's road reflection. Only what is tall enough to show in a wet street joins it:
+ *  sky, buildings, street furniture, cars and the lights. The road, terrain and effects stay out, which roughly
+ *  halves the cost of the mirrored pass (it was a second full scene render). */
+export const REFLECT_LAYER = 3;
+export const reflected = (o: THREE.Object3D) => o.traverse((x) => { if ((x as THREE.Mesh).isMesh || (x as THREE.Light).isLight) x.layers.enable(REFLECT_LAYER); });
+
+export interface World { reflects: boolean; scene: THREE.Scene; track: Track; hf: Heightfield; look: Look; sky: Float32Array; items: ItemsView; sun: THREE.DirectionalLight; update(camera: THREE.Camera): void; dispose(): void }
 
 const breathe = () => new Promise<void>((r) => setTimeout(r));
 
@@ -88,17 +95,23 @@ export async function buildWorld(track: Track, renderer: THREE.WebGPURenderer, a
     // One mirrored render of the street; ripples and distance soften it in the road shader.
     reflection = reflector({ resolutionScale: q.reflections, bounces: false, generateMipmaps: true });
     reflection.target.rotateX(-Math.PI / 2); scene.add(reflection.target);
+    const base = reflection.reflector, mirror = base.getVirtualCamera.bind(base);
+    base.getVirtualCamera = (camera: THREE.Camera) => { const v = mirror(camera); v.layers.set(REFLECT_LAYER); return v; };
+    reflected(sky.mesh); reflected(sun);
   }
-  scene.add(buildRoad(track, vis, { reflection, asphalt, shoulder, tint: look.asphaltTint, shoulderTint: look.shoulderTint, centreLine: look.centreLine }));
+  const roadLook = { reflection, asphalt, shoulder, tint: look.asphaltTint, shoulderTint: look.shoulderTint, centreLine: look.centreLine };
+  scene.add(buildRoad(track, vis, roadLook));
+  if (track.paths.length) scene.add(buildPaths(track, roadLook));
   const items = new ItemsView(track, look.night); scene.add(items.group);
-  scene.add(buildStructures(track, vis, hf, concrete, look.night));
+  const structures = buildStructures(track, vis, hf, concrete, look.night); scene.add(structures);
   await breathe();
-  if (track.def.theme === 'city') scene.add(buildCity(track, hf));
+  if (reflection) reflected(structures);
+  if (track.def.theme === 'city') { const city = buildCity(track, hf); if (reflection) reflected(city); scene.add(city); }
   if (track.def.theme === 'coast') { scene.add(buildOcean(hf, dir, new THREE.Color(look.sun))); scene.add(islands(rock)); }
   if (look.trees.length) await scatter(scene, track, hf, look, assets, q);
 
   return {
-    scene, track, hf, look, sky: vis, items, sun,
+    reflects: !!reflection, scene, track, hf, look, sky: vis, items, sun,
     update(camera) {
       if (csm) return;
       // Single map: follow the camera on a texel grid to avoid shimmer.
@@ -136,7 +149,7 @@ async function scatter(scene: THREE.Scene, track: Track, hf: Heightfield, look: 
     if (open && (rd < 14 || pick > 0.35)) continue;
     if (sl < 0.62) { if (pick < 0.12) rocks.push(rockAt(x, y, z, 0.5 + size * 2, r)); continue; }
     if (!coast && y > 215 + size * 40) continue; // tree line
-    const tree = !open && rd > track.wall[i] + 5 && pick > (rd < 40 ? 0.62 : 0.3);
+    const gap = look.treeGap ?? 5, tree = !open && rd > track.wall[i] + gap && pick > (rd < gap + 35 ? 0.62 : 0.3);
     if (tree) {
       let u = r(); const t = look.trees.find(([, s]) => (u -= s) <= 0) ?? look.trees[0];
       put(t[0], { x, y: y - 0.25, z, scale: t[2] + (t[3] - t[2]) * size, seed });

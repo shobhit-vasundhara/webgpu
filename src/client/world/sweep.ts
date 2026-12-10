@@ -1,12 +1,15 @@
 import * as THREE from 'three/webgpu';
 import type { Track } from '../../shared/track';
 
+/** Anything laid out like the road: the main loop or a shortcut. */
+export type Strip = Pick<Track, 'count' | 'step' | 'px' | 'py' | 'pz' | 'tx' | 'ty' | 'tz' | 'lx' | 'lz' | 'bank'>;
+
 /** Lateral offset (+ left), height above the road plane, texture coordinate across. */
 export type ProfilePoint = [lat: number, up: number, v: number];
 export interface SweepOptions { smooth?: boolean; every?: number; vertical?: boolean }
 
 /** Extrudes a cross-section along the road between two samples. Attributes: uv = (across, metres along), road = (metres along, lateral). */
-export function sweep(track: Track, from: number, to: number, profile: (i: number) => ProfilePoint[], o: SweepOptions = {}) {
+export function sweep(track: Strip, from: number, to: number, profile: (i: number) => ProfilePoint[], o: SweepOptions = {}) {
   const n = track.count, every = o.every ?? 1, pos: number[] = [], uv: number[] = [], road: number[] = [], idx: number[] = [], nor: number[] = [];
   const rings: number[] = [];
   for (let k = from; k < to; k += every) rings.push(k);

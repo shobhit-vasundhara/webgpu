@@ -24,11 +24,18 @@ export class Hud {
   private pos = h('b'); private of = h('span'); private lap = h('b'); private lapOf = h('span'); private time = h('div.time'); private best = h('div.sub'); private speed = h('b'); private gear = h('i'); private revs = h('div.revs', {}, Array.from({ length: REV }, () => h('i')));
   private nitro = h('i'); private nitroBox = h('div.nitro', {}, this.nitro); private gates = h('i'); private count = h('div.count'); private msg = h('div.msg'); private net = h('div.net'); private board = h('ol.board'); private drift = h('div.drift');
   private goal: Goal; private brief = h('div.brief'); private pops = h('div.pops'); private turn = h('div.turn'); private goalEl = h('div.goal'); private score = h('b', {}, '0');
+  private cuts: Element[] = [];
   private lastCount = 99; private lapNo = 0; private lapStart = 0; private lapBest = 0; private wrong = 0; private flash = 0; private boardAt = 0;
 
   constructor(private view: RaceView, private settings: Settings, private style: Style, goal: Goal, onPause: () => void) {
     const { session } = view, t = session.sim.track, sim0 = session.sim; this.map = outline(t.px, t.pz);
     const s = svg('svg', { viewBox: '-6 -6 112 112', class: 'map' }, svg('path', { d: this.map.path, class: 'road' }), svg('path', { d: this.map.path, class: 'line' }));
+    // Shortcuts stay off the map until this player has driven them.
+    const found = settings.found[t.def.id] ?? [];
+    this.cuts = t.paths.map((p, k) => {
+      let d = ''; for (let i = 0; i < p.count; i += 3) { const [x, y] = this.map.at(p.px[i], p.pz[i]); d += `${i ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`; }
+      const e = svg('path', { d, class: 'cut' }); if (!found.includes(k)) e.setAttribute('display', 'none'); s.append(e); return e;
+    });
     for (const it of t.items) if (it.kind !== 'nitro') { const q = t.pose(it.s).pos, [x, y] = this.map.at(q.x, q.z); s.append(svg('circle', { cx: x, cy: y, r: 2, class: it.kind })); }
     // Every driver in their own paint colour; people also get their name.
     for (const r of [...session.racers].sort((a) => (a.id === session.localId ? 1 : -1))) {
@@ -42,6 +49,8 @@ export class Hud {
       h('div.bl', {}, s as unknown as HTMLElement), h('div.br', {}, h('div.dial', {}, this.gear, this.speed, h('span', {}, settings.units === 'kmh' ? 'km/h' : 'mph')), this.revs, h('div.nrow', {}, h('label', {}, 'Nitro'), this.nitroBox)),
       this.count, this.drift, this.msg, this.brief, this.pops, this.turn, this.goalEl, h('div.score', {}, this.score, h('span', {}, 'style')), h('button.pause', { onclick: onPause, ariaLabel: 'Pause', tabIndex: -1 }, h('i'), h('i')));
   }
+  /** Shows a shortcut on the map. */
+  reveal(path: number) { this.cuts[path]?.removeAttribute('display'); }
   private set(n: Node, v: string) { if (this.cache.get(n) !== v) { this.cache.set(n, v); n.textContent = v; } }
 
   update(dt: number, ping: number, connected: boolean) {

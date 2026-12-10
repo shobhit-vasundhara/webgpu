@@ -4,9 +4,10 @@ import { CHECKPOINTS, DT, GRAVITY } from './constants';
 import { F_RECOVER, NEUTRAL, type DriverInput } from './input';
 import { CANISTER, SURGE_TIME } from './items';
 import { clamp01, rotate, vec } from './math';
-import type { Track } from './track';
+import { newSurface, type Track } from './track';
 import { inertia, newTelemetry, newVehicleState, stepVehicle, type Telemetry, type VehicleState } from './vehicle';
 
+const here = newSurface();
 const COAST: DriverInput = Object.freeze({ throttle: 0, brake: 0.25, steer: 0, flags: 0 });
 let ready: Promise<void> | undefined;
 export const initPhysics = () => (ready ??= RAPIER.init());
@@ -26,10 +27,12 @@ export class SimCar {
   input: DriverInput = NEUTRAL;
   spec: TunedSpec;
   active = true;
+  /** Last launch or clean-shift reward and the tick it happened on, for callouts. Not simulation state. */
+  bonus = { kind: 0, tick: -1 };
   constructor(readonly id: number, readonly body: RAPIER.RigidBody, specId: string, up: Upgrades) { this.spec = tune(getCar(specId), up); }
 }
 /** Full per-car state as a flat array, used by snapshots and rollback. */
-export const STATE_FLOATS = 30;
+export const STATE_FLOATS = 31;
 
 /** House rules a room host can change. Client and server must build the race with the same ones. */
 export interface Rules {
@@ -104,6 +107,7 @@ export class RaceSim {
       if (c.input.flags & F_RECOVER && !pr.cooldown && !locked) this.recover(c);
       const input = this.autoStop && pr.finish ? COAST : c.input;
       stepVehicle(c.body, c.state, c.spec, input, this.track, c.tel, locked);
+      if (c.tel.bonus) c.bonus = { kind: c.tel.bonus, tick: this.tick };
     }
     this.world.step();
     this.tick++;
@@ -128,10 +132,16 @@ export class RaceSim {
 
   private advance(c: SimCar, locked: boolean) {
     const { track } = this, pr = c.progress, p = c.body.translation();
-    const i = track.locate(p.x, p.z, c.state.hint);
+    let i: number, s: number;
+    if (c.tel.road >= 0) {
+      // On a shortcut: progress runs along it from one junction to the other, so gates pass in order.
+      track.surface(p.x, p.z, c.state.hint, here); i = here.index; s = here.s;
+    } else {
+      i = track.locate(p.x, p.z, c.state.hint);
+      const along = (p.x - track.px[i]) * track.tx[i] + (p.z - track.pz[i]) * track.tz[i];
+      s = (i * track.step + along + track.length) % track.length;
+    }
     c.state.hint = i;
-    const along = (p.x - track.px[i]) * track.tx[i] + (p.z - track.pz[i]) * track.tz[i];
-    const s = (i * track.step + along + track.length) % track.length;
     // Gates are sequential: a lap only counts after every checkpoint was passed in order.
     const gate = (pr.next / CHECKPOINTS) * track.length;
     let past = s - gate;
@@ -146,7 +156,8 @@ export class RaceSim {
     pr.s = s;
     if (!locked && this.rules.items) this.useItems(c, s);
     const up = rotate(c.body.rotation(), vec(0, 1, 0));
-    const lost = Math.abs(c.tel.lateral) > track.wall[i] + 4 || p.y < track.py[i] - 6 || !Number.isFinite(p.x);
+    const lost = c.tel.road >= 0 ? here.road < 0 && Math.abs(here.lateral) > here.wall + 4 || p.y < here.height - 6 || !Number.isFinite(p.x)
+      : Math.abs(c.tel.lateral) > track.wall[i] + 4 || p.y < track.py[i] - 6 || !Number.isFinite(p.x);
     pr.stuck = up.y < 0.35 ? pr.stuck + DT : 0;
     if (lost || pr.stuck > 1.6) this.recover(c);
   }
@@ -186,7 +197,7 @@ export class RaceSim {
     const p = c.body.translation(), q = c.body.rotation(), v = c.body.linvel(), w = c.body.angvel(), s = c.state, g = c.progress;
     out.set([p.x, p.y, p.z, q.x, q.y, q.z, q.w, v.x, v.y, v.z, w.x, w.y, w.z,
       s.steer, s.gear, s.shift, s.rpm, s.nitro, s.boosting, s.drift, s.slide, s.air, s.draft,
-      g.lap, g.next, g.finish, g.stuck, g.cooldown, s.surge, s.item], o);
+      g.lap, g.next, g.finish, g.stuck, g.cooldown, s.surge, s.item, s.launch], o);
   }
   load(c: SimCar, a: ArrayLike<number>, o = 0) {
     const ql = Math.hypot(a[o + 3], a[o + 4], a[o + 5], a[o + 6]) || 1;
@@ -196,7 +207,7 @@ export class RaceSim {
     c.body.setAngvel(vec(a[o + 10], a[o + 11], a[o + 12]), true);
     Object.assign(c.state, {
       steer: a[o + 13], gear: a[o + 14], shift: a[o + 15], rpm: a[o + 16], nitro: a[o + 17], boosting: a[o + 18],
-      drift: a[o + 19], slide: a[o + 20], air: a[o + 21], draft: a[o + 22], surge: a[o + 28], item: a[o + 29],
+      drift: a[o + 19], slide: a[o + 20], air: a[o + 21], draft: a[o + 22], surge: a[o + 28], item: a[o + 29], launch: a[o + 30],
     });
     Object.assign(c.progress, { lap: a[o + 23], next: a[o + 24], finish: a[o + 25], stuck: a[o + 26], cooldown: a[o + 27] });
   }

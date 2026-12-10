@@ -11,4 +11,6 @@ export const mountain: TrackDef = {
     [-375, 28, -640], [-200, 22, -690], [0, 18, -610], [130, 15, -490], [300, 13, -480], [460, 12, -590], [585, 12, -500],
   ],
   sections: [{ from: 0.2, to: 0.245, kind: 'bridge' }, { from: 0.515, to: 0.565, kind: 'tunnel' }],
+  // Hidden: a farm track runs straight past the outside of the northern kink.
+  shortcuts: [{ from: 0.71, to: 0.78, via: [[0.745, -90]], halfWidth: 4.2, surface: 'dirt' }],
 };

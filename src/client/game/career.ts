@@ -15,8 +15,12 @@ export const EVENTS: CareerEvent[] = [
   { id: 'summit', name: 'Summit Run', track: 'mountain', mode: 'race', laps: 1, rivals: 5, difficulty: 0.6, goals: [3, 2, 1] },
   { id: 'switchback', name: 'Switchback Style', track: 'mountain', mode: 'drift', laps: 1, rivals: 0, difficulty: 0, goals: [900, 2000, 3500] },
   { id: 'tide', name: 'Race the Tide', track: 'coastal', mode: 'time', laps: 1, rivals: 0, difficulty: 0, goals: [95, 87, 81] },
+  { id: 'quays', name: 'Quayside Dash', track: 'harbor', mode: 'race', laps: 2, rivals: 5, difficulty: 0.7, goals: [3, 2, 1] },
+  { id: 'ridge', name: 'Ridge Line', track: 'drift', mode: 'drift', laps: 1, rivals: 0, difficulty: 0, goals: [700, 1600, 2800] },
+  { id: 'hotlap', name: 'Rossa Hot Lap', track: 'valley', mode: 'time', laps: 1, rivals: 0, difficulty: 0, goals: [97, 88, 80] },
   { id: 'grid', name: 'Full Grid', track: 'city', mode: 'race', laps: 2, rivals: 7, difficulty: 0.85, goals: [3, 2, 1] },
   { id: 'crown', name: 'Falken Crown', track: 'mountain', mode: 'race', laps: 2, rivals: 7, difficulty: 1.05, goals: [3, 2, 1] },
+  { id: 'gp', name: 'Rossa Grand Prix', track: 'valley', mode: 'race', laps: 3, rivals: 7, difficulty: 1.1, goals: [3, 2, 1] },
 ];
 /** Stars needed before a car can be driven in solo events. Friends' rooms always offer every car. */
 export const CAR_STARS: Record<string, number> = { m4: 0, vantara: 0, p911: 2, kestrel: 4, p930: 7, ronin: 10, r35: 12 };

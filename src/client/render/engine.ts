@@ -168,12 +168,18 @@ export class Engine {
     return String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER)).toLowerCase();
   }
 
+  /** Integrated graphics by name: Intel UHD/Iris, AMD "Radeon Graphics" APUs. Not Intel Arc or discrete Radeons. */
+  static integrated(g: string) { return (/intel/.test(g) && !/\barc\b/.test(g)) || /radeon\(tm\) graphics|radeon graphics|vega \d+ graphics|radeon \d{3}m\b/.test(g); }
+  /** Software rendering: the browser has no GPU access at all (hardware acceleration off, or a blocklisted driver). */
+  get software() { return /swiftshader|llvmpipe|basic render|software/.test(this.gpu); }
   /** Starting tier from the hardware name. A measurement then corrects it downward. */
   guess(): QualityName {
     const g = this.gpu, gpu = this.backend === 'WebGPU';
     if (/swiftshader|llvmpipe|basic render|software/.test(g)) return 'lite';
     if (/intel/.test(g)) return /\barc\b|xe-hpg|xe-2|xe-3/.test(g) ? 'medium' : /iris.*xe|gen-12/.test(g) && navigator.hardwareConcurrency > 4 ? 'low' : 'lite';
     if (/mali|adreno|qualcomm|powervr|img-/.test(g) || navigator.hardwareConcurrency <= 4) return 'low';
+    // AMD integrated graphics (Ryzen APUs) share memory bandwidth with the CPU, like Intel's.
+    if (Engine.integrated(g) && /amd|radeon|ati/.test(g)) return 'low';
     if (matchMedia('(pointer:coarse)').matches) return 'medium';
     return gpu && /apple|nvidia|geforce|amd|radeon/.test(g) ? 'high' : 'medium';
   }
@@ -192,16 +198,17 @@ export class Engine {
 
   /** Lowers resolution within a second of frames running late, and raises it again after a long calm stretch.
    *  Returns true once when even the lowest resolution stays slow, so a lighter tier is needed. */
-  adapt(frameMs: number): boolean {
+  adapt(frameMs: number, budget = 1000 / 60): boolean {
     if (!this.auto || frameMs > 1000) return false; // longer gaps are hidden tabs, not slow frames
     this.ema += (Math.min(frameMs, 250) - this.ema) * Math.min(0.3, frameMs / 250);
-    this.slow = this.ema > 19 ? this.slow + frameMs : 0;
-    this.fast = this.ema < 17.2 ? this.fast + frameMs : 0;
+    this.slow = this.ema > budget * 1.14 ? this.slow + frameMs : 0;
+    this.fast = this.ema < budget * 1.03 ? this.fast + frameMs : 0;
     const before = this.scale, least = this.quality.minScale;
-    if (this.slow > 700) { this.scale = Math.max(least, this.scale * Math.min(0.92, Math.max(0.7, Math.sqrt(16.7 / this.ema)))); this.slow = 0; }
+    // Resizing reallocates every render target, so steps are coarse and never more often than ~1 s.
+    if (this.slow > 900) { this.scale = Math.max(least, this.scale * Math.min(0.9, Math.max(0.7, Math.sqrt(budget / this.ema)))); this.slow = 0; }
     if (this.fast > 15000 && this.scale < 1) { this.scale = Math.min(1, this.scale * 1.06); this.fast = 0; }
     if (this.scale !== before) this.resize();
-    this.floor = this.scale <= least && this.ema > 23 ? this.floor + frameMs : 0;
+    this.floor = this.scale <= least && this.ema > budget * 1.38 ? this.floor + frameMs : 0;
     if (this.floor < 4000) return false;
     this.floor = -1e9; return true;
   }

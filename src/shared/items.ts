@@ -16,7 +16,7 @@ export function buildItems(t: Track): Item[] {
   const spots: [number, number][] = [];
   for (let s = 260; s < L - 330; s += 12) if (open(s - 20, s + 160)) spots.push([bend(s - 45, s + 135), s]);
   const ramps: number[] = [];
-  for (const [b, s] of spots.sort((a, c) => a[0] - c[0])) if (b < 0.0052 && ramps.length < 5 && ramps.every((r) => Math.abs(r - s) > L / 7)) ramps.push(s);
+  for (const [b, s] of spots.sort((a, c) => a[0] - c[0])) if (b < 0.0052 && ramps.length < (t.def.ramps ?? 5) && ramps.every((r) => Math.abs(r - s) > L / 7)) ramps.push(s);
   let group = 0, flip = 1;
   for (const s of ramps) { out.push({ kind: 'ramp', s, lat: (flip *= -1) * (hw - RAMP.half - 1), group: group++ }); out.push({ kind: 'nitro', s: s + 46, lat: flip * (hw - RAMP.half - 1), group: group++ }); }
   // Pads reward a clean straight; apex canisters reward a tight, committed line through the bend. A

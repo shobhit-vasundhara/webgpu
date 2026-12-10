@@ -21,8 +21,10 @@ export function buildStructures(track: Track, sky: Float32Array, hf: Heightfield
   steel.roughnessNode = grain(positionWorld.mul(1.7)).mul(0.14).add(0.45);
   const conc = concreteMaterial(concrete, false, track.def.theme === 'city' ? 0.22 : 0), kind = (i: number) => track.kindAt(i / n);
 
+  const gap = (i: number, side: number) => (side > 0 ? track.gapL : track.gapR)[((i % n) + n) % n] === 1;
   const barrier = (i: number, side: number): Kind => {
     const k = kind(i);
+    if (gap(i, side)) return 'none';
     if (k === 'bridge') return 'parapet';
     if (k === 'tunnel') return 'none';
     if (track.def.theme === 'city') return 'jersey';
@@ -49,6 +51,39 @@ export function buildStructures(track: Track, sky: Float32Array, hf: Heightfield
       posts.push(M);
     }
   }
+  // Shortcuts are fenced like the road, except where they run into it.
+  const city = track.def.theme === 'city', fence: THREE.BufferGeometry[] = [];
+  for (const p of track.paths) for (const side of [1, -1]) {
+    let hint = Math.round(p.sFrom / track.step);
+    const open = (i: number) => {
+      const lat = side * p.wall[i], x = p.px[i] + p.lx[i] * lat, z = p.pz[i] + p.lz[i] * lat;
+      const j = (hint = track.locate(x, z, hint)), off = Math.abs((x - track.px[j]) * track.lx[j] + (z - track.pz[j]) * track.lz[j]);
+      return off > track.wall[j] + 1.5;
+    };
+    const keep = Array.from({ length: p.count }, (_, i) => open(i));
+    for (let i = 0; i < p.count - 1; ) {
+      if (!keep[i]) { i++; continue; }
+      let e = i; while (e < p.count - 1 && keep[e + 1]) e++;
+      if (e > i) for (const [a, b] of chunks([i, e])) {
+        const prof = (k: number): ProfilePoint[] => {
+          const w = p.wall[k], q: ProfilePoint[] = city
+            ? [[w + 0.5, -0.3, 0], [w + 0.34, 0.9, 1.2], [w + 0.12, 0.9, 1.45], [w + 0.05, 0.36, 2], [w - 0.14, 0.12, 2.3], [w - 0.14, -0.1, 2.5]]
+            : [[w + 0.06, 0.86, 0], [w, 0.84, 0.05], [w - 0.07, 0.77, 0.1], [w - 0.07, 0.72, 0.15], [w + 0.01, 0.66, 0.2], [w + 0.01, 0.62, 0.25], [w - 0.07, 0.56, 0.3], [w - 0.07, 0.51, 0.35], [w, 0.44, 0.4], [w + 0.06, 0.42, 0.45]];
+          return side > 0 ? q : q.map(([x, y, v]) => [-x, y, v] as ProfilePoint).reverse();
+        };
+        const geo = sweep(p, a, b, prof, { smooth: !city });
+        geo.setAttribute('sky', new THREE.BufferAttribute(new Float32Array(geo.getAttribute('position').count).fill(1), 1));
+        fence.push(geo);
+        if (!city) for (let k = a; k < b; k += 1) {
+          const lat = side * (p.wall[k] + 0.12);
+          posts.push(new THREE.Matrix4().makeRotationY(Math.atan2(p.tx[k], p.tz[k])).setPosition(p.px[k] + p.lx[k] * lat, p.py[k] + 0.3, p.pz[k] + p.lz[k] * lat));
+        }
+      }
+      i = e + 1;
+    }
+  }
+  for (const f of fence) add(f, city ? conc : steel);
+
   const postGeo = new THREE.BoxGeometry(0.09, 1.05, 0.13);
   postGeo.setAttribute('sky', new THREE.BufferAttribute(new Float32Array(postGeo.getAttribute('position').count).fill(1), 1));
   g.add(instances(postGeo, steel, posts));
@@ -173,7 +208,9 @@ function chevrons(track: Track) {
   for (let i = 0; i < track.count; i += 5) {
     const c = track.curvature[i];
     if (Math.abs(c) < 0.0068 || track.kindAt(i / track.count) === 'tunnel') continue;
-    const side = -Math.sign(c), lat = side * (track.wall[i] + 0.75), yaw = Math.atan2(track.tx[i], track.tz[i]);
+    const side = -Math.sign(c);
+    if ((side > 0 ? track.gapL : track.gapR)[i]) continue;
+    const lat = side * (track.wall[i] + 0.75), yaw = Math.atan2(track.tx[i], track.tz[i]);
     const x = track.px[i] + track.lx[i] * lat, y = track.py[i] + track.bank[i] * lat, z = track.pz[i] + track.lz[i] * lat;
     // Plane +X maps to the driver's right when facing them, so mirror for left-hand bends.
     const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, yaw + Math.PI + side * 0.35, 0));
@@ -195,6 +232,7 @@ function streetLamps(track: Track, night: boolean) {
     if (track.kindAt(i / track.count) === 'tunnel') continue;
     if (track.def.theme === 'mountain' && k % 3) continue;
     const side = track.def.theme === 'city' && k % 2 ? -1 : 1, lat = side * (track.wall[i] + 0.8);
+    if ((side > 0 ? track.gapL : track.gapR)[i]) continue;
     list.push(new THREE.Matrix4().makeRotationY(Math.atan2(track.tx[i], track.tz[i]) + (side > 0 ? 0 : Math.PI))
       .setPosition(track.px[i] + track.lx[i] * lat, track.py[i] + track.bank[i] * lat, track.pz[i] + track.lz[i] * lat));
   }

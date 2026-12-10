@@ -81,6 +81,7 @@ export class App {
     if (resumed) this.enterRoom(resumed); else if (code) this.go('online', code.toUpperCase().slice(0, 5)); else this.go(this.settings.onboarded ? 'menu' : 'welcome');
     if (/^(localhost|127\.)/.test(location.hostname)) void fetch('/health').then((r) => r.json()).then((j) => { this.lan = j.lan ?? []; }).catch(() => undefined);
     this.hideLoading(); this.last = performance.now(); this.engine.renderer.setAnimationLoop(() => this.frame()); void this.fetchCars();
+    this.hardwareTip(windows);
   }
 
   /** Loads the other cars quietly in the menus, so the garage switches at once. */
@@ -89,6 +90,15 @@ export class App {
       while (this.race) await new Promise((r) => setTimeout(r, 1000));
       await this.assets.model(`/assets/car/${model === 'concept' ? '' : `${model}/`}lod${lod}.glb`).catch(() => undefined);
     }
+  }
+  /** One-time advice when the browser renders on weak or no graphics hardware, the commonest cause of lag on Windows laptops. */
+  private hardwareTip(windows: boolean) {
+    const key = 'apex-horizon:gpu-tip', g = this.engine.gpu; if (localStorage.getItem(key) === g) return;
+    const msg = this.engine.software ? 'Your browser is drawing without the graphics card. Turn on hardware acceleration in the browser settings and restart it.'
+      : windows && Engine.integrated(g) ? 'Running on integrated graphics. If this laptop has a gaming GPU, set your browser to High performance in Windows Settings > Display > Graphics.' : '';
+    if (!msg) return;
+    try { localStorage.setItem(key, g); } catch { /* private mode */ }
+    setTimeout(() => this.toast(msg, true), 1500);
   }
   private get gpuKey() { return `${this.engine.backend} ${this.engine.gpu}`; }
   /** First visit on this hardware: time real frames and step down before the first race, not during it. */
@@ -132,7 +142,7 @@ export class App {
     (this.loading.querySelector('i') as HTMLElement).style.transform = `scaleX(${f})`;
   }
   private hideLoading() { this.loading.classList.remove('on'); }
-  private toast(t: string) { this.toastEl.textContent = t; this.toastEl.classList.remove('on'); void this.toastEl.offsetWidth; this.toastEl.classList.add('on'); }
+  private toast(t: string, long = false) { this.toastEl.textContent = t; this.toastEl.style.animationDuration = long ? '9s' : ''; this.toastEl.classList.remove('on'); void this.toastEl.offsetWidth; this.toastEl.classList.add('on'); }
 
   /** Serialised, so two quick track changes cannot build two worlds at once. */
   private openWorld(id: string) { const job = this.busy.then(() => this.loadWorld(id)); this.busy = job.catch(() => undefined); return job; }
@@ -197,6 +207,11 @@ export class App {
     const hud = new Hud(view, this.settings, style, goal, () => this.setPaused(true)), coach = this.settings.onboarded && this.settings.races ? undefined : new Coach(this.settings, this.input.padName ? 'pad' : matchMedia('(pointer:coarse)').matches ? 'touch' : 'keys', () => undefined);
     if (coach) hud.el.append(coach.el); if (matchMedia('(pointer:coarse)').matches) hud.el.append(touchPad(this.input)); this.world!.items.reset(); this.world!.items.setPickups(session.sim.rules.items);
     style.onEvent = (t, p, k) => hud.pop(t, p, k); style.onItem = (k, g) => { this.audio.pickup(k === 'pad'); this.world?.items.take(g); };
+    style.onShortcut = (k) => {
+      const id = session.sim.track.def.id, list = (this.settings.found[id] ??= []);
+      if (list.includes(k)) return;
+      list.push(k); saveSettings(this.settings); hud.reveal(k); hud.pop('Shortcut found', 0, 'item');
+    };
     hud.onBeep = (go) => this.audio.beep(go); hud.onLap = () => this.audio.lap();
     view.update(1 / 60, false); await this.engine.warm(this.world!.scene);
     this.race = { session, view, hud, done: false, top: 0, drift: 0, hits: 0, hitAt: 0, style, coach, event, credits: 0 }; this.paused = false; this.input.enabled = true; this.last = performance.now();
@@ -287,13 +302,38 @@ export class App {
   leaveRoom() { void this.lobby.leave(); this.lobbyScreen = undefined; history.replaceState(null, '', location.pathname); void this.toMenu('menu'); }
 
   // --- Frame ---------------------------------------------------------------
+  /** Display refresh interval, as the median of recent animation-frame gaps; frames skipped by the cap still count. */
+  private vsync = 1000 / 60; private gaps: number[] = []; private rawLast = 0; private waited = 0;
+  /** True when this animation frame should be skipped to honour the frame-rate cap. Skips whole display
+   *  refreshes, so a 60 cap on a 144 Hz screen renders every second refresh (72) instead of an uneven 2-3-2-3. */
+  private capped(): boolean {
+    const t = performance.now(), gap = t - this.rawLast; this.rawLast = t;
+    if (gap > 2 && gap < 60) { this.gaps.push(gap); if (this.gaps.length > 48) this.gaps.shift(); if (this.gaps.length % 12 === 0) { const g = [...this.gaps].sort((a, b) => a - b); this.vsync = g[g.length >> 1]; } }
+    const cap = this.settings.fpsCap; if (!cap) return false;
+    const every = Math.max(1, Math.floor(1000 / this.vsync / cap + 0.25));
+    if (++this.waited < every) return true;
+    this.waited = 0; return false;
+  }
+  /** Gamepad vibration from what the car is doing. Runs before the view clears the frame's impacts. */
+  private lastGear = 1;
+  private feel(car: Race['view']['local']['car']) {
+    const { tel, state: st } = car, i = this.input;
+    if (tel.impact > 0.1) i.rumble(Math.min(1, 0.25 + tel.impact * 1.2), 0.7, 160 + tel.impact * 200);
+    else if (tel.scrape) i.rumble(0.2, 0.45, 90);
+    else if (tel.rough > 0.15) i.rumble(0.12 + tel.rough * 0.3, 0.1, 90);
+    else if (st.drift && st.slide > 0.4) i.rumble(0.05, 0.12 + 0.2 * Math.min(1, Math.abs(tel.slipAngle) * 2), 90);
+    else if (st.boosting || st.surge > 0) i.rumble(0.18, 0.22, 90);
+    if (st.gear !== this.lastGear) { if (st.gear > this.lastGear && this.lastGear > 0) i.rumble(0.35, 0.1, 70); this.lastGear = st.gear; }
+  }
   private frame() {
+    if (this.capped()) return;
     const now = performance.now(), ms = now - this.last; this.last = now; const dt = Math.min(ms / 1000, 0.1), r = this.race; this.input.poll();
     if (r) {
       const stop = this.paused && !r.session.online;
       if (!stop) {
         r.session.update(dt, () => assist(this.settings.assist, this.input.sample(), r.view.local.car, r.session.sim.track));
         if (r.view.local.car.tel.impact > 0.12 && now - r.hitAt > 600) { r.hits++; r.hitAt = now; }
+        this.feel(r.view.local.car);
         const me = r.view.local, i = Math.max(0, me.car.state.hint), tick = me.car;
         if (!tick.progress.finish) { r.top = Math.max(r.top, tick.tel.speed); if (tick.state.drift) r.drift += dt; }
         this.audio.update(me, this.engine.camera, this.world!.sky[i], dt, false); r.style.update(dt); this.world!.items.update(dt); r.coach?.update(dt, me.car, r.session.sim.tick > r.session.sim.startTick); r.view.update(dt, this.input.lookBack); r.hud.update(dt, this.lobby.rtt, this.connected);
@@ -302,7 +342,9 @@ export class App {
     } else this.stage?.update(dt);
     if (this.world) this.engine.render(this.world.scene);
     this.perf.frame(ms, performance.now() - now, r?.session, this.lobby.rtt);
-    if (r && !this.paused && this.engine.adapt(ms) && this.settings.quality === 'auto') {
+    // Resolution defends 60 fps at most: past that, a higher cap is best effort and never costs sharpness.
+    const target = this.settings.fpsCap ? Math.max(1000 / 60, this.vsync * Math.max(1, Math.floor(1000 / this.vsync / this.settings.fpsCap + 0.25))) : 1000 / 60;
+    if (r && !this.paused && this.engine.adapt(ms, target) && this.settings.quality === 'auto') {
       // Switching now would recompile every shader mid-corner, so the lighter tier waits for the next race.
       const order = Object.keys(QUALITY) as QualityName[], n = order.indexOf(this.engine.quality.name);
       if (n > 0) { this.settings.tier = { gpu: this.gpuKey, name: order[n - 1] }; this.save(); this.toast('Graphics will be lighter from the next race'); }
