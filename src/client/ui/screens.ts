@@ -15,6 +15,13 @@ const segmented = <T extends string | number>(items: [T, string][], value: T, se
 
 const starRow = (n: number) => h('span.stars', { ariaLabel: `${n} of 3 stars` }, [0, 1, 2].map((i) => h(i < n ? 'i.on' : 'i', {}, '★')));
 
+/** Automatic by default; manual hands the shifts to the driver. Read live, so it can change mid-race from the pause menu. */
+export function gearbox(app: App) {
+  const s = app.settings, keys = (a: 'shiftUp' | 'shiftDown') => s.keys[a].map(keyName).join('/');
+  return [h('div.row', {}, 'Gearbox', segmented([['auto', 'Automatic'], ['manual', 'Manual']], s.gearbox, (v) => { s.gearbox = v; app.save(); })),
+    h('p.hint', {}, `Manual: ${keys('shiftUp')} shifts up, ${keys('shiftDown')} down (pad: RB / LB). Shift as the rev bar flashes for a clean, quicker change.`)];
+}
+
 export function menu(app: App) {
   const next = nextEvent(app.settings);
   const item = (label: string, note: string, go: () => void, cls = '') => h('button.item' + cls, { onclick: go }, h('b', {}, label), h('span', {}, note));
@@ -33,7 +40,8 @@ export function solo(app: App) {
       // A drift run is a free-form practice session, not a race: rivals and difficulty are meaningless here.
       drift ? h('p.hint', {}, 'Chain slides for style points, no rivals, no finish line.')
         : [h('div.row', {}, 'Rivals', segmented([[0, 'None'], [3, '3'], [5, '5'], [7, '7']], app.rivals, (v) => { app.rivals = v; })),
-          h('div.row', {}, 'Difficulty', segmented([[0.35, 'Relaxed'], [0.75, 'Skilled'], [1.05, 'Expert']], app.difficulty, (v) => { app.difficulty = v; }))]),
+          h('div.row', {}, 'Difficulty', segmented([[0.35, 'Relaxed'], [0.75, 'Skilled'], [1.05, 'Expert']], app.difficulty, (v) => { app.difficulty = v; }))],
+      ...gearbox(app)),
       h('div.solo-foot', {}, h('button.primary', { onclick: () => app.startQuick() }, drift ? 'Start drift run' : 'Start race')));
   };
   draw(); return el;
@@ -239,7 +247,7 @@ export function settings(app: App, close: () => void) {
       h('div.row', {}, 'Speed blur', segmented([[1, 'On'], [0, 'Off']], +s.speedBlur, (v) => { s.speedBlur = !!v; app.save(); })), num('shake', 'Camera shake', 0, 1), h('div.row', {}, 'Speed units', segmented([['kmh', 'km/h'], ['mph', 'mph']], s.units, (v) => { s.units = v; app.save(); }))]
       : tab === 'Sound' ? [num('master', 'Master', 0, 1), num('engine', 'Engines', 0, 1), num('effects', 'Effects', 0, 1)]
       : tab === 'Controls' ? [h('div.row', {}, 'Driving', segmented([['full', 'Easy'], ['brake', 'Normal'], ['off', 'Pro']], s.assist, (v) => { s.assist = v; app.save(); })),
-        h('div.row', {}, 'Gearbox', segmented([['auto', 'Automatic'], ['manual', 'Manual']], s.gearbox, (v) => { s.gearbox = v; app.save(); })), h('p.hint', {}, 'Manual: shift up near the red line for a clean, quicker change. Launch: press the throttle just before GO.'), ...(Object.keys(ACTIONS) as Action[]).map((a) => h('div.row', {}, ACTIONS[a], h('button.key', { onclick: (e: Event) => bind(e.currentTarget as HTMLElement, a) }, s.keys[a].map(keyName).join('  or  ')))),
+        ...gearbox(app), h('p.hint', {}, 'Launch: press the throttle just before GO.'), ...(Object.keys(ACTIONS) as Action[]).map((a) => h('div.row', {}, ACTIONS[a], h('button.key', { onclick: (e: Event) => bind(e.currentTarget as HTMLElement, a) }, s.keys[a].map(keyName).join('  or  ')))),
         num('keySensitivity', 'Keyboard steering', 0.5, 1), num('padSensitivity', 'Gamepad steering', 0.5, 1.5), num('deadZone', 'Stick dead zone', 0, 0.4), num('padCurve', 'Stick response curve', 1, 2.6), num('rumble', 'Vibration', 0, 1), h('p.hint', {}, `${app.input.padName ? `Connected: ${app.input.padName}. ` : ''}Gamepad: triggers drive, A drifts, B nitro, bumpers shift gears in manual, Y camera, Back recovers.`), h('button.ghost', { onclick: () => { s.keys = structuredClone(DEFAULT_KEYS); app.save(); draw(); } }, 'Reset keys')]
       : [h('p', {}, 'Car based on “Car Concept” by Eric Chadwick, Darmstadt Graphics Group, and Unity Fan. CC BY 4.0, via Khronos glTF Sample Assets. Modified: logos removed, parts merged, levels of detail and aero parts added.'), h('p', {}, '“BMW M4 Competition M Package” by SRT Performance, CC BY 4.0. “(FREE) Porsche 911 Carrera 4S” by Karol Miklas (Lionsharp Studios), CC BY-SA 4.0; our modified version is shared under the same licence. “FREE 1975 Porsche 911 (930) Turbo” by Karol Miklas (Lionsharp Studios), CC BY 4.0. “Nissan GTR R35” by Ciasny, CC BY 4.0. All via Sketchfab. Modified: repainted, parts removed and merged, levels of detail added. BMW, Porsche and Nissan names and designs belong to their owners, who are not affiliated with this game.'), h('p', {}, 'Skies, ground textures, plants and rocks from Poly Haven, CC0.'), h('p', {}, 'Built with three.js, Rapier and Colyseus. Typeface: Saira, SIL Open Font License.')];
     el.replaceChildren(back(app, close), head('Settings'), h('div.tabs', { role: 'tablist' }, ['Graphics', 'Sound', 'Controls', 'Credits'].map((t) => h(t === tab ? 'button.on' : 'button', { role: 'tab', ariaSelected: String(t === tab), onclick: () => { tab = t; draw(); } }, t))), h('div.body', {}, body));

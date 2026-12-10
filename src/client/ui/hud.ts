@@ -1,6 +1,6 @@
 import { PAINTS } from '../../shared/cars';
 import { CHECKPOINTS, DT, TICK_RATE } from '../../shared/constants';
-import { IDLE_RPM, REDLINE } from '../../shared/vehicle';
+import { IDLE_RPM, REDLINE, SHIFT_BAND } from '../../shared/vehicle';
 import type { SimCar } from '../../shared/sim';
 import type { RaceView } from '../game/race-view';
 import type { Settings } from '../game/settings';
@@ -62,6 +62,9 @@ export class Hud {
     const k = this.settings.units === 'kmh' ? 3.6 : 2.23694;
     this.set(this.speed, String(Math.round(Math.abs(me.tel.speed) * k))); this.set(this.gear, st.gear < 0 ? 'R' : sim.tick < sim.startTick ? 'N' : String(st.gear));
     const lit = Math.round(((st.rpm - IDLE_RPM) / (REDLINE - IDLE_RPM)) * REV);
+    // Manual: an M by the gear, and the rev bar flashes in the window for a clean upshift.
+    const manual = this.settings.gearbox === 'manual', cue = manual && st.gear > 0 && st.gear < me.spec.gears.length && st.rpm >= REDLINE * SHIFT_BAND[0];
+    this.gear.classList.toggle('man', manual); this.revs.classList.toggle('shift', cue);
     if (this.revs.dataset.n !== String(lit)) { this.revs.dataset.n = String(lit); [...this.revs.children].forEach((c, i) => { c.className = i < lit ? (i > REV * 0.84 ? 'hot' : 'on') : ''; }); }
     this.nitro.style.transform = `scaleX(${st.nitro.toFixed(3)})`; this.nitroBox.classList.toggle('burn', !!st.boosting);
     for (const c of sim.cars) { const p = c.body.translation(), [x, y] = this.map.at(p.x, p.z), d = this.dots.get(c.id); d?.setAttribute('transform', `translate(${x.toFixed(1)} ${y.toFixed(1)})`); d?.setAttribute('display', c.active ? 'inline' : 'none'); }

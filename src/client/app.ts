@@ -224,7 +224,7 @@ export class App {
     const r = this.race; if (!r || r.done) return; this.paused = p; this.input.enabled = !p;
     if (!p) { this.page.replaceChildren(r.hud.el); (document.activeElement as HTMLElement)?.blur?.(); return; }
     const online = r.session.online, b = (t: string, f: () => void, c = 'ghost') => h('button.' + c, { onclick: f }, t);
-    this.page.replaceChildren(r.hud.el, h('section.panel.paused', {}, h('header', {}, h('h1', {}, 'Paused'), online && h('p', {}, 'The race goes on without you.')), b('Resume', () => this.setPaused(false), 'primary'),
+    this.page.replaceChildren(r.hud.el, h('section.panel.paused', {}, h('header', {}, h('h1', {}, 'Paused'), online && h('p', {}, 'The race goes on without you.')), b('Resume', () => this.setPaused(false), 'primary'), h('div.pause-gear', {}, ...screens.gearbox(this)),
       !online && b('Restart', () => void this.startSolo()), b('Settings', () => this.page.replaceChildren(r.hud.el, screens.settings(this, () => this.setPaused(true)))), b(online ? 'Leave race' : 'Quit to menu', () => { if (online) this.leaveRoom(); else void this.toMenu('menu'); })));
   }
 
