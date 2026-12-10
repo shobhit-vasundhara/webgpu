@@ -1,7 +1,7 @@
 // Prepares the licensed real-world cars: one material scheme, separate straight wheels, three levels of detail.
 import { NodeIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
-import { simplifyPrimitive, weldPrimitive, weld, simplify, join, prune, dedup, meshopt, textureCompress, unpartition } from '@gltf-transform/functions';
+import { simplifyPrimitive, weldPrimitive, weld, simplify, join, prune, dedup, meshopt, textureCompress, unpartition, metalRough } from '@gltf-transform/functions';
 import { MeshoptSimplifier, MeshoptEncoder, MeshoptDecoder } from 'meshoptimizer';
 import draco3d from 'draco3dgltf';
 import sharp from 'sharp';
@@ -44,7 +44,72 @@ const CARS = {
     if (mat === '930_rim') return ['spin', 'Wheel Rim'];
     return ['body', { paint: 'Paint 1', black: 'Trim', glass: 'Glass', '930_lights_refraction': (y) => (y > 0.47 ? 'Headglass' : 'Lens'), '930_lights': (y, z) => (z < 0 ? 'Tail' : y > 0.47 ? 'Headglass' : 'Lamp') }[mat]];
   } },
+  // The drift builds. Sources come in assorted units and offsets: scale, x, y and z put them in metres, centred, wheels on the
+  // ground (flip turns a model that faces -Z). texture: largest texture side kept, for printed liveries.
+  e36: { scale: 0.192, x: 0, y: -0.184, part: (node, mat) => {
+    if (/^(Scene|LicencePlate)$/.test(mat)) return null;
+    if (mat === 'Tire.001') return ['spin', 'Tire'];
+    if (mat === 'MainColor.001') return ['spin', 'Wheel Rim'];
+    if (mat === 'SeconadryColor.001') return ['spin', 'Wheel Dark'];
+    if (mat === 'Textures.001') return ['spin', 'Disc'];
+    return ['body', { CarPaint: 'Paint 1', Cover: 'Trim', Plastic: 'Trim', Mirror: 'Trim', Windows: 'Glass Dark', HeadLights: 'Lens', Light: 'Headlight', RearLights: 'Tail', Exhaust: 'Exhaust' }[mat]];
+  } },
+  // Custom Uras S14: printed livery on the body texture. Parts not named here keep the source's own look.
+  s14: { scale: 1, x: 0, y: -0.01, z: -0.07, part: (node, mat) => {
+    if (/^(s14int|s14k_keyhole|s14k_stripped|jvc|seats|obod|center_steer|steer_|s14vray|wire_|plate_s14)|^Material_(19720|29|12321)$|defrost/.test(mat)) return null; // cockpit, plate
+    if (mat === 'Material_12341') return ['spin', 'Tire'];
+    if (mat === 'Material_7') return ['spin', 'Wheel Rim'];
+    if (mat === 'wheel_rotor') return ['spin', 'Disc'];
+    if (mat === 'wheel_caliper') return ['caliper', 'Brake'];
+    if (/^windows_(glass|blk_glass|glass_inside)$/.test(mat)) return ['body', 'Glass Dark'];
+    if (/^headlight(s_glass|_lense)/.test(mat)) return ['body', 'Lens'];
+    if (/^(s14_tail_led_glass|s14k_taillights_glass_nm)$/.test(mat)) return ['body', 'Brakelight Side'];
+    if (mat === 's14_tail_light_leds_alpha') return ['body', 'Brakelight'];
+    return ['body', { car_color_s14: 'Livery', Kakimotich: 'Exhaust' }[mat]];
+  } },
+  // D1GP Mark II: one texture atlas carries the livery, lights and trim. It is modelled facing -Z, so it is turned round;
+  // tyre and rim share a material and are told apart by the atlas colour.
+  jzx100: { scale: 0.267, x: 49.347, y: -0.267, z: -5.098, flip: true, tri: true, palette: true, texture: 2048, part: (node, mat, { rgb }) => {
+    if (/monster1Mtl$/.test(mat)) return ['spin', (rgb[0] + rgb[1] + rgb[2]) / 3 < 60 ? 'Tire' : 'Wheel Rim'];
+    if (/0041Mtl$/.test(mat)) return ['body', 'Glass Dark'];
+    if (/00[56]1Mtl$/.test(mat)) return ['body', 'Decal'];
+    return ['body', 'Livery'];
+  } },
+  // Aston Martin AMR23: one baked livery texture over meshes that include the wheels, so wheel triangles are picked by
+  // distance from the hubs and tyre from rim by the texture colour.
+  amr23: { scale: 1.42, x: 0, y: 0, z: -0.263, tri: true, square: true, palette: true, part: (node, mat, { c, rgb }) => {
+    const hub = Math.hypot(c[1] - 0.37, c[2] - (c[2] > 0 ? 1.672 : -1.712));
+    if (Math.abs(c[0]) > 0.66 && hub < 0.4) return ['spin', (rgb[0] + rgb[1] + rgb[2]) / 3 < 70 && hub > 0.24 ? 'Tire' : 'Wheel Rim'];
+    return ['body', 'Livery'];
+  } },
+  // Lightning McQueen: livery body texture; tyre and rim share a material and are told apart by the texture colour.
+  mcqueen: { scale: 1, x: 0, y: 0.01, z: 0, tri: true, palette: true, part: (node, mat, { rgb }) => {
+    if (mat === 'Material.016') return ['spin', (rgb[0] + rgb[1] + rgb[2]) / 3 < 60 ? 'Tire' : 'Wheel Rim'];
+    if (mat === 'Material.019') return ['body', 'Glass Dark'];
+    return ['body', mat === 'Material.024' ? 'Livery' : undefined]; // the eyes keep their own texture
+  } },
+  // Harlow's Corvette: printed livery on the decal materials; the cockpit stays, as the glass is see-through.
+  c8: { scale: 100, x: 0, y: 0.019, z: 0.087, part: (node, mat) => {
+    if (mat === 'plate') return null;
+    if (/TireBlur/.test(mat)) return ['spin', 'Tire'];
+    if (/BrakeDis/.test(mat)) return ['spin', 'Disc'];
+    if (mat === 'caliper_color') return ['caliper', 'Brake'];
+    if (/^rimFL_|^wheelChevrolet/.test(mat)) return ['spin', mat === 'rimFL_1SG3' ? 'Wheel Dark' : undefined];
+    if (mat === 'windows' || mat === 'Int_glass') return ['body', 'Glass Dark'];
+    return ['body', { Main_Decal: 'Livery', Second_Decal: 'Livery', Light_glass: 'Lens', red_glas: 'Brakelight Side', orange_glass: 'Lens', NFSphong7SG1: 'Exhaust', NFSphong6SG1: 'Exhaust' }[mat]];
+  } },
 };
+/** Reads a material's colour texture (core or spec-gloss diffuse) for sampling by texture coordinate. */
+const decoded = new Map();
+async function pixels(mat) {
+  const t = mat.getBaseColorTexture() ?? mat.getExtension('KHR_materials_pbrSpecularGlossiness')?.getDiffuseTexture();
+  if (!t) return null;
+  if (!decoded.has(t)) {
+    const { data, info } = await sharp(Buffer.from(t.getImage())).raw().toBuffer({ resolveWithObject: true });
+    decoded.set(t, (u, v) => { const x = Math.min(info.width - 1, Math.floor((u - Math.floor(u)) * info.width)), y = Math.min(info.height - 1, Math.floor((v - Math.floor(v)) * info.height)), i = (y * info.width + x) * info.channels; return [data[i], data[i + 1], data[i + 2]]; });
+  }
+  return decoded.get(t);
+}
 /** Normals averaged across faces that meet at less than about 45 degrees. */
 function crease(doc, prim) {
   const P = prim.getAttribute('POSITION').getArray(), I = prim.getIndices().getArray(), face = [], at = new Map();
@@ -86,15 +151,17 @@ const LODS = [{ name: 'lod0', target: 190000, error: 0.00025 }, { name: 'lod1', 
 
 for (const [id, car] of Object.entries(CARS)) if (!process.argv[2] || process.argv[2] === id) for (const lod of LODS) {
   const doc = await io.read(`assets-src/cars/${id}.glb`), root = doc.getRoot(), scene = root.listScenes()[0], chunks = new Map();
+  if (root.listExtensionsUsed().some((e) => /SpecularGlossiness/.test(e.extensionName))) await doc.transform(metalRough()); // three.js no longer reads spec-gloss materials
   for (const e of root.listExtensionsUsed()) if (/draco/.test(e.extensionName)) e.dispose();
   // Every triangle goes into a bucket by destination part and material, in car space.
   for (const n of root.listNodes()) for (const p of n.getMesh()?.listPrimitives() ?? []) {
-    const src = p.getMaterial(), to = car.part(n.getName() || n.getParentNode()?.getName() || '', src.getName()); if (!to) continue;
+    const src = p.getMaterial(), node = n.getName() || n.getParentNode()?.getName() || '', whole = car.tri ? [] : car.part(node, src.getName()); if (!whole) continue;
+    const tex = car.palette ? await pixels(src) : null, base = src.getBaseColorFactor().slice(0, 3).map((x) => x * 255);
     const m = n.getWorldMatrix(), P = p.getAttribute('POSITION'), N = p.getAttribute('NORMAL'), U = p.getAttribute('TEXCOORD_0'), I = p.getIndices(), e = [];
     const det = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[4] * (m[1] * m[10] - m[2] * m[9]) + m[8] * (m[1] * m[6] - m[2] * m[5]);
     const v = (i) => {
-      P.getElement(i, e); const pos = [0, 1, 2].map((k) => (m[k] * e[0] + m[4 + k] * e[1] + m[8 + k] * e[2] + m[12 + k]) * car.scale); pos[0] += car.x; pos[1] += car.y;
-      N.getElement(i, e); const nor = [0, 1, 2].map((k) => m[k] * e[0] + m[4 + k] * e[1] + m[8 + k] * e[2]), l = Math.hypot(...nor) || 1;
+      P.getElement(i, e); const pos = [0, 1, 2].map((k) => (m[k] * e[0] + m[4 + k] * e[1] + m[8 + k] * e[2] + m[12 + k]) * car.scale); if (car.flip) { pos[0] = -pos[0]; pos[2] = -pos[2]; } pos[0] += car.x; pos[1] += car.y; pos[2] += car.z ?? 0;
+      N.getElement(i, e); const nor = [0, 1, 2].map((k) => m[k] * e[0] + m[4 + k] * e[1] + m[8 + k] * e[2]), l = Math.hypot(...nor) || 1; if (car.flip) { nor[0] = -nor[0]; nor[2] = -nor[2]; }
       return { pos, nor: nor.map((x) => x / l), uv: U ? U.getElement(i, []) : [0, 0] };
     };
     const count = I ? I.getCount() : P.getCount();
@@ -102,9 +169,16 @@ for (const [id, car] of Object.entries(CARS)) if (!process.argv[2] || process.ar
       const t = [0, 1, 2].map((k) => v(I ? I.getScalar(i + k) : i + k)); if (det < 0) t.reverse();
       const x = (t[0].pos[0] + t[1].pos[0] + t[2].pos[0]) / 3, z = (t[0].pos[2] + t[1].pos[2] + t[2].pos[2]) / 3;
       if (car.skip && t.some((q) => car.skip(...q.pos))) continue;
+      // tri: the source's parts don't follow its materials, so each triangle is sorted by where it sits and what colour it is.
+      let to = whole, rgb = base;
+      if (car.tri) {
+        if (tex) rgb = tex((t[0].uv[0] + t[1].uv[0] + t[2].uv[0]) / 3, (t[0].uv[1] + t[1].uv[1] + t[2].uv[1]) / 3);
+        to = car.part(node, src.getName(), { c: [0, 1, 2].map((k) => (t[0].pos[k] + t[1].pos[k] + t[2].pos[k]) / 3), rgb }); if (!to) continue;
+      }
       const name = typeof to[1] === 'function' ? to[1]((t[0].pos[1] + t[1].pos[1] + t[2].pos[1]) / 3, z) : to[1] ?? src.getName();
       const group = to[0] === 'body' ? 'Body' : `Wheel${z > 0 ? 'Front' : 'Rear'}${x > 0 ? 'L' : 'R'}_${to[0]}`, key = `${group}|${name}|${root.listMaterials().indexOf(src)}`;
-      let c = chunks.get(key); if (!c) chunks.set(key, (c = { group, name, src, v: [] })); c.v.push(...t);
+      let c = chunks.get(key); if (!c) chunks.set(key, (c = { group, name, src, v: [], rgb: [0, 0, 0], n: 0 })); c.v.push(...t);
+      for (let k = 0; k < 3; k++) c.rgb[k] += rgb[k]; c.n++;
     }
   }
   if (car.smooth && !lod.far) for (const c of chunks.values()) if (c.name !== 'Tire') smooth(c.v);
@@ -115,7 +189,7 @@ for (const [id, car] of Object.entries(CARS)) if (!process.argv[2] || process.ar
     const at = lo.map((a, k) => (a + hi[k]) / 2); let xx = 0, zz = 0, xz = 0;
     for (const { pos } of c.v) { const x = pos[0] - at[0], z = pos[2] - at[2]; xx += x * x; zz += z * z; xz += x * z; }
     let yaw = 0.5 * Math.atan2(2 * xz, zz - xx); // angle of the thin axis away from X
-    if (Math.abs(yaw) < 0.02) yaw = 0;
+    if (Math.abs(yaw) < 0.02 || car.square) yaw = 0; // square: tyres too wide for the thin axis to tell their turn
     hubs[c.group.split('_')[0]] = { at, yaw, r: (hi[1] - lo[1]) / 2 };
   }
   const mean = (k) => (hubs[`Wheel${k}L`].at[2] + hubs[`Wheel${k}R`].at[2]) / 2, shift = MID - (mean('Front') + mean('Rear')) / 2;
@@ -126,7 +200,9 @@ for (const [id, car] of Object.entries(CARS)) if (!process.argv[2] || process.ar
   const groups = {}, mats = {}, buffer = root.listBuffers()[0];
   for (const c of chunks.values()) {
     const hub = hubs[c.group.split('_')[0]], k = `${c.name}|${root.listMaterials().indexOf(c.src)}`;
-    const mat = (mats[k] ??= (() => { const x = c.src.clone().setName(c.name); if (c.name === 'Tire') x.setBaseColorTexture(null).setNormalTexture(null).setMetallicRoughnessTexture(null); if (c.name.startsWith('Paint') || c.name.startsWith('Glass')) x.setBaseColorTexture(null).setMetallicRoughnessTexture(null).setNormalTexture(null); return x; })());
+    // Only the first texture coordinates are kept, so textures read through others are dropped.
+    // flat: a palette-textured source becomes plain colours, each part the average of what it covered.
+    const mat = (mats[k] ??= car.flat ? doc.createMaterial(c.name).setBaseColorFactor([...c.rgb.map((x) => (x / c.n / 255) ** 2.2), 1]).setRoughnessFactor(/Chrome|Rim|Exhaust/.test(c.name) ? 0.25 : 0.55).setMetallicFactor(/Chrome|Rim|Exhaust|Disc/.test(c.name) ? 0.9 : 0) : (() => { const x = c.src.clone().setName(c.name); if (c.name === 'Tire') x.setBaseColorTexture(null).setNormalTexture(null).setMetallicRoughnessTexture(null); if (c.name.startsWith('Paint') || c.name.startsWith('Glass')) x.setBaseColorTexture(null).setMetallicRoughnessTexture(null).setNormalTexture(null); for (const t of ['BaseColor', 'Normal', 'MetallicRoughness', 'Occlusion', 'Emissive']) if (x[`get${t}TextureInfo`]()?.getTexCoord()) x[`set${t}Texture`](null); return x; })());
     const pos = new Float32Array(c.v.length * 3), nor = new Float32Array(c.v.length * 3), uv = new Float32Array(c.v.length * 2);
     c.v.forEach((q, i) => {
       let p = q.pos, n = q.nor;
@@ -144,6 +220,7 @@ for (const [id, car] of Object.entries(CARS)) if (!process.argv[2] || process.ar
   if (lod.far) {
     for (const n of root.listNodes()) if (/^(Lens|Decal|Brake)$/.test(n.getName()) || /_caliper$/.test(n.getName())) n.dispose();
     slim(doc);
+    for (const t of root.listTextures()) t.dispose(); // far materials are plain colours; this also drops textures left behind on unused material extensions
     // Hard edges split the surface and block simplification, so shading normals are rebuilt afterwards.
     for (const m of root.listMeshes()) for (const p of m.listPrimitives()) p.setAttribute('NORMAL', null);
   }
@@ -156,7 +233,8 @@ for (const [id, car] of Object.entries(CARS)) if (!process.argv[2] || process.ar
   else for (const m of root.listMeshes()) for (const p of m.listPrimitives()) { const paint = /^(Paint|Glass)/.test(p.getMaterial().getName()), n = p.getIndices().getCount() / 3; if (!paint || n > 90000) simplifyPrimitive(p, { simplifier: MeshoptSimplifier, ratio: paint ? 90000 / n : ratio, error: paint ? 0.00005 : lod.error }); }
   if (lod.far) for (const m of root.listMeshes()) for (const p of m.listPrimitives()) crease(doc, p);
   await doc.transform(join({ keepNamed: false, keepMeshes: false }), prune({ keepAttributes: false }));
-  await doc.transform(textureCompress({ encoder: sharp, targetFormat: 'webp', resize: [1024, 1024], quality: 88 }), unpartition(), meshopt({ encoder: MeshoptEncoder, level: 'medium', quantizeNormal: 14 }));
+  await doc.transform(textureCompress({ encoder: sharp, targetFormat: 'webp', resize: [car.texture ?? 1024, car.texture ?? 1024], quality: 88 }), unpartition(), meshopt({ encoder: MeshoptEncoder, level: 'medium', quantizeNormal: 14 }));
+  if (car.flat) for (const e of root.listExtensionsUsed()) if (/SpecularGlossiness/.test(e.extensionName)) e.dispose(); // sampled above, no longer used
   await mkdir(`public/assets/car/${id}`, { recursive: true }); await io.write(`public/assets/car/${id}/${lod.name}.glb`, doc);
   let tris = 0, draws = 0; for (const n of root.listNodes()) for (const p of n.getMesh()?.listPrimitives() ?? []) { tris += p.getIndices().getCount() / 3; draws++; }
   console.log(id, lod.name, 'from', total | 0, 'to', tris | 0, 'triangles,', draws, 'draws');

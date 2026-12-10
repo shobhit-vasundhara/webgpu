@@ -91,7 +91,11 @@ function fitToCar(scene: THREE.Group, spec: CarSpec) {
   scene.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
 }
 
-const EXHAUST: Record<CarSpec['model'], [number, number, number]> = { concept: [0.34, 0.36, -1.9], m4: [0.12, 0.32, -2.38], p911: [0.6, 0.22, -2.05], p930: [0.52, 0.2, -2.1], r35: [0.62, 0.34, -2.18] };
+/** Tailpipe x, y, z; a fourth value marks a single pipe on that side only (1 left, -1 right), otherwise a pair. */
+const EXHAUST: Record<CarSpec['model'], [number, number, number, number?]> = {
+  concept: [0.34, 0.36, -1.9], m4: [0.12, 0.32, -2.38], p911: [0.6, 0.22, -2.05], p930: [0.52, 0.2, -2.1], r35: [0.62, 0.34, -2.18],
+  e36: [0.51, 0.3, -2.12, 1], s14: [0.49, 0.25, -2.08, 1], jzx100: [0.45, 0.24, -2.55, 1], amr23: [0, 0.52, -2.22, 1], mcqueen: [0.32, 0.32, -2.3], c8: [0.58, 0.38, -2.2],
+};
 const WHEELS = ['WheelFrontL', 'WheelFrontR', 'WheelRearL', 'WheelRearR'];
 
 /** The visible car: three levels of detail, live wheels, lights and exhaust. Origin is on the ground between the wheels. */
@@ -149,7 +153,7 @@ export class CarModel {
     });
     this.chassis.add(this.lod, kit(spec, this.carbon()));
     this.root.add(this.chassis, shadowProxy(sources.at(-1)!, spec.model));
-    this.flames.add(...[-1, 1].map((x) => { const f = this.flameMesh(), e = EXHAUST[spec.model]; f.position.set(x * e[0], e[1], e[2]); return f; }));
+    const e = EXHAUST[spec.model]; this.flames.add(...[-1, 1].filter((x) => !e[3] || x === e[3]).map((x) => { const f = this.flameMesh(); f.position.set(x * e[0], e[1], e[2]); return f; }));
     this.chassis.add(this.flames);
     this.shadow = this.groundShadow(); this.shadow.scale.set(spec.hull.halfWidth / 1.12, 1, (spec.hull.front + spec.hull.rear) / 4.34); this.shadow.position.z = (spec.hull.front - spec.hull.rear) / 2; this.root.add(this.shadow);
     this.setPaint(paint);
@@ -203,12 +207,17 @@ export class CarModel {
       m.aoNode = this.sky; return m;
     }
     if (s.name.startsWith('Paint 2')) return this.carbon();
+    // A printed livery keeps its own artwork under a clear coat; paint swatches don't change it.
+    if (s.name === 'Livery') {
+      const m = detail.lite ? new THREE.MeshStandardNodeMaterial({ map: s.map, color: s.color, roughness: 0.3, metalness: 0.1, side: s.side }) : new THREE.MeshPhysicalNodeMaterial({ map: s.map, color: s.color, roughness: 0.4, metalness: 0.1, clearcoat: 1, clearcoatRoughness: 0.04, side: s.side }); // panels may face either way
+      m.emissiveNode = this.lampGlow(vec3(0.35)); m.aoNode = this.sky; return m;
+    }
     if (s.name === 'Lens') {
       const m = new THREE.MeshStandardNodeMaterial({ color: 0x0a0b0d, roughness: 0.04, transparent: true, depthWrite: false, opacity: 0.22 }); m.aoNode = this.sky; return m;
     }
     if (s.name === 'Decal') { const m = new THREE.MeshStandardNodeMaterial({ ...base, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 }); m.aoNode = this.sky; return m; }
     if (s.name.startsWith('Glass')) {
-      const m = new THREE.MeshPhysicalNodeMaterial({ color: 0x05070a, roughness: 0.1, metalness: 0, transparent: true, depthWrite: false, specularIntensity: 1 });
+      const m = new THREE.MeshPhysicalNodeMaterial({ color: 0x05070a, roughness: 0.1, metalness: 0, transparent: true, depthWrite: false, specularIntensity: 1, side: s.side }); // some sources model a pane one-sided, facing in
       const fres = pow(float(1).sub(normalView.dot(positionViewDirection).abs()), float(3));
       m.opacityNode = s.name === 'Glass Dark' ? float(1) : mix(float(0.62), float(0.97), fres); if (s.name === 'Glass Dark') m.depthWrite = true; // nothing is modelled behind it
       m.emissiveNode = this.lampGlow(vec3(0.01)); m.aoNode = this.sky; return m;

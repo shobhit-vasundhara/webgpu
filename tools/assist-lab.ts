@@ -4,7 +4,7 @@ import { initPhysics, RaceSim } from '../src/shared/sim';
 import { getTrack, TRACKS } from '../src/shared/tracks';
 await initPhysics();
 for (const level of ['full', 'brake', 'off'] as const) for (const id of Object.keys(TRACKS)) {
-  const sim = new RaceSim(getTrack(id), 1); sim.startTick = 0; const c = sim.addCar(0, 'vantara', 0);
+  const sim = new RaceSim(getTrack(id), 1); sim.startTick = 0; const c = sim.addCar(0, 'm4', 0);
   let hits = 0, top = 0, key = 0, was = 0;
   while (!c.progress.finish && sim.tick < 60 * 240) {
     if (sim.tick % 14 === 0) { const bend = sim.track.curvature[(Math.max(0, c.state.hint) + 8) % sim.track.count]; key = Math.abs(bend) > 0.004 ? Math.sign(bend) : Math.abs(c.tel.lateral) > 4 ? -Math.sign(c.tel.lateral) : 0; }

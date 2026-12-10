@@ -12,7 +12,7 @@ const track = process.argv[5] ?? 'coastal';
 const join = async (p: Promise<any>) => { const r = await p; if (!r.state?.players?.size) await new Promise<void>((k) => r.onStateChange.once(() => k())); r.onMessage('notice', (m: string) => console.log('notice:', m)); return r; };
 const host = await join(new Client(url).create(ROOM_NAME, { name: 'Bot 1', track }, RoomState as any));
 const rooms = [host];
-for (let i = 1; i < N; i++) rooms.push(await join(new Client(url).joinById(host.roomId, { name: `Bot ${i + 1}`, car: ['vantara', 'kestrel', 'ronin'][i % 3] }, RoomState as any)));
+for (let i = 1; i < N; i++) rooms.push(await join(new Client(url).joinById(host.roomId, { name: `Bot ${i + 1}`, car: ['m4', 'r35', 'p911'][i % 3] }, RoomState as any)));
 console.log('room', host.roomId, 'players', host.state.players.size);
 const refused = await new Client(url).joinById('ZZZZZ', {}).then(() => 'JOINED?!', (e) => e.message); console.log('wrong code ->', refused);
 const rtts: number[] = []; host.ping((ms: number) => rtts.push(ms));

@@ -17,11 +17,14 @@ export interface CarSpec {
   /** Garage bars, 0..1 */
   stats: { speed: number; acceleration: number; handling: number; drift: number; nitro: number };
   kit: 'gt' | 'street' | 'track';
-  model: 'concept' | 'm4' | 'p911' | 'p930' | 'r35';
+  model: 'concept' | 'm4' | 'p911' | 'p930' | 'r35' | 'e36' | 's14' | 'jzx100' | 'amr23' | 'mcqueen' | 'c8';
+  /** Factory colour, picked when the car is chosen in the garage. Cars in a printed livery have none: paint does not change them. */
+  paint?: string;
+  /** Wears a printed livery from its model, so the paint picker is hidden. */
+  livery?: boolean;
   /** Collision footprint in metres, measured from the model. */
   hull: { halfWidth: number; front: number; rear: number };
 }
-const CONCEPT = { model: 'concept' as const, hull: { halfWidth: 1.12, front: 2.4, rear: 1.94 } };
 
 const deg = Math.PI / 180;
 export const CARS: CarSpec[] = [
@@ -53,26 +56,48 @@ export const CARS: CarSpec[] = [
     topSpeed: 222, nitroThrust: 7.4, driftAngle: 36 * deg,
     stats: { speed: 0.93, acceleration: 0.95, handling: 0.84, drift: 0.6, nitro: 0.8 },
   },
+  // Drift builds: rear-drive, light, with steering locks that hold big angles. Hulls measured from their models.
   {
-    id: 'vantara', name: 'Vantara S', tagline: 'Balanced all-wheel-drive grand tourer', kit: 'street', ...CONCEPT,
-    mass: 1400, torque: 800, gears: [3.1, 2.2, 1.66, 1.32, 1.08, 0.9, 0.76], finalDrive: 3.5,
-    drag: 0.6, downforce: 1.9, gripFront: 1.72, gripRear: 1.84, driveFront: 0.4,
-    topSpeed: 205, nitroThrust: 7, driftAngle: 38 * deg,
-    stats: { speed: 0.78, acceleration: 0.82, handling: 0.8, drift: 0.7, nitro: 0.75 },
+    id: 'e36', paint: 'rose', name: 'BMW E36 M3 B58', tagline: 'Single-turbo B58 swap. Long, smoky slides', kit: 'street', model: 'e36', hull: { halfWidth: 0.86, front: 2.2, rear: 2.22 },
+    mass: 1240, torque: 745, gears: [3.4, 2.36, 1.75, 1.36, 1.08, 0.88], finalDrive: 3.5,
+    drag: 0.6, downforce: 1.6, gripFront: 1.75, gripRear: 1.72, driveFront: 0,
+    topSpeed: 212, nitroThrust: 7.4, driftAngle: 48 * deg,
+    stats: { speed: 0.84, acceleration: 0.85, handling: 0.7, drift: 0.97, nitro: 0.8 },
   },
   {
-    id: 'kestrel', name: 'Kestrel GT-R', tagline: 'Track aero. Brakes late, corners flat', kit: 'track', ...CONCEPT,
-    mass: 1280, torque: 720, gears: [3.2, 2.3, 1.74, 1.38, 1.14, 0.96, 0.82], finalDrive: 3.5,
-    drag: 0.64, downforce: 3.1, gripFront: 1.84, gripRear: 1.96, driveFront: 0.3,
-    topSpeed: 212, nitroThrust: 6.4, driftAngle: 34 * deg,
-    stats: { speed: 0.7, acceleration: 0.78, handling: 0.97, drift: 0.5, nitro: 0.66 },
+    id: 's14', livery: true, name: 'Nissan 240SX S14 LS3', tagline: 'V8 swap. Torque on tap at any angle', kit: 'street', model: 's14', hull: { halfWidth: 0.97, front: 2.38, rear: 2.2 },
+    mass: 1240, torque: 790, gears: [3.4, 2.36, 1.75, 1.36, 1.08, 0.88], finalDrive: 3.5,
+    drag: 0.61, downforce: 1.6, gripFront: 1.74, gripRear: 1.7, driveFront: 0,
+    topSpeed: 215, nitroThrust: 7.2, driftAngle: 50 * deg,
+    stats: { speed: 0.87, acceleration: 0.9, handling: 0.66, drift: 1, nitro: 0.78 },
   },
   {
-    id: 'ronin', name: 'Ronin V10', tagline: 'Rear-drive. Long slides, huge top end', kit: 'gt', ...CONCEPT,
-    mass: 1460, torque: 900, gears: [2.9, 2.06, 1.56, 1.24, 1.0, 0.83, 0.69], finalDrive: 3.5,
-    drag: 0.57, downforce: 1.6, gripFront: 1.7, gripRear: 1.74, driveFront: 0.12,
-    topSpeed: 226, nitroThrust: 8, driftAngle: 44 * deg,
-    stats: { speed: 0.96, acceleration: 0.74, handling: 0.62, drift: 0.96, nitro: 0.9 },
+    id: 'jzx100', livery: true, name: 'Toyota Mark II JZX100', tagline: 'Four-door 2JZ drift saloon in full competition livery', kit: 'street', model: 'jzx100', hull: { halfWidth: 0.97, front: 2.48, rear: 2.59 },
+    mass: 1433, torque: 880, gears: [3.4, 2.36, 1.75, 1.36, 1.08, 0.88], finalDrive: 3.5,
+    drag: 0.6, downforce: 1.7, gripFront: 1.74, gripRear: 1.75, driveFront: 0,
+    topSpeed: 214, nitroThrust: 7.3, driftAngle: 47 * deg,
+    stats: { speed: 0.86, acceleration: 0.86, handling: 0.68, drift: 0.93, nitro: 0.8 },
+  },
+  {
+    id: 'amr23', livery: true, name: 'Aston Martin AMR23', tagline: 'Open-wheel V6 hybrid. Glued to the road, savage on the straights', kit: 'street', model: 'amr23', hull: { halfWidth: 0.99, front: 2.95, rear: 2.28 },
+    mass: 798, torque: 860, gears: [3.1, 2.35, 1.86, 1.52, 1.28, 1.1, 0.96, 0.85], finalDrive: 3.4,
+    drag: 0.75, downforce: 4.2, gripFront: 2.15, gripRear: 2.2, driveFront: 0,
+    topSpeed: 290, nitroThrust: 7.5, driftAngle: 24 * deg,
+    stats: { speed: 1, acceleration: 1, handling: 1, drift: 0.3, nitro: 0.8 },
+  },
+  {
+    id: 'mcqueen', livery: true, name: 'Lightning McQueen', tagline: 'Number 95 stock car. Ka-chow', kit: 'street', model: 'mcqueen', hull: { halfWidth: 1.15, front: 2.33, rear: 2.33 },
+    mass: 1500, torque: 900, gears: [2.9, 2.1, 1.6, 1.28, 1.05], finalDrive: 3.5,
+    drag: 0.6, downforce: 2.1, gripFront: 1.8, gripRear: 1.82, driveFront: 0,
+    topSpeed: 250, nitroThrust: 8, driftAngle: 40 * deg,
+    stats: { speed: 0.95, acceleration: 0.88, handling: 0.82, drift: 0.75, nitro: 0.9 },
+  },
+  {
+    id: 'c8', livery: true, name: 'Chevrolet Corvette C8 Widebody', tagline: 'Mid-engined V8 street racer in a hand-drawn wrap', kit: 'street', model: 'c8', hull: { halfWidth: 1.05, front: 2.7, rear: 2.44 },
+    mass: 1530, torque: 950, gears: [2.9, 2.08, 1.6, 1.3, 1.08, 0.88, 0.7], finalDrive: 3.4,
+    drag: 0.58, downforce: 2.4, gripFront: 1.86, gripRear: 1.9, driveFront: 0,
+    topSpeed: 268, nitroThrust: 7.6, driftAngle: 42 * deg,
+    stats: { speed: 0.97, acceleration: 0.93, handling: 0.86, drift: 0.78, nitro: 0.82 },
   },
 ];
 export const getCar = (id: string) => CARS.find((c) => c.id === id) ?? CARS[0];
@@ -97,6 +122,10 @@ export const PAINTS = [
   { id: 'azure', name: 'Azure', color: 0x0a3fa8 }, { id: 'verdant', name: 'Verdant', color: 0x07512f },
   { id: 'pearl', name: 'Pearl', color: 0xc9ccd1 }, { id: 'graphite', name: 'Graphite', color: 0x24272b },
   { id: 'acid', name: 'Acid', color: 0x9fc400 }, { id: 'violet', name: 'Violet', color: 0x3d0f78 },
+  // Factory colours of the drift builds.
+  { id: 'rose', name: 'Rosé Metallic', color: 0x96001b }, { id: 'sfd-purple', name: 'Midnight Purple', color: 0x190030 },
+  { id: 'impact-yellow', name: 'Impact Yellow Pearl', color: 0xc57400 }, { id: 'impact-blue', name: 'Impact Blue', color: 0x1240c0 },
+  { id: 'jet-black', name: 'Jet Black Metallic', color: 0x161616 },
 ];
 
 /** Dimensions measured from the car model; model origin is on the ground. */

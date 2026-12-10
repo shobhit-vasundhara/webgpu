@@ -44,6 +44,7 @@ export function loadSettings(): Settings {
     if ((s.version ?? 1) < 2) { s.version = 2; s.assist = 'full'; } // Easy became the default
     if (s.version < 3) { s.version = 3; s.car = CARS[0].id; } // show the new cars first
     if (s.version < 4) { s.version = 4; s.assist = 'off'; } // Pro became the default
+    if (s.car && !CARS.some((c) => c.id === s.car)) s.car = CARS[0].id; // the saved car was removed
     return { ...d, ...s, upgrades: { ...d.upgrades, ...s.upgrades }, keys: { ...d.keys, ...s.keys } };
   } catch { return d; }
 }

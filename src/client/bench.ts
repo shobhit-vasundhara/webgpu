@@ -16,7 +16,7 @@ export async function bench(canvas: HTMLCanvasElement) {
   engine.auto = false;
   const assets = new Assets(engine.renderer, () => engine.quality.anisotropy), input = new InputSystem(settings);
   const t0 = performance.now();
-  const session = new LocalSession(q.get('track') ?? DEFAULT_TRACK, { name: 'Bench', car: q.get('car') ?? 'vantara', paint: q.get('paint') ?? 'carmine' }, +(q.get('rivals') ?? 3), 0.9);
+  const session = new LocalSession(q.get('track') ?? DEFAULT_TRACK, { name: 'Bench', car: q.get('car') ?? 'm4', paint: q.get('paint') ?? 'carmine' }, +(q.get('rivals') ?? 3), 0.9);
   session.driveSelf = q.has('auto');
   session.sim.startTick = 1;
   const view = await RaceView.create(engine, assets, session, settings);
