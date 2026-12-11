@@ -1,4 +1,4 @@
-import { MAX_UPGRADE, type UpgradeKind } from '../../shared/cars';
+import { CARS, MAX_UPGRADE, type UpgradeKind } from '../../shared/cars';
 import type { Settings } from './settings';
 
 /** TEMPORARY, for play testing: every car and event open, upgrades free. Set to false to bring back normal progress. */
@@ -39,7 +39,7 @@ export function setLevel(s: Settings, k: UpgradeKind, level: number) {
 }
 export const prize = (place: number, newStars: number, style: number) => 200 + ([300, 200, 100][place - 1] ?? 0) + newStars * 250 + Math.min(300, Math.round(style / 200) * 10);
 export const totalStars = (s: Settings) => Object.values(s.stars).reduce((a, b) => a + b, 0);
-export const unlocked = (s: Settings, car: string) => TEST_MODE || totalStars(s) >= (CAR_STARS[car] ?? 0);
+export const unlocked = (s: Settings, car: string) => TEST_MODE || totalStars(s) >= (CAR_STARS[car] ?? CARS.find((c) => c.id === car)?.stars ?? 0);
 export const eventOpen = (s: Settings, i: number) => TEST_MODE || i === 0 || (s.stars[EVENTS[i - 1].id] ?? 0) > 0;
 export const nextEvent = (s: Settings) => EVENTS.find((e, i) => eventOpen(s, i) && !s.stars[e.id]) ?? EVENTS.find((e) => (s.stars[e.id] ?? 0) < 3) ?? EVENTS[0];
 export const starsFor = (e: CareerEvent, v: number) => e.goals.filter((g) => (e.mode === 'drift' ? v >= g : v > 0 && v <= g)).length;

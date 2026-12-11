@@ -43,6 +43,9 @@
     "assets": "node tools/fetch-assets.mjs && node tools/build-textures.mjs && node tools/build-car.mjs && node tools/build-props.mjs && node tools/bake-impostors.mjs",
     "test:ui": "node tools/ui-test.mjs",
     "test:net": "node tools/mp-test.mjs",
-    "test:series": "node tools/series-test.mjs"
+    "test:series": "node tools/series-test.mjs",
+    "cars": "node tools/import-car.mjs",
+    "cars:remove": "node tools/import-car.mjs --remove",
+    "cars:rebuild": "node tools/import-car.mjs --rebuild"
   }
 }

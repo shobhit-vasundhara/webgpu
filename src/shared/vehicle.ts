@@ -180,7 +180,10 @@ export function stepVehicle(body: RigidBody, st: VehicleState, spec: TunedSpec, 
   else if (!locked) st.nitro = Math.min(1, st.nitro + DT * (0.028 + 0.17 * st.slide * clamp01(Math.abs(beta) * 3) + 0.1 * st.draft));
 
   // --- Steering ------------------------------------------------------------
-  const g = GRAVITY + (spec.downforce * speed * speed) / m;
+  // Downforce adds grip, capped at 0.8 g: past that the tyres' side force outweighs the car and tips it over in a fast
+  // slide or off a wall. Only cars with big wings at very high speed reach the cap.
+  const aero = Math.min(spec.downforce * speed * speed, m * GRAVITY * 0.8);
+  const g = GRAVITY + aero / m;
   const gripAccel = spec.gripFront * g * gripHere;
   const limit = Math.min(MAX_STEER, Math.atan((WHEELBASE * gripAccel) / Math.max(speed * speed, 20)) + 0.1);
   let wheelAngle = st.steer * limit;
@@ -248,7 +251,7 @@ export function stepVehicle(body: RigidBody, st: VehicleState, spec: TunedSpec, 
 
       const rearSlide = wheel.front ? 0 : st.slide;
       const mu = (wheel.front ? spec.gripFront : spec.gripRear) * surf.grip;
-      const load = N + (spec.downforce * speed * speed) / 4;
+      const load = N + aero / 4;
       const cap = mu * load;
       // Longitudinal: engine, brakes, rolling resistance.
       let fx = (drive * (wheel.front ? spec.driveFront : 1 - spec.driveFront)) / 2;

@@ -3,3 +3,9 @@ dist
 assets-src/**/raw
 .DS_Store
 *.log
+
+# car drop folder: sources move to assets-src/cars once imported
+cars-inbox/*.glb
+cars-inbox/*.json
+cars-inbox/failed/*
+!cars-inbox/failed/.gitkeep

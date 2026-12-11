@@ -17,7 +17,14 @@ export interface CarSpec {
   /** Garage bars, 0..1 */
   stats: { speed: number; acceleration: number; handling: number; drift: number; nitro: number };
   kit: 'gt' | 'street' | 'track';
-  model: 'concept' | 'm4' | 'p911' | 'p930' | 'r35' | 'e36' | 's14' | 'jzx100' | 'amr23' | 'mcqueen' | 'c8';
+  /** Folder under public/assets/car ('concept' is the root). Cars dropped into cars-inbox use their own id. */
+  model: string;
+  /** Exhaust tip [x, y, z, side]: side 1 or -1 for a single pipe on that side, else a pair at ±x. Built-in cars keep theirs in model.ts. */
+  exhaust?: [number, number, number, number?];
+  /** Stars needed to unlock, for cars not listed in career.ts. */
+  stars?: number;
+  /** Attribution for the credits screen. */
+  credit?: string;
   /** Factory colour, picked when the car is chosen in the garage. Cars in a printed livery have none: paint does not change them. */
   paint?: string;
   /** Wears a printed livery from its model, so the paint picker is hidden. */
@@ -25,6 +32,8 @@ export interface CarSpec {
   /** Collision footprint in metres, measured from the model. */
   hull: { halfWidth: number; front: number; rear: number };
 }
+
+import AUTO from './cars-auto.json';
 
 const deg = Math.PI / 180;
 export const CARS: CarSpec[] = [
@@ -100,6 +109,8 @@ export const CARS: CarSpec[] = [
     stats: { speed: 0.97, acceleration: 0.93, handling: 0.86, drift: 0.78, nitro: 0.82 },
   },
 ];
+// Cars added by dropping a model into cars-inbox (tools/import-car.mjs writes this file).
+CARS.push(...(AUTO as CarSpec[]));
 export const getCar = (id: string) => CARS.find((c) => c.id === id) ?? CARS[0];
 
 export type UpgradeKind = 'engine' | 'grip' | 'nitro';

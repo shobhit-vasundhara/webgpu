@@ -5,7 +5,7 @@ import { simplifyPrimitive, weldPrimitive, weld, simplify, join, prune, dedup, m
 import { MeshoptSimplifier, MeshoptEncoder, MeshoptDecoder } from 'meshoptimizer';
 import draco3d from 'draco3dgltf';
 import sharp from 'sharp';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, readdir, readFile } from 'node:fs/promises';
 import { slim } from './car-slim.mjs';
 
 await Promise.all([MeshoptSimplifier.ready, MeshoptEncoder.ready, MeshoptDecoder.ready]);
@@ -99,6 +99,27 @@ const CARS = {
     return ['body', { Main_Decal: 'Livery', Second_Decal: 'Livery', Light_glass: 'Lens', red_glas: 'Brakelight Side', orange_glass: 'Lens', NFSphong7SG1: 'Exhaust', NFSphong6SG1: 'Exhaust' }[mat]];
   } },
 };
+/** Turns a point about the vertical axis in place: flip is half a turn, rot counts quarter turns. */
+function turn(car, p) {
+  const q = (((car.rot ?? 0) + (car.flip ? 2 : 0)) % 4 + 4) % 4, [x, z] = [p[0], p[2]];
+  if (q === 1) { p[0] = z; p[2] = -x; } else if (q === 2) { p[0] = -x; p[2] = -z; } else if (q === 3) { p[0] = -z; p[2] = x; }
+}
+/** Cars added through cars-inbox: tools/import-car.mjs measured them and wrote assets-src/cars/auto/<id>.json. Wheels are
+ *  the triangles inside each measured tyre; the largest body material keeps its artwork as the livery. */
+function autoCar(a) {
+  const glass = new Set(a.glass), drop = new Set(a.drop), exhaust = new Set(a.exhaust);
+  return { scale: a.scale, rot: a.rot, x: a.x, y: a.y, z: a.z, tri: true, palette: true, square: true, part: (node, mat, { c, rgb }) => {
+    if (drop.has(mat)) return null;
+    for (const w of a.wheels) {
+      const d = Math.hypot(c[1] - w.y, c[2] - w.z);
+      if (d < w.r * 1.03 && c[0] > w.x0 && c[0] < w.x1) return ['spin', d > w.r * 0.86 || (d > w.r * 0.6 && rgb[0] + rgb[1] + rgb[2] < 270) ? 'Tire' : undefined];
+    }
+    if (glass.has(mat)) return ['body', 'Glass Dark'];
+    if (exhaust.has(mat)) return ['body', 'Exhaust'];
+    return ['body', mat === a.paint ? 'Livery' : undefined];
+  } };
+}
+for (const f of await readdir('assets-src/cars/auto').catch(() => [])) if (f.endsWith('.json')) CARS[f.slice(0, -5)] ??= autoCar(JSON.parse(await readFile(`assets-src/cars/auto/${f}`, 'utf8')));
 /** Reads a material's colour texture (core or spec-gloss diffuse) for sampling by texture coordinate. */
 const decoded = new Map();
 async function pixels(mat) {
@@ -160,8 +181,8 @@ for (const [id, car] of Object.entries(CARS)) if (!process.argv[2] || process.ar
     const m = n.getWorldMatrix(), P = p.getAttribute('POSITION'), N = p.getAttribute('NORMAL'), U = p.getAttribute('TEXCOORD_0'), I = p.getIndices(), e = [];
     const det = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[4] * (m[1] * m[10] - m[2] * m[9]) + m[8] * (m[1] * m[6] - m[2] * m[5]);
     const v = (i) => {
-      P.getElement(i, e); const pos = [0, 1, 2].map((k) => (m[k] * e[0] + m[4 + k] * e[1] + m[8 + k] * e[2] + m[12 + k]) * car.scale); if (car.flip) { pos[0] = -pos[0]; pos[2] = -pos[2]; } pos[0] += car.x; pos[1] += car.y; pos[2] += car.z ?? 0;
-      N.getElement(i, e); const nor = [0, 1, 2].map((k) => m[k] * e[0] + m[4 + k] * e[1] + m[8 + k] * e[2]), l = Math.hypot(...nor) || 1; if (car.flip) { nor[0] = -nor[0]; nor[2] = -nor[2]; }
+      P.getElement(i, e); const pos = [0, 1, 2].map((k) => (m[k] * e[0] + m[4 + k] * e[1] + m[8 + k] * e[2] + m[12 + k]) * car.scale); turn(car, pos); pos[0] += car.x; pos[1] += car.y; pos[2] += car.z ?? 0;
+      N.getElement(i, e); const nor = [0, 1, 2].map((k) => m[k] * e[0] + m[4 + k] * e[1] + m[8 + k] * e[2]), l = Math.hypot(...nor) || 1; turn(car, nor);
       return { pos, nor: nor.map((x) => x / l), uv: U ? U.getElement(i, []) : [0, 0] };
     };
     const count = I ? I.getCount() : P.getCount();

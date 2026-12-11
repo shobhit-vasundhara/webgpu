@@ -157,27 +157,36 @@ export class LobbyScreen {
     const copy = h('button.ghost', {
       onclick: async () => { const ok = await copyText(link); this.copiedUntil = ok ? Date.now() + 1500 : 0; if (!ok) this.say(link); this.last = ''; this.render(s); setTimeout(() => { this.last = ''; this.render(s); }, 1600); },
     }, this.copiedUntil > Date.now() ? 'Link copied' : 'Copy invite link');
-    this.el.replaceChildren(h('div.lobby-scroll', {}, h('button.back', { onclick: () => this.app.leaveRoom() }, 'Leave room'),
-      h('div.codebar', {}, h('div', {}, h('label', {}, 'Room code'), h('strong', {}, this.code)), copy), h('p.hint.link', {}, link, home && h('span', {}, ' works for friends on your Wi-Fi.')),
-      host ? trackPicker(this.app, s.track, (id) => this.app.lobby.room?.send('track', id)) : trackPicker(this.app, s.track),
-      h('div.row', {}, 'Laps', host ? segmented([1, 2, 3, 5, 7].map((n): [number, string] => [n, String(n)]), s.laps, (v) => send('laps', v)) : h('span', {}, `${s.laps}`)),
-      h('div.row', {}, 'Mode', host ? segmented<Mode>([['race', 'Race'], ['drift', 'Drift battle']], s.mode as Mode, (v) => send('mode', v)) : h('span', {}, drift ? 'Drift battle' : 'Race')),
-      drift && h('p.hint', {}, 'Highest style score wins the round. Laps set how long the battle runs.'),
-      h('div.row', {}, 'Series', midSeries ? h('span.series-live', {}, `Round ${s.round + 1} of ${s.rounds}`, host && h('button', { onclick: () => send('reset') }, 'End series'))
-        : host ? segmented(SERIES.map((n): [number, string] => [n, n === 1 ? 'Single race' : `${n} rounds`]), s.rounds, (v) => send('rounds', v)) : h('span', {}, s.rounds > 1 ? `${s.rounds} rounds` : 'Single race')),
-      h('div.row', {}, 'Pickups', onOff(s.items, (on) => send('rules', { items: on }))),
-      h('div.row', {}, 'Collisions', onOff(s.contact, (on) => send('rules', { contact: on }))),
-      h('div.grid-head', {}, h('label', {}, table ? (midSeries ? `Standings after round ${s.round} of ${s.rounds}` : 'Final standings') : `Drivers ${list.length}/${MAX_PLAYERS}`)),
-      h(table ? 'ol.drivers.series' : 'ol.drivers', {}, list.map(([id, p]) => h(`li${p.connected ? '' : '.off'}${id === this.me ? '.you' : ''}`, {},
-        h('i', { style: `background:#${PAINTS.find((x) => x.id === p.paint)!.color.toString(16).padStart(6, '0')}` }),
-        h('b', {}, p.name + (id === this.me ? ' (you)' : '')), h('span', {}, getCar(p.car).name),
-        table && h('strong.pts', {}, `${p.points} pts`),
-        h('span', {}, p.connected ? `${Math.round(p.ping / 10) * 10} ms` : 'Reconnecting'),
-        h(p.ready || id === s.host ? 'em.ok' : 'em', {}, id === s.host ? 'Host' : p.ready ? 'Ready' : 'Not ready'),
-        host && id !== this.me && h('button.kick', { onclick: () => this.app.lobby.room?.send('kick', id), ariaLabel: `Remove ${p.name}` }, 'Remove'))))),
+    // The roster sits right under the invite link so friends joining are visible without scrolling, and the
+    // scroll offset is carried across the rebuild: ping alone changes the signature several times a second,
+    // and a fresh .lobby-scroll would otherwise snap back to the top while the player is reading the list.
+    const scrollTop = this.el.querySelector('.lobby-scroll')?.scrollTop ?? 0;
+    const sec = (title: string, extra: Node | false | null, ...body: (Node | string | false)[]) => h('div.lsec', {}, h('div.lsec-head', {}, h('h3', {}, title), extra), ...body);
+    const open = MAX_PLAYERS - list.length;
+    this.el.replaceChildren(h('div.lobby-scroll', {},
+      h('div.ltop', {}, h('button.back', { onclick: () => this.app.leaveRoom() }, 'Leave room'), copy),
+      h('div.codebar', {}, h('label', {}, 'Room code'), h('strong', {}, this.code), h('p.hint.link', {}, link, home && h('span', {}, ' · works for friends on your Wi-Fi'))),
+      sec(table ? (midSeries ? `Standings after round ${s.round} of ${s.rounds}` : 'Final standings') : 'Drivers', h('span.count', {}, `${list.length}/${MAX_PLAYERS}`),
+        h(table ? 'ol.drivers.series' : 'ol.drivers', {}, list.map(([id, p]) => h(`li${p.connected ? '' : '.off'}${id === this.me ? '.you' : ''}`, {},
+          h('i', { style: `background:#${PAINTS.find((x) => x.id === p.paint)!.color.toString(16).padStart(6, '0')}` }),
+          h('div.who', {}, h('b', {}, p.name + (id === this.me ? ' (you)' : '')), h('small', {}, getCar(p.car).name, ' · ', p.connected ? `${Math.round(p.ping / 10) * 10} ms` : 'Reconnecting')),
+          table && h('strong.pts', {}, `${p.points} pts`),
+          h(p.ready || id === s.host ? 'em.ok' : 'em', {}, id === s.host ? 'Host' : p.ready ? 'Ready' : 'Not ready'),
+          host && id !== this.me ? h('button.kick', { onclick: () => this.app.lobby.room?.send('kick', id), ariaLabel: `Remove ${p.name}`, title: `Remove ${p.name}` }, '\u00d7') : h('span.nokick')))),
+        !table && open > 0 ? h('p.seats', {}, list.length < 2 ? `Share the code or link. ${open} seats open.` : `${open} ${open === 1 ? 'seat' : 'seats'} open`) : false),
+      sec('Track', !host && h('span.count', {}, 'Host picks'), host ? trackPicker(this.app, s.track, (id) => this.app.lobby.room?.send('track', id)) : trackPicker(this.app, s.track)),
+      sec('Rules', null, h('div.rules', {},
+        h('div.row', {}, 'Laps', host ? segmented([1, 2, 3, 5, 7].map((n): [number, string] => [n, String(n)]), s.laps, (v) => send('laps', v)) : h('span', {}, `${s.laps}`)),
+        h('div.row', {}, 'Mode', host ? segmented<Mode>([['race', 'Race'], ['drift', 'Drift battle']], s.mode as Mode, (v) => send('mode', v)) : h('span', {}, drift ? 'Drift battle' : 'Race')),
+        drift && h('p.hint', {}, 'Highest style score wins the round. Laps set how long the battle runs.'),
+        h('div.row', {}, 'Series', midSeries ? h('span.series-live', {}, `Round ${s.round + 1} of ${s.rounds}`, host && h('button', { onclick: () => send('reset') }, 'End series'))
+          : host ? segmented(SERIES.map((n): [number, string] => [n, n === 1 ? 'Single' : `${n} rounds`]), s.rounds, (v) => send('rounds', v)) : h('span', {}, s.rounds > 1 ? `${s.rounds} rounds` : 'Single race')),
+        h('div.row', {}, 'Pickups', onOff(s.items, (on) => send('rules', { items: on }))),
+        h('div.row', {}, 'Collisions', onOff(s.contact, (on) => send('rules', { contact: on })))))),
       h('div.actions', {}, host ? h('button.primary', { disabled: few || waiting > 0, onclick: () => send('start') }, few ? 'Waiting for friends to join' : waiting ? `Waiting for ${waiting} to ready up` : go)
         : h(mine.ready ? 'button.ghost' : 'button.primary', { onclick: () => send('ready', !mine.ready) }, mine.ready ? 'Cancel ready' : 'Ready'), h('button.ghost', { onclick: () => this.app.go('garage') }, 'Change car')), this.notice);
-    if (focus >= 0) this.el.querySelectorAll('button')[focus]?.focus();
+    const scroller = this.el.querySelector('.lobby-scroll'); if (scroller) scroller.scrollTop = scrollTop;
+    if (focus >= 0) this.el.querySelectorAll('button')[focus]?.focus({ preventScroll: true });
   }
 }
 
@@ -249,7 +258,7 @@ export function settings(app: App, close: () => void) {
       : tab === 'Controls' ? [h('div.row', {}, 'Driving', segmented([['full', 'Easy'], ['brake', 'Normal'], ['off', 'Pro']], s.assist, (v) => { s.assist = v; app.save(); })),
         ...gearbox(app), h('p.hint', {}, 'Launch: press the throttle just before GO.'), ...(Object.keys(ACTIONS) as Action[]).map((a) => h('div.row', {}, ACTIONS[a], h('button.key', { onclick: (e: Event) => bind(e.currentTarget as HTMLElement, a) }, s.keys[a].map(keyName).join('  or  ')))),
         num('keySensitivity', 'Keyboard steering', 0.5, 1), num('padSensitivity', 'Gamepad steering', 0.5, 1.5), num('deadZone', 'Stick dead zone', 0, 0.4), num('padCurve', 'Stick response curve', 1, 2.6), num('rumble', 'Vibration', 0, 1), h('p.hint', {}, `${app.input.padName ? `Connected: ${app.input.padName}. ` : ''}Gamepad: triggers drive, A drifts, B nitro, bumpers shift gears in manual, Y camera, Back recovers.`), h('button.ghost', { onclick: () => { s.keys = structuredClone(DEFAULT_KEYS); app.save(); draw(); } }, 'Reset keys')]
-      : [h('p', {}, 'Car based on “Car Concept” by Eric Chadwick, Darmstadt Graphics Group, and Unity Fan. CC BY 4.0, via Khronos glTF Sample Assets. Modified: logos removed, parts merged, levels of detail and aero parts added.'), h('p', {}, '“BMW M4 Competition M Package” by SRT Performance, CC BY 4.0. “(FREE) Porsche 911 Carrera 4S” by Karol Miklas (Lionsharp Studios), CC BY-SA 4.0; our modified version is shared under the same licence. “FREE 1975 Porsche 911 (930) Turbo” by Karol Miklas (Lionsharp Studios), CC BY 4.0. “Nissan GTR R35” by Ciasny, CC BY 4.0. “BMW E36 M3” by Martin Trafas (Bexxie), “Custom Uras S14” by DRIVER-FIRE, “Toyota Mark II (JZX100) Drift” by Mona x Supercars “Aston Martin F1 AMR23 2023” by Redgrund and “Lightning McQueen” by DinseyPixarCarsModels, all CC BY 4.0. “Harlow’s Chevrolet Corvette Stingray NFS Unbound” by Ddiaz Design, CC BY-NC-SA 4.0. All via Sketchfab. Modified: repainted, parts removed and merged, levels of detail added. BMW, Porsche, Nissan, Toyota, Aston Martin and Chevrolet names and designs, and Lightning McQueen (Disney/Pixar), belong to their owners, who are not affiliated with this game.'), h('p', {}, 'Skies, ground textures, plants and rocks from Poly Haven, CC0.'), h('p', {}, 'Built with three.js, Rapier and Colyseus. Typeface: Saira, SIL Open Font License.')];
+      : [...CARS.filter((c) => c.credit).map((c) => h('p', {}, c.credit!)), h('p', {}, 'Car based on “Car Concept” by Eric Chadwick, Darmstadt Graphics Group, and Unity Fan. CC BY 4.0, via Khronos glTF Sample Assets. Modified: logos removed, parts merged, levels of detail and aero parts added.'), h('p', {}, '“BMW M4 Competition M Package” by SRT Performance, CC BY 4.0. “(FREE) Porsche 911 Carrera 4S” by Karol Miklas (Lionsharp Studios), CC BY-SA 4.0; our modified version is shared under the same licence. “FREE 1975 Porsche 911 (930) Turbo” by Karol Miklas (Lionsharp Studios), CC BY 4.0. “Nissan GTR R35” by Ciasny, CC BY 4.0. “BMW E36 M3” by Martin Trafas (Bexxie), “Custom Uras S14” by DRIVER-FIRE, “Toyota Mark II (JZX100) Drift” by Mona x Supercars “Aston Martin F1 AMR23 2023” by Redgrund and “Lightning McQueen” by DinseyPixarCarsModels, all CC BY 4.0. “Harlow’s Chevrolet Corvette Stingray NFS Unbound” by Ddiaz Design, CC BY-NC-SA 4.0. All via Sketchfab. Modified: repainted, parts removed and merged, levels of detail added. BMW, Porsche, Nissan, Toyota, Aston Martin and Chevrolet names and designs, and Lightning McQueen (Disney/Pixar), belong to their owners, who are not affiliated with this game.'), h('p', {}, 'Skies, ground textures, plants and rocks from Poly Haven, CC0.'), h('p', {}, 'Built with three.js, Rapier and Colyseus. Typeface: Saira, SIL Open Font License.')];
     el.replaceChildren(back(app, close), head('Settings'), h('div.tabs', { role: 'tablist' }, ['Graphics', 'Sound', 'Controls', 'Credits'].map((t) => h(t === tab ? 'button.on' : 'button', { role: 'tab', ariaSelected: String(t === tab), onclick: () => { tab = t; draw(); } }, t))), h('div.body', {}, body));
   };
   const bind = (b: HTMLElement, a: Action) => {
