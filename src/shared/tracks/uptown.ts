@@ -13,8 +13,9 @@ export const uptown: TrackDef = {
   id: 'uptown', name: 'Uptown Grid', subtitle: 'Midtown blocks after the rain', theme: 'city',
   laps: 2, halfWidth: 8, shoulder: 1.6, shoulderSurface: 'concrete', wetness: 0.7, points: cornerLoop(CORNERS, [-360, 220]),
   sections: [],
-  // Hidden: a service alley cuts the corner off the northern block.
-  shortcuts: [{ from: 0.68, to: 0.75, via: [[0.715, -130]], halfWidth: 4, surface: 'paved' }],
+  // Hidden: a service alley cuts the corner off the northern block. 85 m out, not 130: with slip-road ends
+  // the deeper detour forced a 14 m hairpin on the way back.
+  shortcuts: [{ from: 0.68, to: 0.75, via: [[0.715, -85]], halfWidth: 4, surface: 'paved' }],
   // Same buildings and road kit as Neon District, by daylight instead of midnight, so the two city
   // tracks don't read as the same place: an already-shipped sky asset, no new download.
   look: {

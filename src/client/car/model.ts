@@ -93,7 +93,7 @@ function fitToCar(scene: THREE.Group, spec: CarSpec) {
 
 /** Tailpipe x, y, z; a fourth value marks a single pipe on that side only (1 left, -1 right), otherwise a pair. */
 /** A part's own colour, artwork included, for tunnel lamps to light: a plain colour here greys out a printed livery. */
-const albedo = (s: THREE.MeshStandardMaterial): any => { const c = vec3(s.color.r, s.color.g, s.color.b); return s.map ? texture(s.map).rgb.mul(c) : c; };
+const albedo = (s: { color: THREE.Color; map: THREE.Texture | null }): any => { const c = vec3(s.color.r, s.color.g, s.color.b); return s.map ? texture(s.map).rgb.mul(c) : c; };
 const EXHAUST: Record<string, [number, number, number, number?]> = {
   concept: [0.34, 0.36, -1.9], m4: [0.12, 0.32, -2.38], p911: [0.6, 0.22, -2.05], p930: [0.52, 0.2, -2.1], r35: [0.62, 0.34, -2.18],
   e36: [0.51, 0.3, -2.12, 1], s14: [0.49, 0.25, -2.08, 1], jzx100: [0.45, 0.24, -2.55, 1], amr23: [0, 0.52, -2.22, 1], mcqueen: [0.32, 0.32, -2.3], c8: [0.58, 0.38, -2.2],
@@ -226,7 +226,6 @@ export class CarModel {
     }
     const m = new THREE.MeshStandardNodeMaterial({ ...base, name: s.name });
     m.aoNode = this.sky;
-    m.emissiveNode = this.lampGlow(albedo(s), s.name.startsWith('Tire') ? 0 : 0.15);
     if ((s.name === 'Tail' || s.name === 'Lamp') && s.map) { const t = texture(s.map), c: any = t.rgb; m.colorNode = c; m.emissiveNode = c.mul(s.name === 'Tail' ? this.brake.mul(2.6).add(0.35) : this.head.mul(0.45)); m.metalness = 0; m.metalnessMap = null; m.roughness = 0.12; m.roughnessMap = null; }
     else if (s.name === 'Headglass') { m.map = m.normalMap = m.roughnessMap = m.metalnessMap = null; m.color.setHex(0x7d858b); m.metalness = 0.7; m.roughness = 0.14; m.emissiveNode = vec3(0.95, 0.97, 1).mul(pow(normalView.dot(positionViewDirection).clamp(0, 1), float(3))).mul(this.head.mul(0.3)); }
     else if (s.name === 'Brakelight Side') { m.color.setHex(0x4a0303); m.roughness = 0.15; m.metalness = 0; m.emissiveNode = vec3(0.25, 0.005, 0.003).mul(this.brake.add(0.3)); }
@@ -239,6 +238,9 @@ export class CarModel {
     else if (s.name === 'Exhaust') m.side = THREE.DoubleSide;
     else if (s.name === 'Rim2') { m.color.setHex(0x9a9da2); m.roughness = 0.22; }
     else if (s.name === 'Rim1') { m.color.setHex(0x17181a); m.metalness = 0.6; m.roughness = 0.35; }
+    // Tunnel and night glow from the material as finally set up, not the source's: some models ship tyres as
+    // plain white that is only darkened above, and the glow built from that white lit them up in every tunnel.
+    if (!m.emissiveNode) m.emissiveNode = this.lampGlow(albedo(m), s.name.startsWith('Tire') ? 0 : 0.15);
     return m;
   }
 

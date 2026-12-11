@@ -258,10 +258,17 @@ export class Path {
     const y0 = main.pose(sFrom0).pos.y, y1 = main.pose(sTo).pos.y;
     const side = (lat: number) => Math.sign(lat) || 1, first = side(def.via[0][1]), last = side(def.via.at(-1)![1]);
     const at = (s: number, lat: number, y?: number): [number, number, number] => { const p = main.pose(s, lat).pos; return [p.x, y ?? p.y, p.z]; };
+    // Peel-off points: the branch leaves and rejoins along the road at a shallow angle, like a real slip road.
+    // Without them the spline went straight from the road edge to a via point far to the side, so both ends met
+    // the main road as a blunt T-junction at close to 90 degrees.
+    const viaS = def.via.map(([f]) => { let s = f * L; if (s < sFrom0) s += L; return s; });
+    // 25 m out at 0.7 m per metre (about 35 degrees) kept every shortcut's tightest bend at 32 m or wider.
+    const PEEL = 25, SLOPE = 0.7;
+    const peelIn = Math.min(PEEL, (viaS[0] - sFrom0) * 0.3), peelOut = Math.min(PEEL, (sTo - viaS.at(-1)!) * 0.3), edge = main.def.halfWidth + 1.5;
     const ctrl: [number, number, number][] = [
-      at(this.sFrom, first * main.def.halfWidth * 0.35), at(sFrom0, first * (main.def.halfWidth + 1.5)),
-      ...def.via.map(([f, lat, dy = 0]) => { let s = f * L; if (s < sFrom0) s += L; const u = (s - sFrom0) / (sTo - sFrom0); return at(s, lat, y0 + (y1 - y0) * u + dy); }),
-      at(sTo, last * (main.def.halfWidth + 1.5)), at(sTo + lead, last * main.def.halfWidth * 0.35),
+      at(this.sFrom, first * main.def.halfWidth * 0.35), at(sFrom0, first * edge), at(sFrom0 + peelIn, first * (edge + peelIn * SLOPE)),
+      ...def.via.map(([, lat, dy = 0], k) => { const s = viaS[k], u = (s - sFrom0) / (sTo - sFrom0); return at(s, lat, y0 + (y1 - y0) * u + dy); }),
+      at(sTo - peelOut, last * (edge + peelOut * SLOPE)), at(sTo, last * edge), at(sTo + lead, last * main.def.halfWidth * 0.35),
     ];
     const dense = sampleOpen(ctrl, 40);
     const acc = [0];

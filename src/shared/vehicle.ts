@@ -133,7 +133,11 @@ export function stepVehicle(body: RigidBody, st: VehicleState, spec: TunedSpec, 
     // The threshold sits well past the tyre's own peak-grip angle (8 deg, see tyreCurve): a tight,
     // grip-limited corner already runs a natural slip close to that peak, and triggering off it would
     // escalate ordinary hard cornering into a much wider involuntary drift the driver never asked for.
-    const natural = Math.abs(beta) > 0.26 && Math.abs(st.steer) > 0.15 && Math.sign(beta) === Math.sign(st.steer);
+    // Raised from 15 to 22 degrees with the stability control below: hard cornering on a keyboard brushes 15 now and
+    // then, and an unasked-for slide mid-bend is exactly what makes a car feel like it can't be turned cleanly.
+    // Not while braking: a player braking into a bend wants to slow and turn, and the stability control below
+    // handles any swing. Deliberate brake drifts go through the brake-and-throttle feint or the handbrake.
+    const natural = Math.abs(beta) > 0.38 && Math.abs(st.steer) > 0.15 && Math.sign(beta) === Math.sign(st.steer) && brake < 0.3;
     if (!locked && speed > 12 && st.air < 0.1 && (kicked || natural)) st.drift = Math.sign(st.steer);
   } else {
     const counter = st.steer * st.drift;
@@ -255,7 +259,9 @@ export function stepVehicle(body: RigidBody, st: VehicleState, spec: TunedSpec, 
       const cap = mu * load;
       // Longitudinal: engine, brakes, rolling resistance.
       let fx = (drive * (wheel.front ? spec.driveFront : 1 - spec.driveFront)) / 2;
-      const brakeF = locked ? cap : brake * m * 23 * (wheel.front ? 0.31 : 0.19);
+      // Rear brakes stop short of the tyre's limit so it keeps side grip: a hard stop while turning would otherwise
+      // leave the tail with nothing to hold it, and the car swaps ends instead of slowing (arcade brake balance).
+      const brakeF = locked ? cap : Math.min(brake * m * 23 * (wheel.front ? 0.31 : 0.19), wheel.front ? Infinity : cap * 0.55);
       const resist = brakeF + (handbrake && !wheel.front ? cap * 0.35 : 0) + m * 0.05 + (throttle < 0.05 ? m * 0.28 : 0) + surf.rough * m * 0.3;
       fx -= clamp((a * m) / 4 / DT * 0.8, -resist, resist);
       const fxMax = cap * 0.94; // traction control and ABS
@@ -266,7 +272,9 @@ export function stepVehicle(body: RigidBody, st: VehicleState, spec: TunedSpec, 
       let fy = -tyreCurve(alpha) * cap;
       // While drifting, steering meters how hard the tyres pull the car around the bend.
       fy *= lerp(1, 0.82 + 0.2 * clamp(st.steer * st.drift, -1, 1), st.slide);
-      const room = Math.sqrt(Math.max(0.12, 1 - (fx / cap) ** 2 * (1 - 0.6 * rearSlide)));
+      // Friction circle, softened: full braking or drive still leaves most of the side grip, so a player can brake
+      // into a bend without the car washing out or spinning. Only half the penalty a real tyre would take.
+      const room = Math.sqrt(Math.max(0.12, 1 - (fx / cap) ** 2 * 0.5 * (1 - 0.6 * rearSlide)));
       fy *= room;
       const stop = (Math.abs(b) * m) / 4 / DT * 0.7;
       fy = clamp(fy, -stop, stop);
@@ -305,13 +313,34 @@ export function stepVehicle(body: RigidBody, st: VehicleState, spec: TunedSpec, 
     if (st.drift) {
       // Steering sets the angle; throttle adds to it (power on swings the tail wider, lifting tucks it in).
       const target = st.drift * spec.driftAngle * clamp(0.62 + 0.38 * st.steer * st.drift + (handbrake ? 0.12 : 0) + (throttle - 0.6) * 0.2, 0.3, 1.1);
-      const turn = (st.drift * gripAccel * 0.72) / Math.max(speed, 12);
+      // Arcade carve: holding the turn bends the slide's path tighter than grip alone could (up to about 1.3 times
+      // the car's grip), letting go runs it wider, countersteer straightens it out. Without this a drift turned
+      // less sharply than plain cornering, so any slide into a tight bend ended in the outside wall.
+      const hold = clamp(st.steer * st.drift, -1, 1), carve = st.slide * 0.58 * clamp01((hold + 0.2) / 1.2) ** 1.3;
+      const turn = (st.drift * gripAccel * (0.72 + carve)) / Math.max(speed, 12);
       want = turn + (target - beta) * 3.4; gain = lerp(3.2, 9, st.slide); // ramps in with st.slide, not a snap on entry
+      if (carve > 0 && speed > 8) {
+        // Push sideways toward the inside of the slide (+ drift turns left; left of travel is (uz, 0, -ux)), then
+        // scrub a little speed for it.
+        const hv = Math.hypot(v.x, v.z) || 1, ux = v.x / hv, uz = v.z / hv, turnA = st.drift * gripAccel * carve, scrub = 2.2 * carve;
+        F.x += m * (turnA * uz - scrub * ux); F.z += m * (-turnA * ux - scrub * uz);
+      }
     } else {
       want = clamp((vLong * Math.tan(wheelAngle)) / WHEELBASE, -gripAccel / Math.max(speed, 6), gripAccel / Math.max(speed, 6));
-      gain = lerp(3.2, 6, st.slide);
+      // Firmer at speed: a key tap at 200 km/h used to swing the nose to a yaw rate five times what the tyres could
+      // turn the car at, so the body weaved left and right of its path. Settling the yaw onto the path makes a tap a
+      // clean lane change instead of a wobble.
+      gain = lerp(lerp(3.2, 7.5, clamp01((speed - 15) / 35)), 6, st.slide);
+      // Stability control outside a drift: once the tail swings past about 10 degrees, steer the yaw back against
+      // the slide, harder the further it goes. Snap oversteer from a lift, a brake or a quick left-right flick then
+      // never turns into a spin; a deliberate drift (handbrake or brake tap) is a different state and is left alone.
+      // Kicks in earlier the faster the car goes: at F1 speeds 10 degrees of slip is already most of a spin.
+      const swing = clamp01((Math.abs(beta) - lerp(0.17, 0.085, clamp01((speed - 30) / 40))) * 5);
+      if (swing > 0 && speed > 8) { want -= beta * 3.5 * swing; gain = Math.max(gain, lerp(3.2, 8, swing)); }
     }
-    const t = clamp((want - r) * gain, -14, 14) * I.y * Math.min(1, speed / 5);
+    // More authority at speed: a light, high-grip car could out-torque the old fixed limit and overshoot its yaw.
+    const lim = lerp(14, 28, clamp01((speed - 30) / 40));
+    const t = clamp((want - r) * gain, -lim, lim) * I.y * Math.min(1, speed / 5);
     T.x += up.x * t; T.y += up.y * t; T.z += up.z * t;
     // Drifting should reward, not punish: hand back part of the speed the tyres scrub off.
     if (st.slide > 0.3 && throttle > 0.2) {
@@ -338,7 +367,7 @@ export function stepVehicle(body: RigidBody, st: VehicleState, spec: TunedSpec, 
  *  smoothly instead of catching on the joints of a segmented collision mesh. */
 function barriers(body: RigidBody, spec: TunedSpec, st: VehicleState, track: Track, tel: Telemetry, m: number, iy: number) {
   const q = body.rotation(), p = body.translation();
-  let fixX = 0, fixY = 0, fixZ = 0, scrape = 0;
+  let fixX = 0, fixY = 0, fixZ = 0, scrape = 0, wnx = 0, wnz = 0;
   for (const corner of cornersOf(spec)) {
     const r = rotate(q, corner), x = p.x + r.x, z = p.z + r.z;
     track.surface(x, z, st.hint, surf);
@@ -355,7 +384,7 @@ function barriers(body: RigidBody, spec: TunedSpec, st: VehicleState, track: Tra
     const vn = v.x * nx + v.z * nz;
     fixX = Math.abs(nx * depth) > Math.abs(fixX) ? nx * depth : fixX;
     fixZ = Math.abs(nz * depth) > Math.abs(fixZ) ? nz * depth : fixZ;
-    scrape = 1;
+    scrape = 1; wnx = nx; wnz = nz;
     if (vn < 0) {
       const lever = r.z * nx - r.x * nz;
       const j = (-vn * 1.12) / (1 / m + (lever * lever * 0.55) / iy);
@@ -363,11 +392,30 @@ function barriers(body: RigidBody, spec: TunedSpec, st: VehicleState, track: Tra
       const f = clamp(-vt * m * 0.02, -j * 0.16, j * 0.16);
       const J = vec(nx * j + tx * f, 0, nz * j + tz * f);
       body.applyImpulse(J, true);
-      body.applyTorqueImpulse(vec(0, (r.z * J.x - r.x * J.z) * 0.55, 0), true);
+      // Only a little of the hit becomes spin: open-wheel cars have a wheel at every corner, so most hits land
+      // far from the centre and the full lever spun them round on the spot (9.8 rad/s from a glancing touch).
+      body.applyTorqueImpulse(vec(0, (r.z * J.x - r.x * J.z) * 0.22, 0), true);
       tel.impact = Math.max(tel.impact, clamp01((-vn - 1.5) / 16));
     }
     tel.contactPoint.x = x; tel.contactPoint.y = p.y + r.y; tel.contactPoint.z = z;
   }
   tel.scrape = scrape;
+  // Wall ride: on a glancing contact, turn the car to run along the barrier and drop the speed into it, so it slides
+  // off and carries on instead of pinning its nose to the wall or bouncing back across the road.
+  if (scrape) {
+    const lv = body.linvel(), hv = Math.hypot(lv.x, lv.z), f = rotate(q, vec(0, 0, 1));
+    if (hv > 4) {
+      // Aim about 6 degrees off the wall, not flat along it, and leave it at a walking pace: lined up exactly
+      // parallel, the car just kept rubbing the barrier and felt glued to it.
+      let tx = -wnz, tz = wnx; if (tx * lv.x + tz * lv.z < 0) { tx = -tx; tz = -tz; }
+      tx += wnx * 0.1; tz += wnz * 0.1;
+      const err = Math.atan2(f.z * tx - f.x * tz, f.x * tx + f.z * tz);
+      if (Math.abs(err) < 1.05) {
+        const w = body.angvel(); body.setAngvel(vec(w.x, lerp(w.y, clamp(err * 5, -3, 3), 0.18), w.z), true);
+        const off = lv.x * wnx + lv.z * wnz, push = Math.max(0, 1.6 - off);
+        body.setLinvel(vec(lv.x + wnx * push, lv.y, lv.z + wnz * push), true);
+      }
+    }
+  }
   if (fixX || fixY || fixZ) body.setTranslation(vec(p.x + fixX, p.y + fixY, p.z + fixZ), true);
 }

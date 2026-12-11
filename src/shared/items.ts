@@ -14,7 +14,9 @@ export function buildItems(t: Track): Item[] {
   const open = (from: number, to: number) => { for (let s = from; s <= to; s += 12) if (['tunnel', 'bridge'].includes(t.kindAt(s / L) ?? '')) return false; return true; };
   // Ramps want a straight run-up and a long straight landing.
   const spots: [number, number][] = [];
-  for (let s = 260; s < L - 330; s += 12) if (open(s - 20, s + 160)) spots.push([bend(s - 45, s + 135), s]);
+  // 220 m of open road before the kicker: coming out of a dark tunnel or off a bridge, a player needs time to see
+  // it, and a car arriving flat out at it unwarned is launched sideways into the barrier.
+  for (let s = 260; s < L - 330; s += 12) if (open(s - 220, s + 160)) spots.push([bend(s - 45, s + 135), s]);
   const ramps: number[] = [];
   for (const [b, s] of spots.sort((a, c) => a[0] - c[0])) if (b < 0.0052 && ramps.length < (t.def.ramps ?? 5) && ramps.every((r) => Math.abs(r - s) > L / 7)) ramps.push(s);
   let group = 0, flip = 1;
