@@ -8,6 +8,7 @@ import type { Quality } from '../render/quality';
 import { createSky, type SkyOptions } from '../render/sky';
 import { Heightfield } from './heightfield';
 import { fbm, ridged } from './noise';
+import { adSpots, buildAds } from './ads';
 import { buildCity } from './city';
 import { ItemsView } from './items';
 import { buildOcean } from './ocean';
@@ -108,6 +109,8 @@ export async function buildWorld(track: Track, renderer: THREE.WebGPURenderer, a
   if (reflection) reflected(structures);
   if (track.def.theme === 'city') { const city = buildCity(track, hf); if (reflection) reflected(city); scene.add(city); }
   if (track.def.theme === 'coast') { scene.add(buildOcean(hf, dir, new THREE.Color(look.sun))); scene.add(islands(rock)); }
+  // Sponsor boards are scenery only: no collision, so they cannot change how a race plays.
+  try { const ads = buildAds(track, hf, look.night); if (reflection) reflected(ads); scene.add(ads); } catch (e) { console.warn('sponsor boards skipped', e); }
   if (look.trees.length) await scatter(scene, track, hf, look, assets, q);
 
   return {
@@ -135,6 +138,8 @@ async function scatter(scene: THREE.Scene, track: Track, hf: Heightfield, look: 
   const put = (n: string, s: PlantSpot) => { const l = spots.get(n); if (l) l.push(s); else spots.set(n, [s]); };
   const coast = track.def.theme === 'coast', tunnel = (i: number) => track.kindAt(i / track.count) === 'tunnel';
   const tries = Math.round(track.count * (coast ? 26 : 44) * q.plants);
+  // Keep sponsor boards in view: no trees or bushes right around them.
+  const boards = adSpots(track, hf).map(({ x, z }) => [x, z]);
   for (let k = 0; k < tries; k++) {
     const i = Math.floor(r() * track.count), side = r() < 0.72 ? 1 : -1, near = r();
     const d = track.wall[i] + 2.4 + Math.pow(near, 2.4) * 230, lat = side * d;
@@ -142,6 +147,7 @@ async function scatter(scene: THREE.Scene, track: Track, hf: Heightfield, look: 
     const pick = r(), size = r(), seed = r();
     const rd = Math.abs(hf.roadDistance(x, z));
     if (rd < track.wall[i] + 2 || (tunnel(i) && rd < 26)) continue;
+    if (boards.some(([bx, bz]) => (bx - x) ** 2 + (bz - z) ** 2 < 14 * 14)) continue;
     const y = hf.at(x, z), sl = hf.slope(x, z);
     if (coast && y < 3) { if (y > -1.5 && pick < 0.5) rocks.push(rockAt(x, y, z, 0.6 + size * size * 3.4, r)); continue; }
     // Keep the sea in view: trees on that side only grow in occasional groves.

@@ -9,10 +9,16 @@ h1{font-size:clamp(38px,5vw,64px);line-height:.95;font-weight:800;font-stretch:8
 header p{margin:8px 0 0;color:var(--dim);font-size:17px}
 .logo b{display:block;font-weight:850;font-stretch:75%;font-size:clamp(56px,8.5vw,124px);line-height:.8;letter-spacing:-.03em}.logo b+b{color:var(--hot)}
 .menu,.panel{position:absolute;inset:0 auto 0 0;display:flex;flex-direction:column;pointer-events:auto;animation:in .4s cubic-bezier(.2,.8,.2,1)}
+@keyframes fade{from{opacity:0}}
 @keyframes in{from{opacity:0;transform:translateX(-14px) scale(.985)}}
 .menu{padding:clamp(24px,6vh,64px) clamp(24px,5vw,80px);width:min(900px,100%);justify-content:space-between;background:linear-gradient(90deg,rgb(10 12 15/.66),rgb(10 12 15/.42) 40%,rgb(10 12 15/.12) 78%,transparent);pointer-events:none}
 .menu nav{display:flex;flex-direction:column;align-items:flex-start}
 .item{display:flex;align-items:baseline;gap:18px;padding:7px 0;transition:transform .18s}.item b{font-size:clamp(26px,3.4vh,36px);font-weight:750;font-stretch:85%;line-height:1.1}.item span{color:var(--dim);opacity:0;transition:opacity .18s}
+.sponsors{position:absolute;right:clamp(20px,3vw,40px);bottom:clamp(18px,4vh,40px);pointer-events:auto;animation:fade .6s .2s both;display:flex;align-items:center;gap:22px;padding:10px 18px;border-radius:3px;background:rgb(10 12 15/.55);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+.sponsors small{color:var(--dim);font-size:11px;letter-spacing:.14em;text-transform:uppercase}
+.sponsors a{display:flex;align-items:center;font-weight:700;opacity:.72;transition:opacity .15s}.sponsors a:hover,.sponsors a:focus-visible{opacity:1}
+.sponsors img{height:24px;width:auto;display:block}
+@media (max-width:700px),(max-height:520px){.sponsors{display:none}}
 .item.first b{font-size:clamp(40px,6vh,60px)}.item:hover,.item:focus-visible{transform:translateX(10px)}.item:hover b,.item:focus-visible b{color:var(--hot)}.item:hover span,.item:focus-visible span{opacity:1}
 .panel{width:min(560px,100%);padding:40px clamp(22px,3.6vw,56px) 36px;gap:22px;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;
   background:linear-gradient(100deg,rgb(9 11 14/.96) 0%,rgb(9 11 14/.93) 55%,rgb(9 11 14/.76) 80%,rgb(9 11 14/0) 100%);

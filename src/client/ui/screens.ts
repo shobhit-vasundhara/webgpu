@@ -6,6 +6,7 @@ import { getTrack, TRACKS } from '../../shared/tracks';
 import type { App } from '../app';
 import { brief, CAR_STARS, EVENTS, eventOpen, goalText, levelCost, nextEvent, price, setLevel, TEST_MODE, totalStars, unlocked, type CareerEvent } from '../game/career';
 import { DEFAULT_KEYS, type Action, type Settings } from '../game/settings';
+import { SPONSORS } from '../sponsors';
 import { clock, h, ordinal, outline, svg } from './dom';
 
 const back = (app: App, to: () => void) => h('button.back', { onclick: () => { app.audio.ui('back'); to(); } }, 'Back');
@@ -25,10 +26,18 @@ export function gearbox(app: App) {
 export function menu(app: App) {
   const next = nextEvent(app.settings);
   const item = (label: string, note: string, go: () => void, cls = '') => h('button.item' + cls, { onclick: go }, h('b', {}, label), h('span', {}, note));
-  return h('section.menu', {}, h('div.logo', {}, h('b', {}, 'Apex'), h('b', {}, 'Horizon')), h('nav', {},
+  // The partner strip sits beside the menu, not in it, so it anchors to the screen corner and skips the slide-in.
+  return h('div', {}, h('section.menu', {}, h('div.logo', {}, h('b', {}, 'Apex'), h('b', {}, 'Horizon')), h('nav', {},
     item(app.settings.races ? 'Continue' : 'Start racing', `${next.name}. ${brief(next)}`, () => void app.continueCareer(), '.first'), item('Play with friends', 'Open a room and share the link', () => app.go('online')), item('Career', `${totalStars(app.settings)} of ${EVENTS.length * 3} stars`, () => app.go('career')), item('Quick race', 'Any track, your rules', () => app.go('solo')), item('Tracks', 'Maps, jumps and boosts', () => app.go('tracks')),
     item('Garage', getCar(app.settings.car).name, () => app.go('garage')),
-    item('Profile', app.settings.name, () => app.go('profile')), item('Settings', 'Graphics, sound, controls', () => app.go('settings'))));
+    item('Profile', app.settings.name, () => app.go('profile')), item('Settings', 'Graphics, sound, controls', () => app.go('settings')))),
+    sponsors());
+}
+
+/** Partner logos under the menu. Each opens the partner's site in a new tab; a logo that fails to load falls back to its name. */
+function sponsors() {
+  return h('div.sponsors', {}, h('small', {}, 'Partners'), SPONSORS.map((sp) => h('a', { href: sp.url, target: '_blank', rel: 'noopener noreferrer sponsored', title: `${sp.name}: ${sp.line}` },
+    h('img', { src: sp.logo, alt: sp.name, draggable: false, onerror: (e: Event) => (e.currentTarget as HTMLElement).replaceWith(sp.name) }))));
 }
 
 export function solo(app: App) {
