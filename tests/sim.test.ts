@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { AiDriver, RacingLine } from '../src/shared/ai';
 import { CARS } from '../src/shared/cars';
 import { CHECKPOINTS } from '../src/shared/constants';
-import { F_ANALOG, F_HANDBRAKE, F_MANUAL, F_NITRO, F_RECOVER, F_SHIFT_DOWN, F_SHIFT_UP, NEUTRAL, quantize, readInput, writeInput } from '../src/shared/input';
+import { F_ANALOG, F_HANDBRAKE, F_MANUAL, F_NITRO, F_RECOVER, F_SHIFT_DOWN, F_SHIFT_UP, F_SPIN, NEUTRAL, quantize, readInput, writeInput } from '../src/shared/input';
 import { DriftMeter } from '../src/shared/drift-meter';
 import { decodeInputs, decodeSnapshot, encodeInputs, encodeSnapshot } from '../src/shared/protocol';
 import { award, driftOrder, movement, resetSeries, standings, type Entry } from '../src/shared/series';
@@ -219,6 +219,79 @@ describe('controls', () => {
   });
 });
 
+describe('hitting the side of a tunnel', () => {
+  // Thrown at the lining at an angle, then four seconds on the throttle with one set of keys.
+  const hit = (id: string, at: number, car: string, side: number, v: number, deg: number, steer: (t: number) => number) => {
+    const t = getTrack(id), sim = new RaceSim(t, 1); sim.startTick = 0; const c = sim.addCar(0, car, 0), p = t.pose(at * t.length, side * 5, 0.44), a = (side * deg * Math.PI) / 360, h = Math.sin(a), k = Math.cos(a), r = p.rot;
+    c.body.setTranslation(p.pos, true); c.body.setRotation({ x: r.x * k - r.z * h, y: r.y * k + r.w * h, z: r.z * k + r.x * h, w: r.w * k - r.y * h }, true);
+    const q = c.body.rotation(); c.body.setLinvel({ x: 2 * (q.x * q.z + q.w * q.y) * v, y: 2 * (q.y * q.z - q.w * q.x) * v, z: (1 - 2 * (q.x * q.x + q.y * q.y)) * v }, true); c.state.hint = -1; c.state.gear = 4; c.progress.s = at * t.length;
+    let swings = 0, last = 0, air = 0;
+    for (let i = 0; i < 240; i++) { c.input = { ...NEUTRAL, throttle: 1, steer: steer(i) }; sim.step(); const w = c.body.angvel().y, s = Math.abs(w) > 0.5 ? Math.sign(w) : 0; if (s && last && s !== last) swings++; if (s) last = s; if (c.state.air > 0.05) air++; }
+    return { swings, air, speed: c.tel.speed };
+  };
+  it('never leaves the nose swinging left and right', () => {
+    for (const car of ['m4', 'p911']) for (const side of [1, -1]) for (const at of [0.41, 0.43]) { const r = hit('coastal', at, car, side, 25, 40, (i) => (i > 25 ? -side : 0)); expect(r.swings).toBeLessThan(12); }
+  });
+  it('keeps a fast car on its wheels', () => { for (const side of [1, -1]) for (const deg of [8, 20]) { const r = hit('mountain', 0.535, 'amr23', side, 60, deg, () => side); expect(r.air).toBeLessThan(12); expect(r.swings).toBeLessThan(8); expect(r.speed).toBeGreaterThan(20); } });
+});
+
+describe('holding a drift', () => {
+  // Open ground at 35 m/s, so only the car and the keys matter.
+  const slide = () => {
+    const sim = make(1, 'monza'), [c] = sim.cars, p = sim.track.pose(200, 0, 0.44), keep = Float32Array.from(sim.track.wall);
+    sim.track.wall.fill(900); c.body.setTranslation(p.pos, true); c.body.setRotation(p.rot, true); c.body.setLinvel({ x: p.fwd.x * 35, y: 0, z: p.fwd.z * 35 }, true); c.state.gear = 3; c.state.hint = -1;
+    const way = () => { const v = c.body.linvel(); return Math.atan2(v.x, v.z); };
+    const turn = (n: number, i: object) => { const a = way(); go(sim, n, { throttle: 1, ...i }); const d = way() - a; return Math.atan2(Math.sin(d), Math.cos(d)); };
+    turn(60, { steer: 1, flags: F_HANDBRAKE }); return { c, turn, done: () => sim.track.wall.set(keep) };
+  };
+  it('keeps the car sideways without stopping it', () => { const { c, turn, done } = slide(); turn(120, { steer: 1, flags: F_HANDBRAKE }); expect(c.tel.slipAngle).toBeGreaterThan(0.5); expect(c.tel.speed).toBeGreaterThan(20); done(); });
+  it('steering sets how tight it is, and the button up runs straight', () => {
+    const tight = slide(), a = tight.turn(60, { steer: 1, flags: F_HANDBRAKE }); tight.done();
+    const wide = slide(), b = wide.turn(60, { flags: F_HANDBRAKE }); expect(wide.c.state.drift).toBe(1); wide.done();
+    const up = slide(), d = up.turn(60, {}); expect(up.c.state.drift).toBe(0); expect(Math.abs(up.c.tel.slipAngle)).toBeLessThan(0.1); up.done();
+    expect(b).toBeGreaterThan(0.15); expect(b).toBeLessThan(a * 0.65); expect(Math.abs(d)).toBeLessThan(0.06);
+  });
+  it('swings into a slide the other way on opposite steering', () => { const { c, turn, done } = slide(); turn(60, { steer: -1, flags: F_HANDBRAKE }); expect(c.state.drift).toBe(-1); expect(c.tel.slipAngle).toBeLessThan(-0.3); done(); });
+});
+
+describe('spin', () => {
+  const full = { ...NEUTRAL, throttle: 1 };
+  const heading = (c: RaceSim['cars'][0]) => { const q = c.body.rotation(), v = c.body.linvel(), d = Math.atan2(2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y)) - Math.atan2(v.x, v.z); return Math.atan2(Math.sin(d), Math.cos(d)); };
+  // Car 0 at 40 m/s with car 1 running `gap` metres to its left.
+  const pair = (gap: number, rules: Rules = DEFAULT_RULES) => {
+    const sim = make(2, 'monza', rules);
+    sim.cars.forEach((c, i) => { const p = sim.track.pose(200, i ? gap : 0, 0.44); c.body.setTranslation(p.pos, true); c.body.setRotation(p.rot, true); c.body.setLinvel({ x: p.fwd.x * 40, y: 0, z: p.fwd.z * 40 }, true); c.state.gear = 4; c.state.hint = -1; c.progress.s = 200; });
+    go(sim, 10, full); return sim;
+  };
+  const spin = (sim: RaceSim, ticks = 60) => { for (let t = 0; t < ticks; t++) { sim.cars[0].input = { ...full, flags: t ? 0 : F_SPIN }; sim.cars[1].input = full; sim.step(); } };
+  it('turns the car right round, keeps its speed and ends straight', () => {
+    const sim = pair(9), [a] = sim.cars, v = a.tel.speed; let turned = 0, last = heading(a);
+    for (let t = 0; t < 60; t++) { a.input = { ...full, flags: t ? 0 : F_SPIN }; sim.step(); const h = heading(a), d = h - last; turned += Math.atan2(Math.sin(d), Math.cos(d)); last = h; }
+    expect(Math.abs(turned)).toBeCloseTo(Math.PI * 2, 0); expect(Math.abs(last)).toBeLessThan(0.08);
+    expect(a.state.spin).toBe(0); expect(a.state.gear).toBeGreaterThan(1); expect(a.tel.speed).toBeGreaterThan(v * 0.9);
+  });
+  it('fires two seconds of free nitro, not again at once, and not against the brake', () => {
+    const run = (spin: boolean, brake = 0) => { const sim = pair(9), [a] = sim.cars, n = a.state.nitro; let on = 0; for (let t = 0; t < 150; t++) { a.input = { ...full, brake: t > 60 ? brake : 0, flags: spin && t % 100 === 0 ? F_SPIN : 0 }; sim.step(); on += a.state.boosting; } return { on, v: a.tel.speed, used: n - a.state.nitro }; };
+    const plain = run(false), boosted = run(true);
+    expect(boosted.on).toBeGreaterThan(115); expect(boosted.on).toBeLessThan(125); expect(boosted.v).toBeGreaterThan(plain.v + 5); expect(boosted.used).toBeLessThanOrEqual(0);
+    expect(run(true, 1).on).toBeLessThan(65);
+  });
+  it('knocks out a rival alongside, who recovers, and pays nitro', () => {
+    const sim = pair(3), [a, b] = sim.cars, n = a.state.nitro; let high = 0;
+    for (let t = 0; t < 40; t++) { a.input = { ...full, flags: t ? 0 : F_SPIN }; b.input = full; sim.step(); high = Math.max(high, b.body.translation().y - sim.track.py[b.state.hint]); }
+    expect(b.knocked.by).toBe(0); expect(b.state.out).toBe(1); expect(a.state.nitro).toBeGreaterThan(n + 0.15); expect(high).toBeLessThan(1);
+    go(sim, 120, full); expect(b.state.spin).toBe(0); expect(Math.abs(heading(b))).toBeLessThan(0.15); expect(a.progress.s).toBeGreaterThan(b.progress.s + 8);
+  });
+  it('misses a rival out of reach, and any rival with collisions off', () => {
+    for (const sim of [pair(5.5), pair(3, { items: true, contact: false })]) { spin(sim); expect(sim.cars[1].knocked.by).toBe(-1); expect(sim.cars[1].state.out).toBe(0); }
+  });
+  it('cannot knock the same car out twice in a row', () => {
+    const sim = pair(3), [, b] = sim.cars; spin(sim, 100); const first = b.knocked.tick; b.state.guard = 2;
+    b.body.setTranslation({ ...sim.cars[0].body.translation(), x: sim.cars[0].body.translation().x + 2 }, true); spin(sim, 30); expect(b.knocked.tick).toBe(first);
+  });
+  it('does nothing when parked', () => { const sim = make(1); sim.cars[0].input = { ...NEUTRAL, flags: F_SPIN }; sim.step(); expect(sim.cars[0].state.spin).toBe(0); });
+});
+
 describe('drift scoring', () => {
   it('scores a held slide, banks it when the car straightens, ignores straight driving', () => {
     const sim = make(), c = sim.cars[0], m = new DriftMeter(), run = (n: number, i: object) => { for (let t = 0; t < n; t++) { c.input = { ...NEUTRAL, ...i }; sim.step(); m.update(c, 1 / 60); } };
@@ -259,7 +332,7 @@ describe('series', () => {
 
 describe('networking primitives', () => {
   it('round-trips inputs and rejects malformed packets', () => {
-    const i = quantize({ throttle: 0.4, brake: 1, steer: -0.37, flags: F_HANDBRAKE | F_RECOVER | F_ANALOG | F_MANUAL | F_SHIFT_DOWN }), v = new DataView(new ArrayBuffer(4));
+    const i = quantize({ throttle: 0.4, brake: 1, steer: -0.37, flags: F_HANDBRAKE | F_RECOVER | F_ANALOG | F_MANUAL | F_SHIFT_DOWN | F_SPIN }), v = new DataView(new ArrayBuffer(4));
     writeInput(v, 0, i); expect(readInput(v, 0)).toEqual(i);
     expect(decodeInputs(encodeInputs(77, [i, i]))).toEqual({ first: 77, list: [i, i] });
     for (const bad of [new Uint8Array(0), new Uint8Array([0, 0, 0, 0, 9]), new Uint8Array([0, 0, 0, 0, 255, 1]), {} as Uint8Array]) expect(decodeInputs(bad)).toBeNull();
@@ -270,7 +343,7 @@ describe('networking primitives', () => {
     expect(decodeSnapshot(encodeSnapshot(s))).toEqual(s);
   });
   it('rewind and replay reproduces the original run', () => {
-    const sim = make(4), drive = (t: number) => ({ throttle: 1, brake: 0, steer: Math.sin(t / 25), flags: t % 70 < 10 ? F_HANDBRAKE : 0 });
+    const sim = make(4), drive = (t: number) => ({ throttle: 1, brake: 0, steer: Math.sin(t / 25), flags: (t % 70 < 10 ? F_HANDBRAKE : 0) | (t % 150 === 100 ? F_SPIN : 0) });
     const run = (n: number) => { for (let k = 0; k < n; k++) { for (const c of sim.cars) c.input = quantize(drive(sim.tick)); sim.step(); } };
     run(300); const saved = snap(sim); run(15); const truth = sim.cars.map((c) => ({ ...c.body.translation() }));
     sim.cars.forEach((c, i) => sim.load(c, saved[i])); sim.tick = 300; run(15);

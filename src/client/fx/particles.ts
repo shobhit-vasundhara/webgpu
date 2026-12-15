@@ -64,5 +64,14 @@ export class Particles {
     const j = () => (Math.random() - 0.5) * 5;
     this.sparks.emit({ x, y, z, vx: vx * 0.75 + j(), vy: vy + Math.random() * 4, vz: vz * 0.75 + j(), size: 0.07, grow: -0.05, life: 0.25 + Math.random() * 0.4, r: 9, g: 4.2, b: 1.1, a: 1, drag: 0.6, gravity: 12 });
   }
+  /** A puff of burning gas torn off a nitro flame; `warm` 0..1 from blue to orange. */
+  burn(x: number, y: number, z: number, vx: number, vy: number, vz: number, warm: number) {
+    const j = () => (Math.random() - 0.5) * 0.9;
+    this.sparks.emit({ x, y, z, vx: vx + j(), vy: vy + j() * 0.5, vz: vz + j(), size: 0.14 + warm * 0.1, grow: 1.4 + warm * 1.2, life: 0.1 + Math.random() * 0.12, r: 0.35 + 2.2 * warm, g: 0.6 + 0.3 * warm, b: 2.2 * (1 - warm) + 0.15, a: 0.1 + 0.08 * warm, drag: 1.5, gravity: -0.6 });
+  }
+  ember(x: number, y: number, z: number, vx: number, vy: number, vz: number) {
+    const j = () => (Math.random() - 0.5) * 4;
+    this.sparks.emit({ x, y, z, vx: vx + j(), vy: vy + j() * 0.5 + 0.6, vz: vz + j(), size: 0.045, grow: -0.04, life: 0.25 + Math.random() * 0.45, r: 8, g: 3.4, b: 0.8, a: 1, drag: 0.9, gravity: 5 });
+  }
   update(dt: number) { this.smoke.update(dt); this.sparks.update(dt); }
 }

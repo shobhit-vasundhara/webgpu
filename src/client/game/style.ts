@@ -8,6 +8,10 @@ export class Style {
   total = 0; jumps = 0; onEvent?: (text: string, points: number, kind: 'good' | 'item') => void; onItem?: (kind: 'pad' | 'nitro', group: number) => void;
   /** The local car drove onto a shortcut. */
   onShortcut?: (path: number) => void;
+  /** The local car's spin knocked this rival out. */
+  onKnock?: (rival: SimCar) => void;
+  private knockAt = new Map<number, number>();
+  private gift = 0;
   private bonusTick = -1; private road = -1; private cutLap = new Map<number, number>();
   private item = -1; private meter = new DriftMeter(); private air = 0; private draft = 0; private place = 0; private near = new Map<number, number>(); private t = 0; private placeAt = 0;
   constructor(private session: Session, private me: SimCar) {}
@@ -37,9 +41,17 @@ export class Style {
       this.item = st.item; const it = sim.track.items.find((x) => x.group === st.item);
       if (it && it.kind !== 'ramp') { this.onItem?.(it.kind, it.group); this.onEvent?.(it.kind === 'pad' ? 'Boost!' : 'Nitro +34%', 0, 'item'); }
     }
+    if (st.gift > this.gift + 1) this.onEvent?.('Spin boost', 0, 'item'); this.gift = st.gift;
     this.drifted(this.meter.update(this.me, dt));
     if (st.air > 0) this.air = st.air; else if (this.air) { if (this.air > 0.35) { this.jumps++; this.add(`Air ${this.air.toFixed(1)} s`, Math.round(this.air * 150)); } this.air = 0; }
     this.draft = st.draft > 0.5 ? this.draft + dt : 0; if (this.draft > 1.2) { this.draft = -2; this.add('Slipstream', 60); }
+    for (const c of sim.cars) {
+      // Online a rewind can replay the same knockout a tick or two later, so each car counts once every two seconds.
+      if (c.knocked.tick < sim.tick - 30 || c.knocked.tick < 0 || c.knocked.tick - (this.knockAt.get(c.id) ?? -999) < 120) continue;
+      this.knockAt.set(c.id, c.knocked.tick);
+      if (c === this.me) { this.onEvent?.('Knocked out', 0, 'item'); }
+      else if (c.knocked.by === this.me.id) { this.add('Knockout', 250); this.onKnock?.(c); }
+    }
     const p = this.me.body.translation();
     for (const c of sim.cars) {
       if (c === this.me || !c.active) continue; const q = c.body.translation(), d = Math.hypot(p.x - q.x, p.z - q.z);

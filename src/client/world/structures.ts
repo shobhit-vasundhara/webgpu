@@ -6,7 +6,7 @@ import { newSurface, type Track } from '../../shared/track';
 import type { PbrSet } from '../render/assets';
 import type { Heightfield } from './heightfield';
 import { chunks, ranges, sweep, type ProfilePoint } from './sweep';
-import { tunnelLight, withSky } from './road';
+import { lampGap, tunnelLight, withSky } from './road';
 import { circuitBarrier } from './circuit';
 
 type Kind = 'rail' | 'jersey' | 'parapet' | 'none';
@@ -21,6 +21,16 @@ export function buildStructures(track: Track, sky: Float32Array, hf: Heightfield
   steel.aoNode = attribute('sky', 'float') as any;
   steel.roughnessNode = grain(positionWorld.mul(1.7)).mul(0.14).add(0.45);
   const conc = concreteMaterial(concrete, false, track.def.theme === 'city' ? 0.22 : 0), kind = (i: number) => track.kindAt(i / n);
+
+  // By night a lit strip runs along the barrier: steady blue beside a straight, amber dashes from the braking point
+  // of a bend to its exit, so the next corner can be read from far off.
+  const marked = night ? concreteMaterial(concrete, false, 0.4) : conc, bend = new Float32Array(n);
+  if (night) {
+    for (let i = 0, back = Math.round(45 / track.step); i < n; i++) if (Math.abs(track.curvature[i]) > 0.0068) for (let k = -back; k <= 4; k++) bend[(i + k + n) % n] = 1;
+    const v: any = (attribute('uv', 'vec2') as any).x, s: any = (attribute('road', 'vec2') as any).x, b: any = attribute('bend', 'float');
+    const strip = smoothstep(1.5, 1.53, v).mul(smoothstep(1.69, 1.66, v)), dash = smoothstep(0.3, 0.34, abs(fract(s.div(3)).sub(0.5)).mul(2));
+    marked.emissiveNode = (marked.emissiveNode as any).add(mix(vec3(0.01, 0.2, 0.75), vec3(1, 0.24, 0.008).mul(dash.mul(1.3)), smoothstep(0.4, 0.6, b)).mul(strip));
+  }
 
   const gap = (i: number, side: number) => (side > 0 ? track.gapL : track.gapR)[((i % n) + n) % n] === 1;
   const barrier = (i: number, side: number): Kind => {
@@ -37,11 +47,15 @@ export function buildStructures(track: Track, sky: Float32Array, hf: Heightfield
     const flip = (p: ProfilePoint[]) => (side > 0 ? p : p.map(([a, b, c]) => [-a, b, c] as ProfilePoint).reverse());
     const run = (want: Kind, mat: THREE.Material, profile: (w: number) => ProfilePoint[], smooth = false) => {
       for (const r of ranges(track, (i) => barrier(i, side) === want)) for (const [a, b] of chunks(r))
-        add(withSky(sweep(track, a, b, (i) => flip(profile(track.wall[i])), { smooth }), track, sky), mat);
+      {
+        const geo = withSky(sweep(track, a, b, (i) => flip(profile(track.wall[i])), { smooth }), track, sky);
+        if (night && mat === marked) { const r = geo.getAttribute('road'); geo.setAttribute('bend', new THREE.BufferAttribute(new Float32Array(r.count).map((_, j) => bend[Math.round(r.getX(j) / track.step + n) % n]), 1)); }
+        add(geo, mat);
+      }
     };
     // W-beam: the real two-wave section, facing the road.
     run('rail', steel, (w) => [[w + 0.06, 0.86, 0], [w, 0.84, 0.05], [w - 0.07, 0.77, 0.1], [w - 0.07, 0.72, 0.15], [w + 0.01, 0.66, 0.2], [w + 0.01, 0.62, 0.25], [w - 0.07, 0.56, 0.3], [w - 0.07, 0.51, 0.35], [w, 0.44, 0.4], [w + 0.06, 0.42, 0.45]], true);
-    run('jersey', conc, (w) => [[w + 0.5, -0.3, 0], [w + 0.34, 0.9, 1.2], [w + 0.12, 0.9, 1.45], [w + 0.05, 0.36, 2], [w - 0.14, 0.12, 2.3], [w - 0.14, -0.1, 2.5]]);
+    run('jersey', night ? marked : conc, (w) => [[w + 0.5, -0.3, 0], [w + 0.34, 0.9, 1.2], [w + 0.12, 0.9, 1.45], [w + 0.05, 0.36, 2], [w - 0.14, 0.12, 2.3], [w - 0.14, -0.1, 2.5]]);
     run('parapet', conc, (w) => [[w + 0.45, -1.4, 0], [w + 0.45, 0.62, 2], [w + 0.1, 0.62, 2.35], [w, 0, 3], [w - 0.1, -0.05, 3.1]]);
     for (const h of [0.86, 1.12]) run('parapet', steel, (w) => [[w + 0.32, h - 0.045, 0], [w + 0.32, h + 0.045, 0.1], [w + 0.22, h + 0.045, 0.2], [w + 0.22, h - 0.045, 0.3], [w + 0.32, h - 0.045, 0.4]]);
     for (let i = 0; i < n; i++) {
@@ -251,7 +265,7 @@ function streetLamps(track: Track, night: boolean) {
   const arm = new THREE.CatmullRomCurve3([[0, -0.5, 0], [0, 4, 0], [0, 7.6, 0], [-0.35, 8.7, 0], [-1.4, 9.2, 0], [-2.6, 9.3, 0]].map((p) => new THREE.Vector3(...(p as [number, number, number]))));
   const pole = new THREE.TubeGeometry(arm, 22, 0.085, 8), head = new THREE.BoxGeometry(0.95, 0.1, 0.32).translate(-2.9, 9.28, 0), base = new THREE.CylinderGeometry(0.14, 0.17, 1.2, 10);
   const geo = mergeGeometries([pole, head, base])!, bulb = new THREE.BoxGeometry(0.75, 0.03, 0.24).translate(-2.9, 9.21, 0);
-  const list: THREE.Matrix4[] = [], step = Math.round(42 / track.step);
+  const list: THREE.Matrix4[] = [], step = Math.round(lampGap(night && track.def.theme === 'city') / track.step);
   for (let i = 4, k = 0; i < track.count - 4; i += step, k++) {
     if (track.kindAt(i / track.count) === 'tunnel') continue;
     if (track.def.theme === 'mountain' && k % 3) continue;

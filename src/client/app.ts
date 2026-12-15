@@ -203,9 +203,10 @@ export class App {
       : room ? roomGoal(room, session, style)
       : quickDrift ? { title: 'Drift run', text: 'Chain slides for style points. No rivals, no clock.', live: () => `${Math.round(style.drift + style.live)} points` }
       : { title: 'Quick race', text: session.sim.cars.length > 1 ? `Beat ${session.sim.cars.length - 1} rivals to the line.` : 'Set your best lap.' };
-    const hud = new Hud(view, this.settings, style, goal, () => this.setPaused(true)), coach = this.settings.onboarded && this.settings.races ? undefined : new Coach(this.settings, this.input.padName ? 'pad' : matchMedia('(pointer:coarse)').matches ? 'touch' : 'keys', () => undefined, session.sim.rules.items);
+    const hud = new Hud(view, this.settings, style, goal, () => this.setPaused(true)), coach = this.settings.onboarded && this.settings.races ? undefined : new Coach(this.settings, this.input.padName ? 'pad' : matchMedia('(pointer:coarse)').matches ? 'touch' : 'keys', () => undefined, session.sim.rules.items, session.sim.cars.length > 1 && session.sim.rules.contact);
     if (coach) hud.el.append(coach.el); if (matchMedia('(pointer:coarse)').matches) hud.el.append(touchPad(this.input)); this.world!.items.reset(); this.world!.items.setPickups(session.sim.rules.items);
     style.onEvent = (t, p, k) => hud.pop(t, p, k); style.onItem = (k, g) => { this.audio.pickup(k === 'pad'); this.world?.items.take(g); };
+    style.onKnock = (c) => { view.knock(c.id); this.audio.knock(); this.input.rumble(0.9, 0.8, 260); };
     style.onShortcut = (k) => {
       const id = session.sim.track.def.id, list = (this.settings.found[id] ??= []);
       if (list.includes(k)) return;

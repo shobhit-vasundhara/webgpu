@@ -3,9 +3,9 @@ import { BODY, getCar, STOCK, tune, type TunedSpec, type Upgrades } from './cars
 import { CHECKPOINTS, DT, GRAVITY } from './constants';
 import { F_RECOVER, NEUTRAL, type DriverInput } from './input';
 import { CANISTER, SURGE_TIME } from './items';
-import { clamp01, rotate, vec } from './math';
+import { clamp, clamp01, rotate, vec } from './math';
 import { newSurface, type Track } from './track';
-import { inertia, newTelemetry, newVehicleState, stepVehicle, type Telemetry, type VehicleState } from './vehicle';
+import { inertia, newTelemetry, newVehicleState, OUT_TIME, SPIN_TIME, stepVehicle, type Telemetry, type VehicleState } from './vehicle';
 
 const here = newSurface();
 const COAST: DriverInput = Object.freeze({ throttle: 0, brake: 0.25, steer: 0, flags: 0 });
@@ -29,10 +29,14 @@ export class SimCar {
   active = true;
   /** Last launch or clean-shift reward and the tick it happened on, for callouts. Not simulation state. */
   bonus = { kind: 0, tick: -1 };
+  /** Last time a rival's spin knocked this car out: whose, and on which tick, for callouts. Not simulation state. */
+  knocked = { by: -1, tick: -1 };
+  /** Out of contact with other cars, while spinning. Follows the state, so a rewind puts it right. */
+  ghost = false;
   constructor(readonly id: number, readonly body: RAPIER.RigidBody, specId: string, up: Upgrades) { this.spec = tune(getCar(specId), up); }
 }
 /** Full per-car state as a flat array, used by snapshots and rollback. */
-export const STATE_FLOATS = 31;
+export const STATE_FLOATS = 36;
 
 /** House rules a room host can change. Client and server must build the race with the same ones. */
 export interface Rules {
@@ -43,7 +47,9 @@ export interface Rules {
 }
 export const DEFAULT_RULES: Readonly<Rules> = Object.freeze({ items: true, contact: true });
 /** Rapier collision groups: member of group 1, filtering nothing, so no contact with any collider. Cars are the only colliders. */
-const NO_CONTACT = 0x0001_0000;
+const NO_CONTACT = 0x0001_0000, CONTACT = 0xffff_ffff;
+/** How far past its own length a spinning car reaches, how hard it throws a rival sideways (m/s), and the nitro that earns. */
+const SPIN_REACH = 0.4, SPIN_THROW = 7, SPIN_NITRO = 0.2;
 
 /** The one race simulation. Runs in the browser for single player and prediction, and on the server as authority. */
 export class RaceSim {
@@ -93,7 +99,7 @@ export class RaceSim {
     const { pos, rot, fwd } = this.track.pose(car.progress.s, 0, BODY.comHeight + 0.1);
     car.body.setTranslation(pos, true); car.body.setRotation(rot, true);
     car.body.setLinvel(vec(fwd.x * 12, fwd.y * 12, fwd.z * 12), true); car.body.setAngvel(vec(), true);
-    Object.assign(car.state, { drift: 0, slide: 0, gear: 1, steer: 0, air: 0, hint: this.track.locate(pos.x, pos.z), boosting: 0, surge: 0 });
+    Object.assign(car.state, { drift: 0, slide: 0, gear: 1, steer: 0, air: 0, hint: this.track.locate(pos.x, pos.z), boosting: 0, surge: 0, spin: 0, out: 0, gift: 0 });
     car.progress.stuck = 0; car.progress.cooldown = 2;
   }
 
@@ -109,9 +115,38 @@ export class RaceSim {
       stepVehicle(c.body, c.state, c.spec, input, this.track, c.tel, locked);
       if (c.tel.bonus) c.bonus = { kind: c.tel.bonus, tick: this.tick };
     }
+    if (this.rules.contact) this.spins();
     this.world.step();
     this.tick++;
     for (const c of this.cars) if (c.active) this.advance(c, locked);
+  }
+
+  /** A car in a full-turn spin knocks out every rival its ends sweep over. The spinning cars themselves leave the contact
+   *  solver: a tail coming round at 30 m/s would fling the other car into the air instead of across the road. */
+  private spins() {
+    for (const a of this.cars) {
+      const ghost = a.state.spin !== 0;
+      if (ghost !== a.ghost) { a.ghost = ghost; a.body.collider(0).setCollisionGroups(ghost ? NO_CONTACT : CONTACT); }
+      // The first instant of the spin is only the wind-up.
+      if (!ghost || !a.active || a.state.out || Math.abs(a.state.spin) > SPIN_TIME * 0.78) continue;
+      const p = a.body.translation(), reach = Math.max(a.spec.hull.front, a.spec.hull.rear) + SPIN_REACH;
+      for (const b of this.cars) {
+        if (a === b || !b.active) continue;
+        const o = b.body.translation(), x = p.x - o.x, z = p.z - o.z;
+        if (Math.abs(p.y - o.y) > 1.6 || x * x + z * z > 36) continue;
+        // Distance from this car's centre to the nearest point of the rival's body.
+        const f = rotate(b.body.rotation(), vec(0, 0, 1)), fl = Math.hypot(f.x, f.z) || 1, along = (x * f.x + z * f.z) / fl, across = (x * f.z - z * f.x) / fl, { hull } = b.spec;
+        if (Math.hypot(along - clamp(along, -hull.rear, hull.front), across - clamp(across, -hull.halfWidth, hull.halfWidth)) > reach) continue;
+        // Away from the spinning car, square to its path: never a shove forwards.
+        const v = a.body.linvel(), hv = Math.hypot(v.x, v.z) || 1, lx = v.z / hv, lz = -v.x / hv, side = -x * lx - z * lz >= 0 ? 1 : -1, w = b.body.linvel();
+        const safe = b.state.spin !== 0 || b.state.guard > 0, push = side * (safe ? 0.4 : SPIN_THROW); // a car that cannot be hit is only eased aside
+        b.body.setLinvel(vec(w.x + lx * push, w.y, w.z + lz * push), true);
+        if (safe) continue;
+        Object.assign(b.state, { spin: side * OUT_TIME, out: 1, gift: 0, drift: 0, boosting: 0, surge: 0 });
+        b.tel.impact = Math.max(b.tel.impact, 0.6); b.knocked = { by: a.id, tick: this.tick };
+        a.state.nitro = Math.min(1, a.state.nitro + SPIN_NITRO);
+      }
+    }
   }
 
   /** Cars tucked in behind another get less drag and extra nitro. */
@@ -201,7 +236,7 @@ export class RaceSim {
     const p = c.body.translation(), q = c.body.rotation(), v = c.body.linvel(), w = c.body.angvel(), s = c.state, g = c.progress;
     out.set([p.x, p.y, p.z, q.x, q.y, q.z, q.w, v.x, v.y, v.z, w.x, w.y, w.z,
       s.steer, s.gear, s.shift, s.rpm, s.nitro, s.boosting, s.drift, s.slide, s.air, s.draft,
-      g.lap, g.next, g.finish, g.stuck, g.cooldown, s.surge, s.item, s.launch], o);
+      g.lap, g.next, g.finish, g.stuck, g.cooldown, s.surge, s.item, s.launch, s.spin, s.out, s.rest, s.guard, s.gift], o);
   }
   load(c: SimCar, a: ArrayLike<number>, o = 0) {
     const ql = Math.hypot(a[o + 3], a[o + 4], a[o + 5], a[o + 6]) || 1;
@@ -212,6 +247,7 @@ export class RaceSim {
     Object.assign(c.state, {
       steer: a[o + 13], gear: a[o + 14], shift: a[o + 15], rpm: a[o + 16], nitro: a[o + 17], boosting: a[o + 18],
       drift: a[o + 19], slide: a[o + 20], air: a[o + 21], draft: a[o + 22], surge: a[o + 28], item: a[o + 29], launch: a[o + 30],
+      spin: a[o + 31], out: a[o + 32], rest: a[o + 33], guard: a[o + 34], gift: a[o + 35],
     });
     Object.assign(c.progress, { lap: a[o + 23], next: a[o + 24], finish: a[o + 25], stuck: a[o + 26], cooldown: a[o + 27] });
   }

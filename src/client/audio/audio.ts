@@ -75,6 +75,7 @@ export class GameAudio {
     this.pending = undefined; this.mine?.stop(); this.mine = undefined; for (const o of this.others) o.e.stop(); this.others = [];
     if (this.ctx) for (const b of Object.values(this.beds)) b.g.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08);
   }
+  private spinning = false;
   private bed(name: string, gain: number, freq?: number) {
     const b = this.beds[name], t = this.ctx!.currentTime; b.g.gain.setTargetAtTime(gain, t, 0.04); if (freq) b.f.frequency.setTargetAtTime(freq, t, 0.05);
   }
@@ -90,7 +91,10 @@ export class GameAudio {
     this.bed('gravel', tel.rough > 0.5 ? clamp01(v / 25) * 0.4 : 0); this.bed('nitro', me.boost * 0.5, 700 + me.boost * 900); this.bed('scrape', tel.scrape * clamp01(v / 25) * 0.35);
     this.bed('air', 0.07 + Math.sin(t * 0.45) * 0.03);
     if (state.gear !== this.gear) { if (state.gear > this.gear && this.gear > 0) this.burst(0.07, 420, 0.22, 'lowpass'); this.gear = state.gear; }
-    if (state.boosting && !this.boosting) this.burst(0.45, 1400, 0.4, 'bandpass'); this.boosting = state.boosting;
+    if (state.boosting && !this.boosting) { this.burst(0.5, 1400, 0.4, 'bandpass'); this.burst(0.22, 260, 0.7, 'lowpass'); this.tone(95, 0.3, 0.35, 'sine', 36); }
+    if (!state.boosting && this.boosting) setTimeout(() => this.burst(0.09, 620, 0.5, 'lowpass'), 230); // with the pop of the flame
+    this.boosting = state.boosting;
+    const spin = !!state.spin; if (spin && !this.spinning) this.burst(0.6, 700, 0.45, 'bandpass'); this.spinning = spin;
     if (tel.impact > 0.06 && t - this.lastHit > 0.14) { this.lastHit = t; this.burst(0.28, 900, 0.35 + tel.impact, 'lowpass'); this.tone(70, 0.2, 0.5 * tel.impact + 0.15, 'sine', 35); }
     const L = c.listener, f = cam.matrixWorld.elements;
     if (L.positionX) { L.positionX.value = f[12]; L.positionY.value = f[13]; L.positionZ.value = f[14]; L.forwardX.value = -f[8]; L.forwardY.value = -f[9]; L.forwardZ.value = -f[10]; L.upX.value = f[4]; L.upY.value = f[5]; L.upZ.value = f[6]; }
@@ -115,5 +119,6 @@ export class GameAudio {
   ui(kind: 'move' | 'select' | 'back') { if (kind === 'move') this.tone(1500, 0.03, 0.035, 'triangle'); else if (kind === 'select') { this.tone(620, 0.09, 0.12, 'triangle', 980); } else this.tone(640, 0.09, 0.09, 'triangle', 380); }
   beep(go: boolean) { this.tone(go ? 1040 : 520, go ? 0.7 : 0.2, 0.28, 'square'); this.tone(go ? 1560 : 780, go ? 0.7 : 0.2, 0.12, 'sine'); }
   pickup(pad: boolean) { if (pad) { this.tone(180, 0.5, 0.2, 'sawtooth', 900); } else { this.tone(900, 0.1, 0.14, 'triangle', 1400); setTimeout(() => this.tone(1500, 0.16, 0.12, 'triangle', 2100), 70); } }
+  knock() { this.burst(0.35, 1100, 0.9, 'lowpass'); this.tone(80, 0.28, 0.5, 'sine', 32); }
   lap() { this.tone(880, 0.12, 0.15, 'triangle'); setTimeout(() => this.tone(1320, 0.25, 0.15, 'triangle'), 110); }
 }

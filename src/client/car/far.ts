@@ -8,10 +8,10 @@ import { attribute, mix, uniform, vec3 } from 'three/tsl';
 type Finish = { color: THREE.Color; rough: number; metal: number; paint?: boolean; tail?: number; head?: number };
 function finish(s: THREE.MeshStandardMaterial): Finish {
   const n = s.name, c = (h: number) => new THREE.Color(h);
-  if (n.startsWith('Paint 1')) return { color: c(0xffffff), rough: 0.3, metal: 0.45, paint: true };
+  if (n.startsWith('Paint 1')) return { color: c(0xffffff), rough: 0.3, metal: 0.35, paint: true };
   if (n.startsWith('Paint 2')) return { color: c(0x0d0e10), rough: 0.35, metal: 0.2 };
   if (n.startsWith('Glass')) return { color: c(0x05070a), rough: 0.08, metal: 0 };
-  if (n.startsWith('Tire')) return { color: c(0x131314), rough: 0.86, metal: 0 };
+  if (n.startsWith('Tire')) return { color: c(0x19191a), rough: 0.8, metal: 0 };
   if (n === 'Rim1') return { color: c(0x17181a), rough: 0.35, metal: 0.6 };
   if (n === 'Rim2') return { color: c(0x9a9da2), rough: 0.26, metal: 0.7 };
   if (n === 'Brakelight Side') return { color: c(0x4a0303), rough: 0.15, metal: 0, tail: 0.25 };

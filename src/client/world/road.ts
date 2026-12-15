@@ -47,12 +47,12 @@ export function kerbMask(track: Track) {
 }
 
 /** centreLine below 0: no centre line (a racing circuit). */
-export interface RoadOptions { asphalt: PbrSet; shoulder: PbrSet; tint: number; shoulderTint: number; reflection?: any; centreLine: number; circuit?: boolean; halfWidth?: number; verge?: { grass: PbrSet; gravel: PbrSet; grassTint: number } }
+export interface RoadOptions { asphalt: PbrSet; shoulder: PbrSet; tint: number; shoulderTint: number; reflection?: any; centreLine: number; circuit?: boolean; night?: boolean; halfWidth?: number; verge?: { grass: PbrSet; gravel: PbrSet; grassTint: number } }
 
 export function buildRoad(track: Track, sky: Float32Array, o: RoadOptions): THREE.Group {
   const group = new THREE.Group(), hw = track.def.halfWidth;
   const kerb = kerbMask(track), line = o.circuit ? racingLine(track) : new Float32Array(0), braking = o.circuit ? brakingMask(track) : line;
-  const asphalt = asphaltMaterial(track, o), shoulder = shoulderMaterial(o);
+  const asphalt = asphaltMaterial(track, o), shoulder = shoulderMaterial(o, track);
   for (const [a, b] of chunks([0, track.count])) {
     // Slightly past the kerb, split across so that banking interpolates well.
     const r = new THREE.Mesh(withSky(sweep(track, a, b, () => [[hw + 0.9, 0.0, hw + 0.9], [hw, 0.0, hw], [0, 0.0, 0], [-hw, 0.0, -hw], [-hw - 0.9, 0.0, -hw - 0.9]]), track, sky), asphalt);
@@ -129,11 +129,14 @@ const tunnelLight = (s: any, sky: any): any => {
 };
 export { tunnelLight };
 
+/** Metres between street lamps. Closer by night, when they are what the road is seen by. */
+export const lampGap = (night: boolean) => (night ? 30 : 42);
+
 /** Pools under the street lamps, which alternate sides. Spacing matches streetLamps(). */
-function streetLight(track: Track, s: any, lat: any): any {
-  const gap = Math.round(42 / track.step) * track.step, t = s.sub(4 * track.step).div(gap), pool = (phase: number, side: number) => {
+function streetLight(track: Track, s: any, lat: any, night: boolean): any {
+  const gap = Math.round(lampGap(night) / track.step) * track.step, t = s.sub(4 * track.step).div(gap), pool = (phase: number, side: number) => {
     const dx = fract(t.add(phase).div(2).add(0.5)).sub(0.5).mul(2 * gap), dy = lat.sub(side * (track.def.halfWidth - 0.5));
-    return float(1).div(dx.mul(dx).add(dy.mul(dy)).div(70).add(1).pow(2));
+    return float(1).div(dx.mul(dx).add(dy.mul(dy)).div(night ? 130 : 70).add(1).pow(2));
   };
   return pool(0, 1).add(pool(1, -1));
 }
@@ -194,28 +197,33 @@ function asphaltMaterial(track: Track, o: RoadOptions) {
   const puddle = smoothstep(0.42, 0.7, grain(positionWorld.xz.mul(0.13)).mul(0.5).add(0.5)).mul(wet);
   const tunnelDry = track.def.theme === 'city' ? smoothstep(0.1, 0.4, sky) : sky;
   const w = min(wet.mul(0.55).add(puddle.mul(0.6)), 1).mul(tunnelDry);
-  const final = color.mul(float(1).sub(w.mul(0.5)));
+  // By night a wet road must not also be a black one: the lamps have to show where it goes.
+  const night = !!o.night, final = color.mul(float(1).sub(w.mul(night ? 0.22 : 0.5)));
   m.colorNode = final;
   const arm = texture(o.asphalt.arm, uvw).rgb;
-  m.roughnessNode = mix(mix(arm.g.mul(0.6).add(0.4), float(0.74), worn.mul(0.5).add(lines.mul(0.4))), float(0.06), w);
+  m.roughnessNode = mix(mix(arm.g.mul(0.6).add(0.4), float(0.74), worn.mul(0.5).add(lines.mul(0.4))), float(night ? 0.3 : 0.06), w);
   m.aoNode = sky.mul(mix(arm.r, float(1), far));
   if (!detail.lite) m.normalNode = normalMap(texture(o.asphalt.nor, uvw), (vec2 as any)(float(1).sub(far).mul(float(1).sub(w.mul(0.85))).mul(0.9)));
   const city = track.def.theme === 'city', tunnel = tunnelLight(s, city ? smoothstep(0, 0.5, sky) : sky).mul(2.6);
-  let glow: any = final.mul(city ? vec3(1.0, 0.8, 0.6).mul(tunnel.add(streetLight(track, s, lat).mul(2.4).add(0.2).mul(tunnelDry))) : vec3(1.0, 0.72, 0.42).mul(tunnel));
+  let glow: any = final.mul(city ? vec3(1.0, 0.8, 0.6).mul(tunnel.add(streetLight(track, s, lat, false).mul(2.4).add(0.2).mul(tunnelDry))) : vec3(1.0, 0.72, 0.42).mul(tunnel));
+  // Lamps overlap into an even light, and paint and kerbs throw it back so the edges of the road stand out far ahead.
+  if (night) glow = final.mul(vec3(1.0, 0.8, 0.6).mul(tunnel).add(vec3(1.0, 0.87, 0.72).mul(streetLight(track, s, lat, true).mul(2.5).add(0.68)).mul(tunnelDry))).add(final.mul(max(lines, overEdge.mul(hasKerb).mul(0.35))).mul(1.1));
   if (o.reflection) {
     const ripple = vec2(grain(positionWorld.xz.mul(1.9)), grain(positionWorld.xz.mul(2.3).add(7))).mul(float(1).sub(puddle.mul(0.85)));
     // Wet asphalt smears reflections toward the viewer; standing water keeps them sharp.
-    const base = o.reflection.uvNode, smear = float(1).sub(puddle).mul(0.05).add(0.004), rough = grain(positionWorld.xz.mul(9)).mul(0.3);
+    // At night only a soft glow of the signs is wanted: drawn sharp, they wriggled across the road and hid it.
+    const base = o.reflection.uvNode, smear = night ? float(1).sub(puddle.mul(0.5)).mul(0.085).add(0.02) : float(1).sub(puddle).mul(0.05).add(0.004), rough = grain(positionWorld.xz.mul(9)).mul(0.3);
+    const wave = night ? vec2(0.002, 0.006) : vec2(0.006, 0.02), soft = (n: any) => (night ? n.level(2.5) : n);
     let mirror: any = vec3(0);
-    for (let k = 0; k < 7; k++) mirror = mirror.add(o.reflection.sample(base.add(ripple.mul(vec2(0.006, 0.02))).add(vec2(0, smear.mul(float((k - 3) / 2).add(rough))))).rgb.min(vec3(4)).mul([0.07, 0.12, 0.19, 0.24, 0.19, 0.12, 0.07][k]));
+    for (let k = 0; k < 7; k++) mirror = mirror.add(soft(o.reflection.sample(base.add(ripple.mul(wave)).add(vec2(0, smear.mul(float((k - 3) / 2).add(rough)))))).rgb.min(vec3(night ? 2.6 : 4)).mul([0.07, 0.12, 0.19, 0.24, 0.19, 0.12, 0.07][k]));
     const grazing = float(1).sub(normalWorldGeometry.dot(cameraPosition.sub(positionWorld).normalize()).clamp(0, 1)).pow(4).mul(0.8).add(0.06);
-    glow = glow.add(mirror.mul(grazing).mul(w));
+    glow = glow.add(mirror.mul(grazing).mul(w).mul(night ? 1.15 : 1));
   }
   m.emissiveNode = glow;
   return m;
 }
 
-function shoulderMaterial(o: RoadOptions) {
+function shoulderMaterial(o: RoadOptions, track: Track) {
   if (o.circuit) return runOffMaterial(o);
   const m = new THREE.MeshStandardNodeMaterial({ metalness: 0, roughness: 0.95 });
   const r: any = attribute('road', 'vec2'), sky: any = attribute('sky', 'float'), uvw = vec2(r.y, r.x).mul(0.35);
@@ -225,6 +233,7 @@ function shoulderMaterial(o: RoadOptions) {
   if (!detail.lite) m.normalNode = normalMap(texture(o.shoulder.nor, uvw));
   m.aoNode = sky;
   m.emissiveNode = ground.mul(vec3(1.0, 0.72, 0.42)).mul(tunnelLight(r.x, sky)).mul(2);
+  if (o.night) m.emissiveNode = (m.emissiveNode as any).add(ground.mul(vec3(1.0, 0.87, 0.72)).mul(streetLight(track, r.x, r.y, true).mul(1.6).add(0.5)).mul(smoothstep(0.1, 0.4, sky)));
   return m;
 }
 

@@ -2,6 +2,7 @@
 // most people do; these drivers react late, aim roughly, misjudge corner speed and hold keys for a human length of time.
 //   careful: brakes early enough, about 220 ms behind.   average: brakes late, often too fast, 270 ms behind.
 //   flat: full throttle all the way round, steering only.   slider: the same, with the handbrake at every real bend.
+//   holder: like drifter, but keeps the drift button down until the bend opens out.
 //   rusher: never brakes, only lifts, and late.           drifter: average, but throws the handbrake at every real bend.
 // Usage: npx tsx tools/human-lab.ts [car] [seeds] [track,...] [persona,...]   (WHY=1 lists hits)
 import { F_HANDBRAKE, quantize, type DriverInput } from '../src/shared/input';
@@ -17,6 +18,7 @@ const PEOPLE = {
   drifter: { delay: 15, nerve: 1.15, see: 1.9, wander: 1.2, brake: 1, drift: true },
   flat: { delay: 14, nerve: 9, see: 1.9, wander: 1.0, brake: 0, drift: false },
   slider: { delay: 14, nerve: 9, see: 1.9, wander: 1.0, brake: 0, drift: true },
+  holder: { delay: 15, nerve: 1.15, see: 1.9, wander: 1.2, brake: 1, drift: true },
 };
 const rng = (s: number) => () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 const ANT = +(process.env.ANT ?? 0.6); // share of their own lag people steer ahead of
@@ -45,6 +47,7 @@ function run(id: string, p: (typeof PEOPLE)['careful'], seed: number): Tot {
     const target = Math.sqrt(25 / Math.max(k, 1e-4)) * misjudge, over = v - target;
     const here = Math.abs(t.curvature[(i + Math.round((6 + v * 0.35) / t.step)) % n]);
     if (p.drift && !c.state.drift && here > 0.011 && v > 17 && key && hb < -50) hb = 16;
+    if (p === PEOPLE.holder && hb > 0 && hb < 8 && here > 0.008) hb = 8;
     hb--;
     stuck = v < 1.5 && sim.tick > 90 ? stuck + 1 : 0; if (stuck > 50) { back = 55; stuck = 0; }
     q.push(back > 0 ? (back--, { throttle: 0, brake: 1, steer: -key, flags: 0 }) : quantize({

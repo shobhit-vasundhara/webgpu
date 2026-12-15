@@ -48,7 +48,7 @@ export const LOOKS: Record<TrackTheme, Look> = {
   },
   city: {
     sky: { id: 'qwantani_night_puresky', azimuth: 0.9, gain: 0.06, ground: 0x0a0908, haze: 0x3d3a58, hazeAmount: 0.85, hazeTop: 0.6 },
-    sun: 0x8fa8ff, sunPower: 0.35, sunHeight: 0.6, env: 1.6, exposure: 1.15, fog: 0x2c2a40, fogNear: 0, fogDensity: 0.0017, night: true,
+    sun: 0xa8bcff, sunPower: 1.1, sunHeight: 0.6, env: 2.6, exposure: 1.25, fog: 0x2f3150, fogNear: 0, fogDensity: 0.0012, night: true,
     ground: 'asphalt_04', rock: 'concrete_wall_008', low: 'asphalt_04', groundTint: 0x55585e, rockTint: 0x888888, lowLine: -50, lowBlend: 1,
     asphalt: 'asphalt_04', asphaltTint: 0x8a8a8a, shoulder: 'concrete_wall_008', shoulderTint: 0x8c8c90, centreLine: 0xc8c4ba,
     trees: [], bushes: [], treeTint: 0xffffff,
@@ -114,7 +114,7 @@ export async function buildWorld(track: Track, renderer: THREE.WebGPURenderer, a
     reflected(sky.mesh); reflected(sun);
   }
   const circuit = track.def.theme === 'circuit', verge = circuit ? { grass: ground, gravel: await assets.pbr('gravel_floor_02'), grassTint: look.groundTint } : undefined;
-  const roadLook = { verge, reflection, asphalt, shoulder, tint: look.asphaltTint, shoulderTint: look.shoulderTint, centreLine: look.centreLine, circuit, halfWidth: track.def.halfWidth };
+  const roadLook = { verge, reflection, asphalt, shoulder, tint: look.asphaltTint, shoulderTint: look.shoulderTint, centreLine: look.centreLine, circuit, night: look.night, halfWidth: track.def.halfWidth };
   scene.add(buildRoad(track, vis, roadLook));
   if (track.paths.length) scene.add(buildPaths(track, roadLook));
   const items = new ItemsView(track, look.night); scene.add(items.group);

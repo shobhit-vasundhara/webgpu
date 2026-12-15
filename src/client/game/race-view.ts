@@ -3,6 +3,7 @@ import { getCar } from '../../shared/cars';
 import { CarModel } from '../car/model';
 import { CarView } from '../car/view';
 import { Particles } from '../fx/particles';
+import { Wind } from '../fx/wind';
 import { Skids } from '../fx/skids';
 import type { Assets } from '../render/assets';
 import type { Engine } from '../render/engine';
@@ -32,14 +33,21 @@ export class RaceView {
     session.onRebase = () => { for (const x of v.views) x.rebase(); };
     return v;
   }
+  private wind = new Wind();
   private constructor(readonly engine: Engine, readonly world: World, readonly session: Session, private settings: Settings) {
     this.fx = new Particles(engine.quality.particles, world.look.night ? 0.28 : 0.85);
-    world.scene.add(this.fx.group, this.skids.mesh);
-    if (world.look.night) { this.lamp = new SpotLight(0xdfeaff, 900, 95, 0.46, 0.75, 1.7); world.scene.add(this.lamp, this.lamp.target); if (world.reflects) reflected(this.lamp); }
+    world.scene.add(this.fx.group, this.skids.mesh, this.wind.mesh);
+    if (world.look.night) { this.lamp = new SpotLight(0xe8efff, 1250, 130, 0.56, 0.8, 1.65); world.scene.add(this.lamp, this.lamp.target); if (world.reflects) reflected(this.lamp); }
     engine.renderer.toneMappingExposure = world.look.exposure;
   }
   get local() { return this.views.find((v) => v.car.id === this.session.localId)!; }
 
+  /** The local car's spin caught a rival: sparks between the two and a jolt of the view. */
+  knock(id: number) {
+    const a = this.local, b = this.views.find((v) => v.car.id === id); if (!b) return;
+    const v = b.car.body.linvel(); for (let i = 0; i < 24; i++) this.fx.spark((a.pos.x + b.pos.x) / 2, (a.pos.y + b.pos.y) / 2, (a.pos.z + b.pos.z) / 2, v.x, v.y, v.z);
+    this.camera.bump(0.6);
+  }
   update(dt: number, lookBack: boolean) {
     const me = this.local, cam = this.engine.camera, { fx } = this.engine;
     for (const v of this.views) { v.model.root.visible = v.car.active; if (v.car.active) v.update(dt, this.session.alpha, this.session.offset?.(v.car), this.world, this.fx, this.skids, v === me || v.pos.distanceToSquared(me.pos) < 120 ** 2); }
@@ -47,16 +55,17 @@ export class RaceView {
     this.fx.update(dt);
     const vel = me.car.body.linvel();
     this.camera.shakeScale = this.settings.shake;
-    this.camera.update(cam, me.pos, me.rot, me.car.tel, vel, me.boost, lookBack, dt);
-    fx.speedBlur.value = this.settings.speedBlur ? me.boost * 0.3 : 0; // only on nitro: blur at plain speed made the race look worse than the menu
-    fx.nitro.value = me.boost;
+    this.camera.update(cam, me.pos, me.rot, me.car.tel, vel, me.boost, lookBack, dt, me.punch);
+    this.wind.update(dt, this.settings.speedBlur && !lookBack ? me.boost * Math.min(1, me.car.tel.speed / 40) : 0, Math.max(0, me.car.tel.speed));
+    fx.speedBlur.value = this.settings.speedBlur ? me.boost * 0.3 + me.punch * 0.3 : 0; // only on nitro: blur at plain speed made the race look worse than the menu
+    fx.nitro.value = me.boost + me.punch * 0.8;
     this.world.update(cam);
     for (const v of this.views) v.car.tel.impact = 0;
   }
   dispose(keepWorld = false) {
     for (const v of this.views) v.model.dispose();
     this.lamp?.target.removeFromParent(); this.lamp?.removeFromParent(); this.lamp?.dispose();
-    this.fx.group.removeFromParent(); this.skids.mesh.removeFromParent();
+    this.fx.group.removeFromParent(); this.skids.mesh.removeFromParent(); this.wind.dispose();
     if (!keepWorld) this.world.dispose();
   }
 }

@@ -1,5 +1,5 @@
 import { clamp, clamp01 } from '../../shared/math';
-import { F_ANALOG, F_HANDBRAKE, F_MANUAL, F_NITRO, F_RECOVER, F_SHIFT_DOWN, F_SHIFT_UP, quantize, type DriverInput } from '../../shared/input';
+import { F_ANALOG, F_HANDBRAKE, F_MANUAL, F_NITRO, F_RECOVER, F_SHIFT_DOWN, F_SHIFT_UP, F_SPIN, quantize, type DriverInput } from '../../shared/input';
 import type { Action, Settings } from './settings';
 
 type PadButton = 'confirm' | 'back' | 'pause' | 'up' | 'down' | 'left' | 'right';
@@ -7,6 +7,8 @@ type PadButton = 'confirm' | 'back' | 'pause' | 'up' | 'down' | 'left' | 'right'
 const PAD = { a: 0, b: 1, x: 2, y: 3, lb: 4, rb: 5, lt: 6, rt: 7, back: 8, start: 9, rs: 11 } as const;
 /** Past this deflection the stick counts as fully over: worn sticks rarely reach 1.0. */
 const OUTER = 0.95;
+/** Two presses of the drift button within this many milliseconds are a double tap. */
+const DOUBLE_TAP = 300;
 
 /** Keyboard and gamepad, sampled once per simulation tick. The most recently used device wins. */
 export class InputSystem {
@@ -19,7 +21,8 @@ export class InputSystem {
   /** Buttons held on the on-screen controls; null until they are used. Throttle is automatic. */
   touch: Set<string> | null = null;
   private down = new Set<string>(); private pad = false; private prev: boolean[] = [];
-  /** Gear changes pressed since the last tick. Each is delivered to exactly one tick, so none is lost or repeated. */
+  private tapped = -Infinity;
+  /** Gear changes and spins pressed since the last tick. Each is delivered to exactly one tick, so none is lost or repeated. */
   private shifts = 0;
   private rumbleUntil = 0;
 
@@ -31,6 +34,7 @@ export class InputSystem {
       if (!e.repeat) {
         if (e.code === 'Escape') this.onAction?.('pause');
         if (this.settings.keys.camera.includes(e.code)) this.onAction?.('camera');
+        if (this.settings.keys.handbrake.includes(e.code)) this.driftTap();
         if (this.settings.keys.shiftUp?.includes(e.code)) this.shifts |= F_SHIFT_UP;
         if (this.settings.keys.shiftDown?.includes(e.code)) this.shifts |= F_SHIFT_DOWN;
       }
@@ -40,6 +44,13 @@ export class InputSystem {
     addEventListener('blur', () => this.down.clear());
     addEventListener('gamepadconnected', (e) => { this.padName = e.gamepad.id; this.onPadChange?.(e.gamepad.id); });
     addEventListener('gamepaddisconnected', () => { this.padName = null; this.pad = false; this.onPadChange?.(null); });
+  }
+  /** Call on every fresh press of the drift button. The second of a quick pair asks for a spin. Judged on presses rather
+   *  than on what each tick sees held, so a fast double tap counts at any frame rate. */
+  driftTap() {
+    if (!this.enabled) return;
+    const now = performance.now();
+    if (now - this.tapped < DOUBLE_TAP) { this.shifts |= F_SPIN; this.tapped = -Infinity; } else this.tapped = now;
   }
   get manual() { return this.settings.gearbox === 'manual'; }
   /** The gamepad is the device in use, so rumble and button hints apply. */
@@ -56,6 +67,7 @@ export class InputSystem {
     for (const [i, b] of map) if (hit(i)) this.onPad?.(b);
     if (hit(PAD.start)) this.onAction?.('pause');
     if (hit(PAD.y)) this.onAction?.('camera');
+    if (hit(PAD.a) || (!this.manual && hit(PAD.rb))) this.driftTap();
     // Manual gearbox takes the bumpers: right shifts up, left shifts down.
     if (this.manual && this.enabled) { if (hit(PAD.rb)) this.shifts |= F_SHIFT_UP; if (hit(PAD.lb)) this.shifts |= F_SHIFT_DOWN; }
     this.prev = now;
@@ -80,7 +92,7 @@ export class InputSystem {
     }
     if (this.touch) {
       const b = (k: string) => this.touch!.has(k);
-      return quantize({ throttle: b('brake') ? 0 : 1, brake: b('brake') ? 1 : 0, steer: (b('left') ? 0.85 : 0) - (b('right') ? 0.85 : 0), flags: (b('drift') ? F_HANDBRAKE : 0) | (b('nitro') ? F_NITRO : 0) });
+      return quantize({ throttle: b('brake') ? 0 : 1, brake: b('brake') ? 1 : 0, steer: (b('left') ? 0.85 : 0) - (b('right') ? 0.85 : 0), flags: (gear & F_SPIN) | (b('drift') ? F_HANDBRAKE : 0) | (b('nitro') ? F_NITRO : 0) });
     }
     this.lookBack = this.key('lookBack');
     return quantize({

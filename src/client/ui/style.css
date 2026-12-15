@@ -220,4 +220,4 @@ circle.pad{fill:var(--hot)!important}circle.ramp{fill:#ffc23d!important}circle.n
 
 /* Driver names over the other cars */
 .tags{position:absolute;inset:0;overflow:hidden;pointer-events:none}
-.tag{position:absolute;left:0;top:0;padding:3px 9px 3px 8px;border-left:4px solid #fff;border-radius:3px;background:rgb(8 10 14/.72);color:#fff;font-size:15px;font-weight:700;line-height:1.2;white-space:nowrap;max-width:200px;text-overflow:ellipsis;overflow:hidden;transform-origin:50% 100%;will-change:transform;transition:opacity .15s}
+.tag{position:absolute;left:0;top:0;padding:2px 7px;border-radius:4px;background:rgb(8 10 14/.6);color:#fff;font-size:12px;font-weight:600;line-height:1.3;white-space:nowrap;max-width:160px;text-overflow:ellipsis;overflow:hidden;transform-origin:50% 100%;will-change:transform;transition:opacity .15s}

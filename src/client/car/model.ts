@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { uniform, vec3, float, mix, normalView, positionViewDirection, positionLocal, pow, smoothstep, uv, time, sin, normalWorldGeometry, positionWorld, cameraPosition, reflect, fract, texture, color as tslColor } from 'three/tsl';
+import { uniform, vec3, float, mix, normalView, positionViewDirection, positionLocal, pow, smoothstep, uv, time, sin, normalWorldGeometry, positionWorld, cameraPosition, reflect, fract, texture, color as tslColor, output, vec4 } from 'three/tsl';
 import { grain } from '../render/noise';
 import { detail } from '../render/quality';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -99,6 +99,13 @@ const EXHAUST: Record<string, [number, number, number, number?]> = {
   concept: [0.34, 0.36, -1.9], m4: [0.12, 0.32, -2.38], p911: [0.6, 0.22, -2.05], p930: [0.52, 0.2, -2.1], r35: [0.62, 0.34, -2.18],
   e36: [0.51, 0.3, -2.12, 1], s14: [0.49, 0.25, -2.08, 1], jzx100: [0.45, 0.24, -2.55, 1], amr23: [0, 0.52, -2.22, 1], mcqueen: [0.32, 0.32, -2.3], c8: [0.58, 0.38, -2.2],
 };
+/** Caps how bright a car's surface can get. A glint many times brighter than white wins over every other sample in its pixel,
+ *  so anti-aliasing cannot soften it and shut lines, grilles and sills break up into white dots. Lamps may go brighter. */
+const calm = <T extends THREE.Material>(m: T, most = 1.7): T => { 
+  // Surfaces turned edge-on to the view mirror the sky at full strength; the lips of panel gaps are all such slivers.
+  const edge = smoothstep(0, 0.25, normalView.dot(positionViewDirection));
+  (m as any).outputNode = vec4(output.rgb.min(vec3(mix(float(most * 0.16), float(most), edge))), output.a); return m;
+};
 const WHEELS = ['WheelFrontL', 'WheelFrontR', 'WheelRearL', 'WheelRearR'];
 
 /** The visible car: three levels of detail, live wheels, lights and exhaust. Origin is on the ground between the wheels. */
@@ -112,8 +119,10 @@ export class CarModel {
   private spins: THREE.Object3D[][] = [[], [], [], []];
   readonly sky = uniform(1);
   private paintColor = uniform(new THREE.Color());
-  private brake = uniform(0); private head = uniform(1); private flame = uniform(0);
+  private brake = uniform(0); private head = uniform(1); private flame = uniform(0); private warm = uniform(0);
   private flames = new THREE.Group();
+  /** Where the exhausts end, in the chassis frame. */
+  exhausts: THREE.Vector3[] = [];
   private shadow: THREE.Mesh;
   private materials = new Map<string, THREE.Material>();
 
@@ -173,7 +182,7 @@ export class CarModel {
     });
     this.chassis.add(this.lod, kit(spec, this.carbon()));
     this.root.add(this.chassis, shadowProxy(caster, spec.model));
-    const e = EXHAUST[spec.model] ?? spec.exhaust ?? [0.45, 0.3, -spec.hull.rear + 0.1]; this.flames.add(...[-1, 1].filter((x) => !e[3] || x === e[3]).map((x) => { const f = this.flameMesh(); f.position.set(x * e[0], e[1], e[2]); return f; }));
+    const e = EXHAUST[spec.model] ?? spec.exhaust ?? [0.45, 0.3, -spec.hull.rear + 0.1]; this.exhausts = [-1, 1].filter((x) => !e[3] || x === e[3]).map((x) => new THREE.Vector3(x * e[0], e[1], e[2])); this.buildFlames(-spec.hull.rear);
     this.chassis.add(this.flames);
     this.shadow = this.groundShadow(); this.shadow.scale.set(spec.hull.halfWidth / 1.12, 1, (spec.hull.front + spec.hull.rear) / 4.34); this.shadow.position.z = (spec.hull.front - spec.hull.rear) / 2; this.root.add(this.shadow);
     this.setPaint(paint);
@@ -213,7 +222,7 @@ export class CarModel {
       m.castShadow = false; m.receiveShadow = true;
       const key = s.name + s.uuid;
       let x = this.materials.get(key);
-      if (!x) this.materials.set(key, (x = this.material(s)));
+      if (!x) this.materials.set(key, (x = calm(this.material(s), /^(Brakelight|Signallight|Tail)/.test(s.name) ? 5 : s.name === 'Headlight' ? 2.4 : 1.7)));
       m.material = x;
       if (s.name.startsWith('Glass')) m.renderOrder = 2; else if (s.name === 'Lens') m.renderOrder = 3;
     });
@@ -222,14 +231,17 @@ export class CarModel {
   private material(s: THREE.MeshPhysicalMaterial): THREE.Material {
     const base = { color: s.color, map: s.map, normalMap: s.normalMap, roughness: s.roughness, metalness: s.metalness, roughnessMap: s.roughnessMap, metalnessMap: s.metalnessMap };
     if (s.name.startsWith('Paint 1') && detail.lite) {
-      const m = new THREE.MeshStandardNodeMaterial({ roughness: 0.26, metalness: 0.4 });
+      const m = new THREE.MeshStandardNodeMaterial({ roughness: 0.26, metalness: 0.3 });
       m.colorNode = this.paintColor; m.emissiveNode = this.lampGlow(this.paintColor.mul(1.4)); m.aoNode = this.sky; return m;
     }
     if (s.name.startsWith('Paint 1')) {
-      const m = new THREE.MeshPhysicalNodeMaterial({ clearcoat: 1, clearcoatRoughness: 0.025, metalness: 0.62 });
+      const m = new THREE.MeshPhysicalNodeMaterial({ clearcoat: 1, clearcoatRoughness: 0.03, metalness: 0.45, envMapIntensity: 1.25 });
       const facing = normalView.dot(positionViewDirection).clamp(0, 1);
-      m.colorNode = mix(this.paintColor.mul(0.42), this.paintColor.mul(1.15), pow(facing, float(1.4)));
-      m.roughnessNode = float(0.36);
+      // Metallic paint: full colour where it faces the viewer, deeper as it turns away. Mostly a coloured surface, so
+      // the side in the shade still reads as painted rather than as a dark mirror.
+      m.colorNode = mix(this.paintColor.mul(0.6), this.paintColor.mul(1.25), pow(facing, float(1.2)));
+      m.roughnessNode = float(0.4);
+      m.clearcoatNode = smoothstep(0.02, 0.22, normalView.dot(positionViewDirection));
       m.emissiveNode = this.lampGlow(this.paintColor.mul(1.4));
       m.aoNode = this.sky; return m;
     }
@@ -244,7 +256,7 @@ export class CarModel {
     }
     if (s.name === 'Decal') { const m = new THREE.MeshStandardNodeMaterial({ ...base, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 }); m.aoNode = this.sky; return m; }
     if (s.name.startsWith('Glass')) {
-      const m = new THREE.MeshPhysicalNodeMaterial({ color: 0x05070a, roughness: 0.1, metalness: 0, transparent: true, depthWrite: false, specularIntensity: 1, side: s.side }); // some sources model a pane one-sided, facing in
+      const m = new THREE.MeshPhysicalNodeMaterial({ color: 0x05070a, roughness: 0.04, metalness: 0, envMapIntensity: 1.3, transparent: true, depthWrite: false, specularIntensity: 1, side: s.side }); // some sources model a pane one-sided, facing in
       const fres = pow(float(1).sub(normalView.dot(positionViewDirection).abs()), float(3));
       m.opacityNode = s.name === 'Glass Dark' ? float(1) : mix(float(0.62), float(0.97), fres); if (s.name === 'Glass Dark') m.depthWrite = true; // nothing is modelled behind it
       m.emissiveNode = this.lampGlow(vec3(0.01)); m.aoNode = this.sky; return m;
@@ -254,12 +266,13 @@ export class CarModel {
     if ((s.name === 'Tail' || s.name === 'Lamp') && s.map) { const t = texture(s.map), c: any = t.rgb; m.colorNode = c; m.emissiveNode = c.mul(s.name === 'Tail' ? this.brake.mul(2.6).add(0.35) : this.head.mul(0.45)); m.metalness = 0; m.metalnessMap = null; m.roughness = 0.12; m.roughnessMap = null; }
     else if (s.name === 'Headglass') { m.map = m.normalMap = m.roughnessMap = m.metalnessMap = null; m.color.setHex(0x7d858b); m.metalness = 0.7; m.roughness = 0.14; m.emissiveNode = vec3(0.95, 0.97, 1).mul(pow(normalView.dot(positionViewDirection).clamp(0, 1), float(3))).mul(this.head.mul(0.3)); }
     else if (s.name === 'Brakelight Side') { m.color.setHex(0x4a0303); m.roughness = 0.15; m.metalness = 0; m.emissiveNode = vec3(0.25, 0.005, 0.003).mul(this.brake.add(0.3)); }
-    else if (s.name === 'Grille') { m.map = null; m.color.setHex(0x0c0d0e); m.metalness = 0.3; m.roughness = 0.35; m.metalnessMap = m.roughnessMap = null; }
+    else if (s.name === 'Grille') { m.map = null; m.color.setHex(0x0a0b0c); m.metalness = 0; m.roughness = 0.5; m.metalnessMap = m.roughnessMap = null; }
     else if (s.name === 'Brakelight') m.emissiveNode = vec3(1, 0.02, 0.01).mul(this.brake.mul(4.5).add(0.9));
-    else if (s.name === 'Headlight') m.emissiveNode = vec3(0.85, 0.93, 1).mul(this.head.mul(4));
+    else if (s.name === 'Headlight') m.emissiveNode = vec3(0.85, 0.93, 1).mul(this.head.mul(1.1));
     else if (s.name === 'Signallight') m.emissiveNode = vec3(1, 0.05, 0.01).mul(this.brake.mul(3).add(0.5));
-    else if (s.name.startsWith('Tire')) { m.roughness = 0.86; m.metalness = 0; m.color.setHex(0x131314); }
+    else if (s.name.startsWith('Tire')) { m.roughness = 0.8; m.metalness = 0; m.color.setHex(0x19191a); }
     else if (s.name === 'Disc') { m.map = null; m.color.setHex(0x3b3d40); m.metalness = 0.8; m.roughness = 0.42; }
+    else if (s.name === 'silver' || s.name === 'Wheel Silver') m.roughness = 0.38;
     else if (s.name === 'Exhaust') m.side = THREE.DoubleSide;
     else if (s.name === 'Rim2') { m.color.setHex(0x9a9da2); m.roughness = 0.22; }
     else if (s.name === 'Rim1') { m.color.setHex(0x17181a); m.metalness = 0.6; m.roughness = 0.35; }
@@ -269,26 +282,46 @@ export class CarModel {
     return m;
   }
 
-  private flameMesh() {
-    // Two shells: a tight blue-white core with shock diamonds, and a wider, softer plume that warms to orange at the tip.
-    const g = new THREE.Group();
-    const shell = (r: number, len: number, core: boolean) => {
-      const geo = new THREE.ConeGeometry(r, len, 16, 10, true).translate(0, len / 2, 0).rotateX(-Math.PI / 2);
+  /** Nitro out of the exhausts. `flame` is how hard it burns and `warm` how unclean: rich orange when it lights and when it
+   *  dies, clear blue with standing shock rings in between. Everything is shaped in the shaders, from two thin shells per
+   *  pipe, a glow on the bumper and one pool of light on the road; no real lights, which would cost every surface. */
+  private buildFlames(rear: number) {
+    const { flame, warm } = this, beat = sin(time.mul(71)).mul(0.07).add(sin(time.mul(43)).mul(0.06)).add(0.9);
+    const hue = smoothstep(0.35, 0.6, warm); // quickly from orange to blue: half of each is pink
+    const shell = (length: number, radius: (l: number) => number, core: boolean) => {
+      const geo = new THREE.LatheGeometry(Array.from({ length: 19 }, (_, i) => new THREE.Vector2(Math.max(0.001, radius(i / 18)), (i / 18) * length)), 14).rotateX(-Math.PI / 2);
       const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false });
-      const l = uv().y, flick = grain(vec3(uv().x.mul(5), l.mul(3).sub(time.mul(core ? 26 : 14)), time.mul(4))).mul(0.5).add(0.5);
-      const pulse = sin(time.mul(43)).mul(0.08).add(sin(time.mul(17)).mul(0.06)).add(0.86);
+      const l = uv().y, licks = grain(vec3(positionLocal.x.mul(core ? 18 : 11), positionLocal.y.mul(core ? 18 : 11), l.mul(3.2).sub(time.mul(core ? 21 : 13)))).mul(0.5).add(0.5);
+      // Steady at the pipe and whipping about toward the tip; fatter and longer while it burns rich.
+      const whip = l.mul(l).mul(0.05), wide = warm.mul(0.9).mul(l.mul(2.2).min(1)).add(1);
+      m.positionNode = vec3(positionLocal.x.mul(wide).add(sin(time.mul(37).sub(l.mul(6))).mul(whip)), positionLocal.y.mul(wide).add(sin(time.mul(29).sub(l.mul(5))).mul(whip)), positionLocal.z.mul(flame.mul(0.75).add(0.25)).mul(warm.mul(0.45).add(1)).mul(beat));
+      // Thin where the shell is seen edge on, so that it reads as glowing gas and not as a cone.
+      const body = smoothstep(0.02, 0.42, normalView.dot(positionViewDirection).abs());
       if (core) {
-        const diamonds = smoothstep(0.55, 1, sin(l.mul(31).sub(0.6)).mul(0.5).add(0.5)).mul(smoothstep(0.75, 0.2, l));
-        m.colorNode = mix(tslColor(0xd8ecff).mul(2.4), tslColor(0x3a5cff).mul(1.6), smoothstep(0.0, 0.6, l)).add(tslColor(0xffffff).mul(diamonds.mul(1.8))).mul(pulse);
-        m.opacityNode = smoothstep(1.0, 0.2, l.add(flick.mul(0.25))).mul(this.flame);
+        const rings = pow(sin(l.mul(27).add(1.2)).mul(0.5).add(0.5), 5).mul(smoothstep(0.8, 0.15, l));
+        const clean = mix(tslColor(0xcfe6ff).mul(3.2), tslColor(0x2f5bff).mul(2.2), smoothstep(0, 0.55, l)).add(tslColor(0xeaf4ff).mul(rings.mul(6)));
+        m.colorNode = mix(clean, mix(tslColor(0xfff0c8).mul(3.4), tslColor(0xff8a2a).mul(2.4), smoothstep(0.1, 0.7, l)), hue).mul(beat);
+        m.opacityNode = smoothstep(1, 0.35, l.add(licks.mul(0.3))).mul(body).mul(flame);
       } else {
-        m.colorNode = mix(tslColor(0x4f6dff).mul(0.9), tslColor(0xff7a2a).mul(1.1), smoothstep(0.35, 0.95, l)).mul(flick.mul(0.6).add(0.55)).mul(pulse);
-        m.opacityNode = smoothstep(1.0, 0.3, l.add(flick.mul(0.4))).mul(smoothstep(0, 0.12, l)).mul(0.55).mul(this.flame);
+        const clean = mix(tslColor(0x3f6bff).mul(1.1), tslColor(0x8a4dff).mul(0.9), smoothstep(0.2, 0.9, l));
+        m.colorNode = mix(clean, mix(tslColor(0xffa63a).mul(1.9), tslColor(0xff3d10).mul(1.3), smoothstep(0.15, 0.85, l)), hue);
+        m.opacityNode = smoothstep(0.95, 0.2, l.add(licks.mul(0.55)).sub(0.15)).mul(smoothstep(0, 0.08, l)).mul(licks.mul(0.7).add(0.35)).mul(body).mul(0.7).mul(flame);
       }
-      const mesh = new THREE.Mesh(geo, m); mesh.renderOrder = 5; return mesh;
+      return { geo, m };
     };
-    g.add(shell(0.05, 0.62, true), shell(0.1, 0.95, false));
-    return g;
+    const core = shell(1.15, (l) => (0.04 + 0.024 * Math.sin(Math.min(1, l * 2.2) * Math.PI / 2)) * Math.pow(1 - l, 0.6) * (1 + 0.16 * Math.cos(l * 27 + 1.2) * (1 - l)), true);
+    const plume = shell(1.9, (l) => (0.055 + 0.085 * Math.sin(Math.min(1, l * 2.6) * Math.PI / 2)) * Math.pow(1 - l, 0.55), false);
+    const light = (w: number, d: number, power: number, lie: boolean) => {
+      const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false });
+      const r = uv().sub(0.5).length().mul(2), fall = smoothstep(1, 0, r);
+      m.colorNode = mix(tslColor(0x4f8cff), tslColor(0xff9a3c).mul(1.2), hue).mul(beat).mul(power); m.opacityNode = fall.mul(fall).mul(flame);
+      if (lie) { m.polygonOffset = true; m.polygonOffsetFactor = -3; m.polygonOffsetUnits = -3; }
+      return { geo: lie ? new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2) : new THREE.PlaneGeometry(w, d), m };
+    };
+    const halo = light(0.75, 0.75, 1.1, false), pool = light(2.8, 3.6, 0.17, true);
+    const put = (p: { geo: THREE.BufferGeometry; m: THREE.Material }, x: number, y: number, z: number, order: number, roll = 0) => { const mesh = new THREE.Mesh(p.geo, p.m); mesh.position.set(x, y, z); mesh.rotation.z = roll; mesh.renderOrder = order; this.flames.add(mesh); };
+    this.exhausts.forEach((e, i) => { put(plume, e.x, e.y, e.z, 5, i * 2.1); put(core, e.x, e.y, e.z, 5, i * 2.1); put(halo, e.x, e.y, e.z - 0.06, 5); }); // rolled, so that two pipes never flicker alike
+    put(pool, 0, 0.035, rear - 0.75, 2);
   }
 
   /** Soft contact shadow: cheap ambient occlusion under the floor. */
@@ -300,15 +333,14 @@ export class CarModel {
     s.position.set(0, 0.025, 0.2); s.renderOrder = 1; return s;
   }
 
-  setState(o: { steer: number; compression: ArrayLike<number>; spin: ArrayLike<number>; brake: number; boost: number; lights: number; airborne: number }) {
+  setState(o: { steer: number; compression: ArrayLike<number>; spin: ArrayLike<number>; brake: number; boost: number; warm?: number; lights: number; airborne: number }) {
     for (let i = 0; i < 4; i++) {
       const front = i < 2;
       const w = this.wheels[i]; this.hubs[i].position.set(w.x, w.y + Math.max(-0.06, Math.min(0.03, o.compression[i])), w.z);
       this.hubs[i].rotation.y = front ? Math.max(-0.42, Math.min(0.42, o.steer)) : 0;
       for (const s of this.spins[i]) s.rotation.x = o.spin[i];
     }
-    this.brake.value = o.brake; this.flame.value = o.boost; this.flames.visible = o.boost > 0.02; this.head.value = o.lights;
-    this.flames.scale.z = 0.6 + o.boost * 0.6;
+    this.brake.value = o.brake; this.flame.value = o.boost; this.flames.visible = o.boost > 0.02; this.head.value = o.lights; this.warm.value = o.warm ?? 0;
     this.shadow.visible = o.airborne < 0.12;
   }
 

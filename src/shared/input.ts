@@ -3,7 +3,9 @@ export const F_HANDBRAKE = 1, F_NITRO = 2, F_RECOVER = 4;
 export const F_ANALOG = 8;
 /** Manual gearbox: the car only changes gear on F_SHIFT_UP / F_SHIFT_DOWN, each set for the single tick the button was pressed. */
 export const F_MANUAL = 16, F_SHIFT_UP = 32, F_SHIFT_DOWN = 64;
-const FLAG_MASK = 127;
+/** The drift button was double-tapped: whip the car through a full turn. Set for the single tick of the second tap. */
+export const F_SPIN = 128;
+const FLAG_MASK = 255;
 
 /** One tick of driver input. Quantised, so client and server simulate the same numbers. */
 export interface DriverInput {

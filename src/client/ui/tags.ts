@@ -1,5 +1,4 @@
 import { Vector3 } from 'three/webgpu';
-import { PAINTS } from '../../shared/cars';
 import type { CarView } from '../car/view';
 import type { RaceView } from '../game/race-view';
 import { h } from './dom';
@@ -7,7 +6,7 @@ import { h } from './dom';
 /** Metres: names are solid up to NEAR and gone by FAR. */
 const NEAR = 70, FAR = 130;
 /** Pixels from one stacked name to the next. */
-const ROW = 27;
+const ROW = 22;
 
 /** Driver names floating over the other cars, never over the local one. Plain page elements moved by the compositor,
  *  so they stay sharp at any render resolution and add nothing to draw. */
@@ -20,7 +19,7 @@ export class NameTags {
     const { session } = view;
     for (const v of view.views) {
       const r = session.racers.find((x) => x.id === v.car.id); if (!r || r.id === session.localId) continue;
-      const el = h('div.tag', {}, r.name); el.style.borderColor = `#${(PAINTS.find((p) => p.id === r.paint) ?? PAINTS[0]).color.toString(16).padStart(6, '0')}`; el.style.opacity = '0';
+      const el = h('div.tag', {}, r.name); el.style.opacity = '0';
       this.tags.push({ view: v, el, clear: true, shown: 0, x: 0, y: 0, d: 0, scale: 1, width: 0, lift: 0 }); this.el.append(el);
     }
   }
@@ -38,7 +37,7 @@ export class NameTags {
       p.project(camera); if (p.z > 1 || Math.abs(p.x) > 1.1 || Math.abs(p.y) > 1.1) shown = 0;
       shown = Math.round(shown * 20) / 20;
       if (shown !== t.shown) { t.shown = shown; t.el.style.opacity = String(shown); }
-      t.x = (p.x + 1) / 2 * innerWidth; t.y = (1 - p.y) / 2 * innerHeight; t.d = d; t.scale = Math.max(0.72, Math.min(1, 1.1 - d / 180));
+      t.x = (p.x + 1) / 2 * innerWidth; t.y = (1 - p.y) / 2 * innerHeight; t.d = d; t.scale = Math.max(0.85, Math.min(1, 1.1 - d / 180));
     });
     // Names of cars running together stack upward, nearest at the bottom, so that each stays readable.
     const up = this.tags.filter((t) => t.shown > 0).sort((a, b) => a.d - b.d);

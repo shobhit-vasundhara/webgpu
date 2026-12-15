@@ -51,7 +51,7 @@ export function solo(app: App) {
     el.replaceChildren(h('div.scroll', {}, back(app, () => app.go('menu')), head('Quick race'), track,
       h('div.row', {}, 'Mode', segmented([['race', 'Race'], ['drift', 'Drift']], app.mode, (v) => { app.mode = v; draw(); })),
       // A drift run is a free-form practice session, not a race: rivals and difficulty are meaningless here.
-      drift ? h('p.hint', {}, 'Chain slides for style points, no rivals, no finish line. Steer and tap the handbrake to slide, hold the throttle to keep it going, let go of the steering to straighten up. To link slides, steer the other way and tap the handbrake again.')
+      drift ? h('p.hint', {}, 'Chain slides for style points, no rivals, no finish line. Steer and hold the drift button to slide. Steer in for a tight line, let go of the steering for a wide one, and release the button to straighten up. To link slides, keep the button down and steer the other way.')
         : [h('div.row', {}, 'Rivals', segmented([[0, 'None'], [3, '3'], [5, '5'], [7, '7']], app.rivals, (v) => { app.rivals = v; })),
           h('div.row', {}, 'Difficulty', segmented([[0.35, 'Relaxed'], [0.75, 'Skilled'], [1.05, 'Expert']], app.difficulty, (v) => { app.difficulty = v; }))],
       ...gearbox(app)),
@@ -263,7 +263,7 @@ export function profile(app: App) {
     h('div.nums', {}, h('div', {}, h('b', {}, String(s.races)), h('span', {}, 'Races')), h('div', {}, h('b', {}, String(s.wins)), h('span', {}, 'Wins'))), h('table', {}, h('caption', {}, 'Best laps'), h('tbody', {}, best)));
 }
 
-const ACTIONS: Record<Action, string> = { throttle: 'Accelerate', brake: 'Brake / reverse', left: 'Steer left', right: 'Steer right', handbrake: 'Handbrake / drift', nitro: 'Nitro', shiftUp: 'Shift up (manual)', shiftDown: 'Shift down (manual)', recover: 'Recover car', camera: 'Change camera', lookBack: 'Look back' };
+const ACTIONS: Record<Action, string> = { throttle: 'Accelerate', brake: 'Brake / reverse', left: 'Steer left', right: 'Steer right', handbrake: 'Drift (double-tap to spin)', nitro: 'Nitro', shiftUp: 'Shift up (manual)', shiftDown: 'Shift down (manual)', recover: 'Recover car', camera: 'Change camera', lookBack: 'Look back' };
 const keyName = (k: string) => k.replace(/^Key|^Digit/, '').replace('Arrow', '').replace(/(Left|Right)$/, (m) => (k.startsWith('Arrow') ? m : ` ${m[0]}`)).trim();
 export function settings(app: App, close: () => void) {
   const s = app.settings, el = h('section.panel.settings'); let tab = 'Graphics';

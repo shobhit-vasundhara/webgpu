@@ -14,6 +14,9 @@ const LEFT = new THREE.Vector3(), W = new THREE.Vector3(); // per-frame scratch
 export class CarView {
   readonly pos = new THREE.Vector3(); readonly rot = new THREE.Quaternion(); // centre of mass
   boost = 0;
+  /** 1 the moment a boost starts, gone within half a second. */
+  punch = 0;
+  private fire = 0; private lit = false; private pop = 0; private burnAcc = 0;
   private p0 = new THREE.Vector3(); private p1 = new THREE.Vector3(); private q0 = new THREE.Quaternion(); private q1 = new THREE.Quaternion();
   private spin = [0, 0, 0, 0]; private comp = [0, 0, 0, 0]; private steer = 0; private brake = 0; private smokeAcc = [0, 0, 0, 0];
 
@@ -47,13 +50,27 @@ export class CarView {
       this.comp[i] = damp(this.comp[i], tel.contact[i] ? tel.compression[i] : -0.09, 40, dt);
     }
     this.steer = damp(this.steer, tel.steerAngle, 22, dt);
-    this.boost = damp(this.boost, state.boosting || state.surge > 0 ? 1 : 0, state.boosting || state.surge > 0 ? 14 : 8, dt);
+    const burning = !!state.boosting || state.surge > 0, lights = burning && !this.lit, dies = !burning && this.lit; this.lit = burning;
+    this.boost = damp(this.boost, burning ? 1 : 0, burning ? 14 : 8, dt);
+    this.punch = lights ? 1 : damp(this.punch, 0, 5.5, dt);
+    // The flame lights at once, burns out more slowly, and the last of the fuel goes off with a pop.
+    this.fire = damp(this.fire, burning ? 1 : 0, burning ? 30 : 7, dt);
+    if (dies) this.pop = 0.24; let popped = false;
+    if (this.pop > 0 && !burning && (this.pop -= dt) <= 0) { this.fire = 0.75; popped = true; }
     this.brake = damp(this.brake, tel.brake > 0.08 ? 1 : 0, 30, dt);
     this.model.sky.value = damp(this.model.sky.value, Math.max(0.12, world.sky[Math.max(0, state.hint)]), 10, dt);
     this.model.travel.value = Math.max(0, state.hint) * world.track.step + (this.pos.x - world.track.px[Math.max(0, state.hint)]) * world.track.tx[Math.max(0, state.hint)] + (this.pos.z - world.track.pz[Math.max(0, state.hint)]) * world.track.tz[Math.max(0, state.hint)];
     this.model.forward.value.set(0, 0, 1).applyQuaternion(this.rot);
-    this.model.setState({ steer: this.steer, compression: this.comp, spin: this.spin, brake: this.brake, boost: this.boost, lights: 1, airborne: state.air });
+    this.model.setState({ steer: this.steer, compression: this.comp, spin: this.spin, brake: this.brake, boost: this.fire, warm: burning ? this.punch : 1 - this.fire * 0.4, lights: 1, airborne: state.air });
     if (!near) return;
+
+    // Burning gas left behind by the pipes, with embers when it lights and when it pops.
+    this.burnAcc = burning ? Math.min(4, this.burnAcc + dt * 90) : 0; const puffs = Math.floor(this.burnAcc), embers = lights ? 14 : popped ? 7 : 0; this.burnAcc -= puffs;
+    if (puffs || embers) for (const e of this.model.exhausts) {
+      W.copy(e).applyQuaternion(this.rot).add(root.position); const b = this.model.forward.value as THREE.Vector3;
+      for (let k = 0; k < puffs; k++) { const q = 0.9 + Math.random() * 0.5; fx.burn(W.x - b.x * q, W.y - b.y * q, W.z - b.z * q, v.x - b.x * 9, v.y, v.z - b.z * 9, this.punch > 0.45 ? 1 : 0); }
+      for (let k = 0; k < embers; k++) fx.ember(W.x, W.y, W.z, v.x - b.x * 7, v.y, v.z - b.z * 7);
+    }
 
     const left = LEFT.set(1, 0, 0).applyQuaternion(this.rot), w = W;
     for (let i = 0; i < 4; i++) {
@@ -61,9 +78,9 @@ export class CarView {
       w.set(this.model.wheels[i].x, 0, this.model.wheels[i].z).applyQuaternion(root.quaternion).add(root.position);
       const slip = tel.contact[i] ? tel.slip[i] : 0, speed = Math.abs(tel.speed), dirt = tel.rough > 0.5;
       skids.lay(this.car.id * 4 + i, w.x, w.y, w.z, left.x, left.y, left.z, dirt ? 0 : slip);
-      const rate = dirt ? Math.min(1, speed / 25) * 26 : slip > 0.3 && !front ? slip * (46 + 34 * state.slide * tel.throttle) : 0;
+      const rate = dirt ? Math.min(1, speed / 25) * 26 : tel.spin ? (front ? 0 : 20) : slip > 0.3 && !front ? slip * (46 + 34 * state.slide * tel.throttle) : 0; // a spin leaves a light haze, so the car stays in view
       this.smokeAcc[i] += rate * dt;
-      while (this.smokeAcc[i] > 1) { this.smokeAcc[i]--; fx.tyre(w.x, w.y, w.z, v.x, v.z, dirt ? 1 : Math.min(1, slip * 1.2), dirt, state.slide * tel.throttle); }
+      while (this.smokeAcc[i] > 1) { this.smokeAcc[i]--; fx.tyre(w.x, w.y, w.z, v.x, v.z, dirt ? 1 : tel.spin ? 0.35 : Math.min(1, slip * 1.2), dirt, state.slide * tel.throttle); }
     }
     if (tel.scrape && Math.hypot(v.x, v.z) > 9) for (let k = 0; k < 2 + tel.impact * 14; k++) fx.spark(tel.contactPoint.x, tel.contactPoint.y, tel.contactPoint.z, v.x, v.y, v.z);
   }
