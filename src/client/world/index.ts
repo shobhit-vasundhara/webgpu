@@ -10,7 +10,9 @@ import { Heightfield } from './heightfield';
 import { fbm, ridged } from './noise';
 import { adSpots, buildAds } from './ads';
 import { buildCity } from './city';
+import { buildCircuit, circuitKeepOut } from './circuit';
 import { ItemsView } from './items';
+import { mergeStatic, Reach } from './merge';
 import { buildOcean } from './ocean';
 import { plantMesh, type PlantSpot } from './plants';
 import { buildPaths, buildRoad, skyVisibility } from './road';
@@ -26,6 +28,16 @@ interface Look {
   treeGap?: number;
 }
 export const LOOKS: Record<TrackTheme, Look> = {
+  // Grand prix parkland: mown grass, broadleaf woods, a paved run-off and grey asphalt with no centre line.
+  circuit: {
+    sky: { id: 'kloofendal_48d_partly_cloudy_puresky', azimuth: 0.95, gain: 1.0, ground: 0x74746c, haze: 0xcfdeec, hazeAmount: 0.35 },
+    sun: 0xfff3e2, sunPower: 4.2, sunHeight: 0.5, env: 1.0, exposure: 0.82, fog: 0xbfd0e0, fogNear: 0, fogDensity: 0.00024, night: false,
+    ground: 'leafy_grass', rock: 'rock_face_03', low: 'leafy_grass', groundTint: 0x9cc482, rockTint: 0xb9bcc2, lowLine: -50, lowBlend: 1,
+    asphalt: 'asphalt_04', asphaltTint: 0xaaaaaa, shoulder: 'asphalt_04', shoulderTint: 0xa6a6a4, centreLine: -1,
+    // Tall park trees at their true size, with smaller ones between. The short garden trees look blocky scaled up.
+    trees: [['broad_a', 0.86, 0.72, 1.1], ['broad_b', 0.14, 1.7, 2.3]],
+    bushes: [['bush_a', 0.7, 1.4], ['bush_b', 0.7, 1.3]], treeTint: 0xeef2d6, treeGap: 17,
+  },
   coast: {
     sky: { id: 'qwantani_sunset_puresky', azimuth: 2.75, gain: 0.62, ground: 0x25221f, haze: 0xe88a50, hazeAmount: 0.34 },
     sun: 0xffb777, sunPower: 3.7, sunHeight: 0.3, env: 1.35, exposure: 0.9, fog: 0xd08a5f, fogNear: 0, fogDensity: 0.00042, night: false,
@@ -56,7 +68,8 @@ export const LOOKS: Record<TrackTheme, Look> = {
 export const REFLECT_LAYER = 3;
 export const reflected = (o: THREE.Object3D) => o.traverse((x) => { if ((x as THREE.Mesh).isMesh || (x as THREE.Light).isLight) x.layers.enable(REFLECT_LAYER); });
 
-export interface World { reflects: boolean; scene: THREE.Scene; track: Track; hf: Heightfield; look: Look; sky: Float32Array; items: ItemsView; sun: THREE.DirectionalLight; update(camera: THREE.Camera): void; dispose(): void }
+/** startLights: the grand prix start lights, 0 to 5 lit; a no-op on tracks without them. */
+export interface World { startLights(n: number): void; reflects: boolean; scene: THREE.Scene; track: Track; hf: Heightfield; look: Look; sky: Float32Array; items: ItemsView; sun: THREE.DirectionalLight; update(camera: THREE.Camera): void; dispose(): void }
 
 const breathe = () => new Promise<void>((r) => setTimeout(r));
 
@@ -86,10 +99,10 @@ export async function buildWorld(track: Track, renderer: THREE.WebGPURenderer, a
     csm.fade = true;
     (sun.shadow as any).shadowNode = csm;
   } else {
-    Object.assign(sun.shadow.camera, { left: -38, right: 38, top: 38, bottom: -38 });
+    Object.assign(sun.shadow.camera, { left: -q.shadowFar / 2, right: q.shadowFar / 2, top: q.shadowFar / 2, bottom: -q.shadowFar / 2 });
   }
 
-  scene.add(buildTerrain(hf, { ground, rock, low, groundTint: look.groundTint, rockTint: look.rockTint, lowLine: look.lowLine, lowBlend: look.lowBlend, snow: track.def.theme === 'mountain' }));
+  scene.add(buildTerrain(hf, { ground, rock, low, groundTint: look.groundTint, rockTint: look.rockTint, lowLine: look.lowLine, lowBlend: look.lowBlend, snow: track.def.theme === 'mountain', dry: track.def.theme === 'circuit' }));
   await breathe();
   let reflection: any;
   if (track.def.theme === 'city' && q.reflections) {
@@ -100,7 +113,8 @@ export async function buildWorld(track: Track, renderer: THREE.WebGPURenderer, a
     base.getVirtualCamera = (camera: THREE.Camera) => { const v = mirror(camera); v.layers.set(REFLECT_LAYER); return v; };
     reflected(sky.mesh); reflected(sun);
   }
-  const roadLook = { reflection, asphalt, shoulder, tint: look.asphaltTint, shoulderTint: look.shoulderTint, centreLine: look.centreLine };
+  const circuit = track.def.theme === 'circuit', verge = circuit ? { grass: ground, gravel: await assets.pbr('gravel_floor_02'), grassTint: look.groundTint } : undefined;
+  const roadLook = { verge, reflection, asphalt, shoulder, tint: look.asphaltTint, shoulderTint: look.shoulderTint, centreLine: look.centreLine, circuit, halfWidth: track.def.halfWidth };
   scene.add(buildRoad(track, vis, roadLook));
   if (track.paths.length) scene.add(buildPaths(track, roadLook));
   const items = new ItemsView(track, look.night); scene.add(items.group);
@@ -108,18 +122,34 @@ export async function buildWorld(track: Track, renderer: THREE.WebGPURenderer, a
   await breathe();
   if (reflection) reflected(structures);
   if (track.def.theme === 'city') { const city = buildCity(track, hf); if (reflection) reflected(city); scene.add(city); }
+  if (circuit) scene.add(buildCircuit(track, vis, concrete, hf));
   if (track.def.theme === 'coast') { scene.add(buildOcean(hf, dir, new THREE.Color(look.sun))); scene.add(islands(rock)); }
   // Sponsor boards are scenery only: no collision, so they cannot change how a race plays.
   try { const ads = buildAds(track, hf, look.night); if (reflection) reflected(ads); scene.add(ads); } catch (e) { console.warn('sponsor boards skipped', e); }
-  if (look.trees.length) await scatter(scene, track, hf, look, assets, q);
+  if (look.trees.length) await scatter(scene, track, hf, look, assets, q, dir);
 
+  for (const g of scene.children) if ((g as THREE.Group).isGroup && g !== items.group) mergeStatic(g, q.area);
+  // Nothing in the scenery moves by itself, so its matrices are worked out once and not every frame.
+  scene.updateMatrixWorld(true);
+  for (const g of scene.children) if (g !== items.group && g !== sun && g !== sun.target && g !== reflection?.target) g.traverse((o) => { o.matrixAutoUpdate = false; o.matrixWorldAutoUpdate = false; });
+  const reach = new Reach(scene, q.view);
+
+  let shadowFrame = 0;
   return {
     reflects: !!reflection, scene, track, hf, look, sky: vis, items, sun,
+    startLights(k) { if (structures.userData.lights) structures.userData.lights.value = k; },
     update(camera) {
-      if (csm) return;
+      reach.update(camera.position, 1);
+      if (csm) {
+        // Every shadow map is another pass over the scenery. The nearest one, with the player's car, is drawn every
+        // frame; the farther ones take turns, which nobody can see at that distance.
+        const maps: { shadow: THREE.LightShadow }[] = (csm as any)._shadowNodes ?? []; shadowFrame++;
+        maps.forEach(({ shadow }, i) => { shadow.autoUpdate = i === 0; shadow.needsUpdate = i === 0 || shadowFrame < 8 || (shadowFrame + i) % 2 === 0; });
+        return;
+      }
       // Single map: follow the camera on a texel grid to avoid shimmer.
-      const f = new THREE.Vector3(); camera.getWorldDirection(f).multiplyScalar(22).add(camera.position);
-      const t = 76 / q.shadowSize; f.set(Math.round(f.x / t) * t, Math.round(f.y / t) * t, Math.round(f.z / t) * t);
+      const f = new THREE.Vector3(); camera.getWorldDirection(f).multiplyScalar(q.shadowFar * 0.29).add(camera.position);
+      const t = q.shadowFar / q.shadowSize; f.set(Math.round(f.x / t) * t, Math.round(f.y / t) * t, Math.round(f.z / t) * t);
       sun.target.position.copy(f); sun.position.copy(f).addScaledVector(dir, 300);
     },
     dispose() {
@@ -133,13 +163,14 @@ export async function buildWorld(track: Track, renderer: THREE.WebGPURenderer, a
   };
 }
 
-async function scatter(scene: THREE.Scene, track: Track, hf: Heightfield, look: Look, assets: Assets, q: Quality) {
+async function scatter(scene: THREE.Scene, track: Track, hf: Heightfield, look: Look, assets: Assets, q: Quality, sun: THREE.Vector3) {
   const r = rng(77), spots = new Map<string, PlantSpot[]>(), rocks: THREE.Matrix4[] = [];
   const put = (n: string, s: PlantSpot) => { const l = spots.get(n); if (l) l.push(s); else spots.set(n, [s]); };
   const coast = track.def.theme === 'coast', tunnel = (i: number) => track.kindAt(i / track.count) === 'tunnel';
   const tries = Math.round(track.count * (coast ? 26 : 44) * q.plants);
   // Keep sponsor boards in view: no trees or bushes right around them.
   const boards = adSpots(track, hf).map(({ x, z }) => [x, z]);
+  const blocked = track.def.theme === 'circuit' ? circuitKeepOut(track, hf) : undefined;
   for (let k = 0; k < tries; k++) {
     const i = Math.floor(r() * track.count), side = r() < 0.72 ? 1 : -1, near = r();
     const d = track.wall[i] + 2.4 + Math.pow(near, 2.4) * 230, lat = side * d;
@@ -147,6 +178,7 @@ async function scatter(scene: THREE.Scene, track: Track, hf: Heightfield, look: 
     const pick = r(), size = r(), seed = r();
     const rd = Math.abs(hf.roadDistance(x, z));
     if (rd < track.wall[i] + 2 || (tunnel(i) && rd < 26)) continue;
+    if (blocked?.(x, z)) continue;
     if (boards.some(([bx, bz]) => (bx - x) ** 2 + (bz - z) ** 2 < 14 * 14)) continue;
     const y = hf.at(x, z), sl = hf.slope(x, z);
     if (coast && y < 3) { if (y > -1.5 && pick < 0.5) rocks.push(rockAt(x, y, z, 0.6 + size * size * 3.4, r)); continue; }
@@ -159,12 +191,12 @@ async function scatter(scene: THREE.Scene, track: Track, hf: Heightfield, look: 
     if (tree) {
       let u = r(); const t = look.trees.find(([, s]) => (u -= s) <= 0) ?? look.trees[0];
       put(t[0], { x, y: y - 0.25, z, scale: t[2] + (t[3] - t[2]) * size, seed });
-    } else if (rd < 75) {
+    } else if (rd < 75 && track.def.theme !== 'circuit') { // the park is mown: loose bushes there looked like litter
       const b = look.bushes[Math.floor(r() * look.bushes.length)];
       put(b[0], { x, y: y - 0.12, z, scale: (b[1] + (b[2] - b[1]) * size) * (rd < 18 ? 0.7 : 1), seed });
     }
   }
-  scene.add(...(await Promise.all([...spots].map(([n, s]) => plantMesh(assets, n, s, look.treeTint)))));
+  scene.add(...(await Promise.all([...spots].map(([n, s]) => plantMesh(assets, n, s, look.treeTint, sun, track.def.theme === 'circuit' && n === 'broad_a' ? [1.25, 1.9, 0.85] : undefined)))));
   const { scene: boulder } = await assets.model('/assets/props/namaqualand_boulder_05.glb');
   boulder.updateMatrixWorld(true);
   boulder.traverse((o) => {

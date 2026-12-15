@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Track } from '../../shared/track';
 import type { Heightfield } from './heightfield';
+import { circuitKeepOut } from './circuit';
 import { SPONSORS, type Sponsor } from '../sponsors';
 
 const W = 12, H = 6, LIFT = 2.6; // board size and clearance, in metres: high enough to clear parked cars and rails
@@ -17,6 +18,7 @@ export function adSpots(track: Track, hf: Heightfield) {
   const kind = (i: number) => track.kindAt((((i % n) + n) % n) / n);
   const gap = (i: number, side: number) => (side > 0 ? track.gapL : track.gapR)[((i % n) + n) % n] === 1;
   const spacing = Math.max(L / 8, 380) / track.step;
+  const blocked = track.def.theme === 'circuit' ? circuitKeepOut(track, hf) : undefined; // grandstands and pits
   let last = -Infinity, side = 1;
   for (let i = Math.round(260 / track.step); i < n - Math.round(120 / track.step); i++) {
     if (i - last < spacing || spots.length >= 6) continue;
@@ -30,6 +32,7 @@ export function adSpots(track: Track, hf: Heightfield) {
       for (let k = i - 12; k <= i + 12 && clear; k++) if (gap(k, pick)) clear = false;
       // Solid ground at road height: not over a cliff edge, the sea or into a cutting.
       const lat = pick * (track.wall[i] + off), x = track.px[i] + track.lx[i] * lat, z = track.pz[i] + track.lz[i] * lat, dy = hf.at(x, z) - track.py[i];
+      if (blocked && [-7, 0, 7].some((k) => blocked(x + track.tx[i] * k, z + track.tz[i] * k))) clear = false;
       if (clear && dy > -6 && dy < 2.5) { s = pick; bx = x; bz = z; ok = true; break; }
       ok = false;
     }
@@ -50,12 +53,13 @@ function artwork(sp: Sponsor) {
     x.fillStyle = sp.accent; x.fillRect(0, 0, 1024, 14); x.fillRect(0, 498, 1024, 14);
     for (let k = 0; k < 6; k++) { x.globalAlpha = 0.07; x.beginPath(); x.moveTo(700 + k * 70, 512); x.lineTo(860 + k * 70, 0); x.lineTo(890 + k * 70, 0); x.lineTo(730 + k * 70, 512); x.fill(); }
     x.globalAlpha = 1; x.textAlign = 'center'; x.textBaseline = 'middle';
+    const alone = !sp.line && !sp.url, mid = alone ? 256 : 190;
     if (logo && logo.naturalWidth) {
-      const w = Math.min(840, (logo.naturalWidth / logo.naturalHeight) * 200), h = (w * logo.naturalHeight) / logo.naturalWidth;
-      x.drawImage(logo, 512 - w / 2, 190 - h / 2, w, h);
-    } else { x.fillStyle = '#fff'; x.font = '800 150px "Saira Variable", "Arial Narrow", sans-serif'; x.fillText(sp.name.toUpperCase(), 512, 190, 940); }
-    x.fillStyle = '#fff'; x.font = '600 64px "Saira Variable", "Arial Narrow", sans-serif'; x.fillText(sp.line, 512, 345, 940);
-    x.fillStyle = sp.accent; x.font = '700 54px "Saira Variable", "Arial Narrow", sans-serif'; x.fillText(sp.url.replace(/^https?:\/\//, '').replace(/\/$/, ''), 512, 432);
+      const w = Math.min(alone ? 900 : 840, (logo.naturalWidth / logo.naturalHeight) * 200), h = (w * logo.naturalHeight) / logo.naturalWidth;
+      x.drawImage(logo, 512 - w / 2, mid - h / 2, w, h);
+    } else { x.fillStyle = sp.ink ?? '#fff'; x.font = '800 150px "Saira Variable", "Arial Narrow", sans-serif'; x.fillText(sp.name.toUpperCase(), 512, mid, 940); }
+    if (sp.line) { x.fillStyle = sp.ink ?? '#fff'; x.font = '600 64px "Saira Variable", "Arial Narrow", sans-serif'; x.fillText(sp.line, 512, 345, 940); }
+    if (sp.url) { x.fillStyle = sp.accent; x.font = '700 54px "Saira Variable", "Arial Narrow", sans-serif'; x.fillText(sp.url.replace(/^https?:\/\//, '').replace(/\/$/, ''), 512, 432); }
     tex.needsUpdate = true;
   };
   draw();

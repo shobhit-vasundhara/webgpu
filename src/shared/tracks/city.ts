@@ -3,8 +3,8 @@ import { cornerLoop } from './gen';
 
 /** Street corners as x, z, radius. Straights and arcs are generated between them. */
 const CORNERS: [number, number, number][] = [
-  [-400, 300, 48], [-150, 300, 42], [-150, 110, 40], [120, 110, 46], [120, 380, 44], [420, 380, 58],
-  [420, -60, 42], [220, -60, 40], [220, -330, 46], [-60, -330, 34], [-60, -450, 34], [-400, -450, 52],
+  [-400, 300, 48], [-150, 300, 42], [-150, 110, 44], [120, 110, 46], [120, 380, 44], [420, 380, 58],
+  [420, -60, 42], [220, -60, 44], [220, -330, 46], [-60, -330, 42], [-60, -450, 42], [-400, -450, 52],
 ];
 export const city: TrackDef = {
   id: 'city', name: 'Neon District', subtitle: 'Wet downtown streets at midnight', theme: 'city',

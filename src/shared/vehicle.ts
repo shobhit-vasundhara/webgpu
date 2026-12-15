@@ -54,6 +54,13 @@ export const newTelemetry = (): Telemetry => ({
 export const IDLE_RPM = 900, REDLINE = 8200;
 const SPRING_HZ = 2.7, TRAVEL = 0.17, REST = 0.14;
 const MAX_STEER = 0.58; // rad
+// Arcade handling, judged with tools/human-lab.ts.
+/** Cornering grip on top of a car's own figure. A big-winged car already turns hard at speed and tips over with more. */
+const CORNER_GRIP = 1.35, CORNER_GRIP_WINGED = 1.1;
+/** How firmly the body settles onto its path once the steering is released, per second. */
+const RELEASE = 14;
+/** Share of the speed a real tyre would scrub off in a bend that the player gets back on the throttle. */
+const KEEP_SPEED = 0.25;
 const WHEELS = [
   { x: BODY.wheelX, z: BODY.frontZ, front: true }, { x: -BODY.wheelX, z: BODY.frontZ, front: true },
   { x: BODY.wheelX, z: BODY.rearZ, front: false }, { x: -BODY.wheelX, z: BODY.rearZ, front: false },
@@ -81,6 +88,8 @@ export function inertia(mass: number): Vec3 {
 }
 
 const surf = newSurface();
+/** Contact begins this far before the barrier, so a car leaning on it stays in touch instead of tapping it. */
+const SKIN = 0.03;
 
 export function stepVehicle(body: RigidBody, st: VehicleState, spec: TunedSpec, input: DriverInput, track: Track, tel: Telemetry, locked: boolean) {
   const m = spec.mass, I = inertia(m);
@@ -101,21 +110,19 @@ export function stepVehicle(body: RigidBody, st: VehicleState, spec: TunedSpec, 
   if (vLong < 1.2 && input.brake > 0.1 && input.throttle < 0.1 && !locked) st.gear = -1;
   else if (st.gear < 0 && vLong > -1.5 && (input.throttle > 0.1 || input.brake < 0.05)) st.gear = 1;
 
-  const reversing = Math.sign(input.steer) !== Math.sign(st.steer) || Math.abs(input.steer) < Math.abs(st.steer);
   const analog = (input.flags & F_ANALOG) !== 0;
-  // Winding further into a turn ramps in slower than releasing or countersteering does (still 8.5): a
-  // full key-press used to reach the dynamic steer limit in well under 150ms even at normal speed, so
-  // any tap read as a snap and left no room to meter a corner in smoothly. Unwinding stays quick.
-  // A stick or wheel is already metered by the driver's hand, so it only gets a light filter against
-  // jitter: the same slow ramp there felt like the car ignored the first tenth of a second of input.
-  const wind = analog ? lerp(11, 6.5, clamp01(speed / 65)) : lerp(5, 3, clamp01(speed / 65));
-  st.steer = approach(st.steer, input.steer, DT * (reversing ? (analog ? 14 : 8.5) : wind));
+  // Winding into a turn ramps in smoothly and grows slower with speed, so the car leans into a bend instead of snapping
+  // to full lock. Letting go or countersteering is quicker, or a late key-up would carry the car on into a weave. A stick or wheel is already metered by the driver's hand, so
+  // it only gets a light filter against jitter.
+  const reversing = input.steer * st.steer < 0 || Math.abs(input.steer) < Math.abs(st.steer);
+  const wind = analog ? lerp(14, 10, clamp01(speed / 65)) : lerp(7, 5, clamp01(speed / 65)) * (spec.steerResponse ?? 1);
+  st.steer = approach(st.steer, input.steer, DT * (reversing ? 14 : wind));
   tel.bonus = 0;
 
   // --- Ground under the car ------------------------------------------------
   track.surface(p.x, p.z, st.hint, surf);
   st.hint = surf.index;
-  const gripHere = surf.grip;
+  const gripHere = surf.grip, here = { lateral: surf.lateral, wall: surf.wall, ax: surf.ax, az: surf.az, road: surf.road, bend: surf.road < 0 ? track.curvature[surf.index] : 0 };
   tel.lateral = surf.lateral; tel.road = surf.road;
   const n0 = vec(surf.nx, surf.ny, surf.nz);
 
@@ -141,7 +148,11 @@ export function stepVehicle(body: RigidBody, st: VehicleState, spec: TunedSpec, 
     if (!locked && speed > 12 && st.air < 0.1 && (kicked || natural)) st.drift = Math.sign(st.steer);
   } else {
     const counter = st.steer * st.drift;
-    if (speed < 9 || vLong < 0 || st.air > 0.5 || counter < -0.55 || (throttle < 0.1 && !handbrake && counter < 0.2)
+    // Opposite lock alone always gathers the car up. With a tap of the handbrake it links: the tail swings through and
+    // into a slide the other way. Linking on the key alone was tried, and fought anyone who was only straightening up.
+    if (speed < 9 || vLong < 0 || st.air > 0.5) st.drift = 0;
+    else if (handbrake && counter < -0.55 && speed > 12) st.drift = -st.drift;
+    else if (counter < -0.55 || (throttle < 0.1 && !handbrake && (counter < 0.2 || Math.abs(beta) < 0.2))
       || (!handbrake && counter < 0.12 && Math.abs(beta) < 0.16)) st.drift = 0;
   }
   st.slide = approach(st.slide, st.drift ? 1 : 0, DT * (st.drift ? 7 : 2.6));
@@ -150,7 +161,7 @@ export function stepVehicle(body: RigidBody, st: VehicleState, spec: TunedSpec, 
   const ratio = (st.gear < 0 ? 3.2 : spec.gears[st.gear - 1]) * spec.finalDrive;
   const wheelRpm = Math.abs(vLong) / BODY.wheelRadius * ratio * 9.549;
   const launch = IDLE_RPM + throttle * 3600;
-  const targetRpm = locked ? IDLE_RPM + throttle * 5200 : Math.max(wheelRpm, speed < 14 ? launch : IDLE_RPM) + st.slide * 700 * throttle;
+  const targetRpm = locked ? IDLE_RPM + throttle * 5200 : Math.max(wheelRpm, speed < 14 ? launch : IDLE_RPM) + st.slide * 1300 * throttle;
   st.rpm = lerp(st.rpm, Math.min(targetRpm, REDLINE * 1.03), 0.28);
   st.shift = Math.max(0, st.shift - DT);
   const down = st.gear > 1 ? wheelRpm * (spec.gears[st.gear - 2] / spec.gears[st.gear - 1]) : Infinity;
@@ -173,7 +184,8 @@ export function stepVehicle(body: RigidBody, st: VehicleState, spec: TunedSpec, 
     if (st.launch <= LAUNCH_WINDOW + DT && throttle > 0.5) { st.surge = Math.max(st.surge, 0.3); tel.bonus = BONUS_LAUNCH; }
     st.launch = 0;
   }
-  let drive = st.shift || locked ? 0 : (throttle * spec.torque * torqueCurve(Math.max(wheelRpm, 2600)) * ratio * 0.92) / BODY.wheelRadius;
+  // No torque cut in a slide: each gear change used to jerk the nose round in the middle of a drift.
+  let drive = (st.shift && st.slide < 0.3) || locked ? 0 : (throttle * spec.torque * torqueCurve(Math.max(wheelRpm, 2600)) * ratio * 0.92) / BODY.wheelRadius;
   drive *= clamp01((spec.cap - vLong) / 2.5); // governor
   if (st.gear < 0) drive = vLong > -13 ? -throttle * 7500 : 0;
 
@@ -188,14 +200,26 @@ export function stepVehicle(body: RigidBody, st: VehicleState, spec: TunedSpec, 
   // slide or off a wall. Only cars with big wings at very high speed reach the cap.
   const aero = Math.min(spec.downforce * speed * speed, m * GRAVITY * 0.8);
   const g = GRAVITY + aero / m;
-  const gripAccel = spec.gripFront * g * gripHere;
+  const grip = lerp(CORNER_GRIP, CORNER_GRIP_WINGED, clamp01((spec.downforce - 3) / 4));
+  const gripAccel = spec.gripFront * grip * g * gripHere;
   const limit = Math.min(MAX_STEER, Math.atan((WHEELBASE * gripAccel) / Math.max(speed * speed, 20)) + 0.1);
   let wheelAngle = st.steer * limit;
+  // Against a barrier (lean, 0..1) the car settles along it: steering further in does nothing, the tyres stop pushing, and
+  // the nose is eased parallel below. Otherwise tyres and wall fight each other and the car shakes left and right. Judged
+  // from where the car is, not from the last contact, so a replayed tick gives the same answer. Not at a shortcut's mouth.
+  let lean = 0, along = 0;
+  const toWall = Math.sign(here.lateral) || 1, open = here.road < 0 ? (toWall > 0 ? track.gapL : track.gapR) : null;
+  if (speed > 6 && vLong > 0 && st.steer * toWall > -0.3 && !(open && (open[st.hint] || open[(st.hint + 3) % track.count] || open[(st.hint + 6) % track.count]))) {
+    const out = clamp((fwd.x * here.ax + fwd.z * here.az) * toWall, -1, 1); // above 0 the nose points at the wall
+    const reach = Math.abs(here.lateral) + spec.hull.halfWidth * Math.sqrt(1 - out * out) + (out > 0 ? spec.hull.front : spec.hull.rear) * Math.abs(out);
+    if (out > -0.02 && out < 0.8) { lean = clamp01((reach - here.wall + 0.5) / 0.4); along = -Math.asin(out) * toWall; }
+    if (wheelAngle * toWall > 0) wheelAngle *= 1 - lean;
+  }
   // In a slide the front wheels point along the direction of travel, as a good driver would hold them.
   // Right at the kick, the slip angle (beta) has not built up yet, so the formula leans on direct steering
   // instead - without this the car would briefly go near-straight no matter how hard the wheel is turned,
   // which also stalls beta from ever developing: steering must lead the slide into existing, not follow it.
-  if (st.slide > 0) wheelAngle = lerp(wheelAngle, clamp(-beta + st.steer * lerp(0.7, 0.2, st.slide), -MAX_STEER, MAX_STEER), st.slide);
+  if (st.slide > 0 && !lean) wheelAngle = lerp(wheelAngle, clamp(-beta + st.steer * lerp(0.7, 0.2, st.slide), -MAX_STEER, MAX_STEER), st.slide);
   tel.steerAngle = wheelAngle;
 
   // --- Wheels --------------------------------------------------------------
@@ -233,7 +257,7 @@ export function stepVehicle(body: RigidBody, st: VehicleState, spec: TunedSpec, 
     loads[a] += d; loads[b] = Math.max(0, loads[b] - d);
   }
   const cs = Math.cos(wheelAngle), sn = Math.sin(wheelAngle);
-  let rough = 0;
+  let rough = 0, scrubbed = 0; // power the tyres take out of the car by turning it
   for (let i = 0; i < 4; i++) {
     const wheel = WHEELS[i], N = loads[i];
     tel.compression[i] = comps[i] - sag;
@@ -254,7 +278,7 @@ export function stepVehicle(body: RigidBody, st: VehicleState, spec: TunedSpec, 
       spin = a;
 
       const rearSlide = wheel.front ? 0 : st.slide;
-      const mu = (wheel.front ? spec.gripFront : spec.gripRear) * surf.grip;
+      const mu = (wheel.front ? spec.gripFront : spec.gripRear) * grip * surf.grip;
       const load = N + aero / 4;
       const cap = mu * load;
       // Longitudinal: engine, brakes, rolling resistance.
@@ -275,16 +299,20 @@ export function stepVehicle(body: RigidBody, st: VehicleState, spec: TunedSpec, 
       // Friction circle, softened: full braking or drive still leaves most of the side grip, so a player can brake
       // into a bend without the car washing out or spinning. Only half the penalty a real tyre would take.
       const room = Math.sqrt(Math.max(0.12, 1 - (fx / cap) ** 2 * 0.5 * (1 - 0.6 * rearSlide)));
-      fy *= room;
+      fy *= room * (1 - 0.7 * lean);
       const stop = (Math.abs(b) * m) / 4 / DT * 0.7;
       fy = clamp(fy, -stop, stop);
       sliding = Math.max(sliding, clamp01((Math.abs(alpha) - 0.15) * 4.5) * clamp01(speed / 8));
       if (handbrake && !wheel.front && !locked) spin *= 0.15;
+      // On the power in a slide the driven wheels turn faster than the road goes by. For show and sound only: the force
+      // of it is already in the slide model.
+      else if (!wheel.front && st.drift) spin = lerp(spin, speed * (1 + 0.45 * throttle), st.slide);
       if (!wheel.front && drive > fxMax * 1.6 && speed < 16) { spin += 14 * throttle; sliding = Math.max(sliding, 0.7); }
       // Lift the lateral force toward the centre of mass to limit roll (arcade roll centre).
       const high = add(foot, up, BODY.comHeight * 0.62);
       push(vec(fd.x * fx, fd.y * fx, fd.z * fx), foot);
       push(vec(side.x * fy, side.y * fy, side.z * fy), high);
+      scrubbed += Math.max(0, -(side.x * v.x + side.z * v.z) * fy);
     }
     tel.slip[i] = sliding;
     tel.wheelSpeed[i] = spin / BODY.wheelRadius;
@@ -306,31 +334,47 @@ export function stepVehicle(body: RigidBody, st: VehicleState, spec: TunedSpec, 
     const a = m * spec.nitroThrust * clamp01((spec.nitroCap - vLong) / 8);
     F.x += fwd.x * a; F.y += fwd.y * a; F.z += fwd.z * a;
   }
+  // Slide path, set by the steering alone: holding the turn bends it as tight as the tyres could at best, so a drift
+  // holds the same line as gripping through the bend; easing off widens it, letting go runs straight and countersteer pushes it wide. Keeps answering to the
+  // keys while a finished slide fades, or the tyres would drag the car on toward the inside after the key is released.
+  // Nothing here may look at the road ahead: the player does all of the driving.
+  const hold = st.steer * st.drift;
+  let turn = 0; // sideways acceleration asked for, + to the car's left
+  if (st.slide > 0.02 && grounded >= 2 && speed > 8 && vLong > 0) {
+    const hv = Math.hypot(v.x, v.z) || 1, ux = v.x / hv, uz = v.z / hv;
+    // A slide is never tighter than about a 13 m radius, so a slow one does not turn into a pirouette.
+    turn = st.steer * Math.min(gripAccel, (speed * speed) / 13);
+    const have = (F.x * uz - F.z * ux) / m, push = clamp(turn - have, -gripAccel, gripAccel) * st.slide, scrub = clamp01(hold) * st.slide;
+    F.x += m * (push * uz - scrub * ux); F.z += m * (-push * ux - scrub * uz);
+  }
+  if (scrubbed > 0 && speed > 10 && !st.drift) {
+    const a = (scrubbed / (v.x * v.x + v.z * v.z)) * KEEP_SPEED * throttle * (1 - brake) * clamp01((spec.cap - speed) / 4);
+    F.x += v.x * a; F.z += v.z * a;
+  }
   if (grounded >= 2) {
     // Yaw assistance: damps spins in grip, holds the requested angle in a drift.
     const r = dot(w, up);
-    let want: number, gain: number;
+    let want: number, gain: number, steady = 0;
     if (st.drift) {
-      // Steering sets the angle; throttle adds to it (power on swings the tail wider, lifting tucks it in).
-      const target = st.drift * spec.driftAngle * clamp(0.62 + 0.38 * st.steer * st.drift + (handbrake ? 0.12 : 0) + (throttle - 0.6) * 0.2, 0.3, 1.1);
-      // Arcade carve: holding the turn bends the slide's path tighter than grip alone could (up to about 1.3 times
-      // the car's grip), letting go runs it wider, countersteer straightens it out. Without this a drift turned
-      // less sharply than plain cornering, so any slide into a tight bend ended in the outside wall.
-      const hold = clamp(st.steer * st.drift, -1, 1), carve = st.slide * 0.58 * clamp01((hold + 0.2) / 1.2) ** 1.3;
-      const turn = (st.drift * gripAccel * (0.72 + carve)) / Math.max(speed, 12);
-      want = turn + (target - beta) * 3.4; gain = lerp(3.2, 9, st.slide); // ramps in with st.slide, not a snap on entry
-      if (carve > 0 && speed > 8) {
-        // Push sideways toward the inside of the slide (+ drift turns left; left of travel is (uz, 0, -ux)), then
-        // scrub a little speed for it.
-        const hv = Math.hypot(v.x, v.z) || 1, ux = v.x / hv, uz = v.z / hv, turnA = st.drift * gripAccel * carve, scrub = 2.2 * carve;
-        F.x += m * (turnA * uz - scrub * ux); F.z += m * (-turnA * ux - scrub * uz);
-      }
+      // Steering asks for the angle, down to none with the key released, and the throttle holds it there: full power
+      // keeps the tail wide, a lighter foot narrows the slide, lifting off tucks it in.
+      const power = handbrake ? 1.12 : lerp(0.3, 1.08, throttle);
+      const target = st.drift * spec.driftAngle * clamp01(hold * 1.5) * clamp(0.62 + 0.38 * hold, 0, 1) * power;
+      // The car's weight takes time to come back: slower to straighten than to swing out.
+      want = turn / Math.max(speed, 12) + (target - beta) * (target * beta >= 0 && Math.abs(target) < Math.abs(beta) && hold > -0.3 ? 2.6 : 5); gain = lerp(3.2, 18, st.slide); // ramps in with st.slide, not a snap on entry
     } else {
       want = clamp((vLong * Math.tan(wheelAngle)) / WHEELBASE, -gripAccel / Math.max(speed, 6), gripAccel / Math.max(speed, 6));
       // Firmer at speed: a key tap at 200 km/h used to swing the nose to a yaw rate five times what the tyres could
       // turn the car at, so the body weaved left and right of its path. Settling the yaw onto the path makes a tap a
       // clean lane change instead of a wobble.
       gain = lerp(lerp(3.2, 7.5, clamp01((speed - 15) / 35)), 6, st.slide);
+      // Steering released: the nose falls back in line with the car's path at once. Left to the tyres it carried on
+      // turning after the key came up, which sent every correction too far and the car weaving into the wall.
+      const free = clamp01(1 - Math.abs(input.steer) * 4) * clamp01((speed - 12) / 12);
+      want -= beta * RELEASE * free; gain = lerp(gain, 11, free);
+      // Braking lifts the rear and hands the front more bite than the car can use, which used to swing the tail round on
+      // its own. Holding the yaw firmly to what the wheel asks for keeps a braked corner a corner.
+      steady = clamp01(brake * 1.5) * clamp01((speed - 8) / 10); gain = lerp(gain, 18, steady);
       // Stability control outside a drift: once the tail swings past about 10 degrees, steer the yaw back against
       // the slide, harder the further it goes. Snap oversteer from a lift, a brake or a quick left-right flick then
       // never turns into a spin; a deliberate drift (handbrake or brake tap) is a different state and is left alone.
@@ -338,13 +382,16 @@ export function stepVehicle(body: RigidBody, st: VehicleState, spec: TunedSpec, 
       const swing = clamp01((Math.abs(beta) - lerp(0.17, 0.085, clamp01((speed - 30) / 40))) * 5);
       if (swing > 0 && speed > 8) { want -= beta * 3.5 * swing; gain = Math.max(gain, lerp(3.2, 8, swing)); }
     }
+    if (lean) { want = lerp(want, vLong * here.bend + clamp(along * 8, -4, 4), lean); gain = lerp(gain, 14, lean); }
     // More authority at speed: a light, high-grip car could out-torque the old fixed limit and overshoot its yaw.
-    const lim = lerp(14, 28, clamp01((speed - 30) / 40));
+    const lim = Math.max(lerp(14, 28, clamp01((speed - 30) / 40)), lean * 60, steady * 50);
     const t = clamp((want - r) * gain, -lim, lim) * I.y * Math.min(1, speed / 5);
     T.x += up.x * t; T.y += up.y * t; T.z += up.z * t;
-    // Drifting should reward, not punish: hand back part of the speed the tyres scrub off.
-    if (st.slide > 0.3 && throttle > 0.2) {
-      const a = m * 6.4 * st.slide * throttle * clamp01(Math.abs(beta) * 2.2) * clamp01((spec.cap - speed) / 12) / (speed || 1);
+    // Drifting should reward, not punish: a powered slide may only slow the car gently, and settles at a speed it can
+    // keep up for as long as the player holds it. Lifting off, braking or pulling the handbrake still sheds speed.
+    if (st.slide > 0.3 && throttle > 0.2 && Math.abs(beta) > 0.12) {
+      const hv = Math.hypot(v.x, v.z) || 1, along = (F.x * v.x + F.z * v.z) / (hv * m), loss = lerp(0, 1.7, clamp01((speed - 20) / 25));
+      const a = clamp(-loss - along, 0, 14) * st.slide * throttle * (1 - brake) * (handbrake ? 0.5 : 1) * clamp01((spec.cap - speed) / 12) * m / hv;
       F.x += v.x * a; F.z += v.z * a;
     }
     if (st.air > 0.25) tel.impact = Math.max(tel.impact, clamp01(st.air * 0.9));
@@ -353,24 +400,27 @@ export function stepVehicle(body: RigidBody, st: VehicleState, spec: TunedSpec, 
     st.air += DT;
     // Airborne: level out toward the road and stop tumbling.
     const lvl = cross(up, n0);
-    T.x += I.x * (lvl.x * 9 - w.x * 2.2); T.y += I.y * (lvl.y * 9 - w.y * 1.2); T.z += I.z * (lvl.z * 9 - w.z * 2.2);
+    T.x += I.x * (lvl.x * 9 - w.x * 2.2); T.y += I.y * (lvl.y * 9 - w.y * 3.5); T.z += I.z * (lvl.z * 9 - w.z * 2.2);
   }
   body.applyImpulse(vec(F.x * DT, F.y * DT, F.z * DT), true);
   body.applyTorqueImpulse(vec(T.x * DT, T.y * DT, T.z * DT), true);
 
-  barriers(body, spec, st, track, tel, m, I.y);
+  barriers(body, spec, st, track, tel, m);
 
   tel.speed = vLong; tel.slipAngle = beta; tel.throttle = throttle; tel.brake = st.gear < 0 ? input.throttle : brake;
 }
 
-/** Continuous barrier and underbody contact. Contact normals follow the spline, so the car scrapes along
- *  smoothly instead of catching on the joints of a segmented collision mesh. */
-function barriers(body: RigidBody, spec: TunedSpec, st: VehicleState, track: Track, tel: Telemetry, m: number, iy: number) {
+/** Continuous barrier and underbody contact. Contact normals follow the spline, so the car slides along smoothly
+ *  instead of catching on the joints of a segmented collision mesh. */
+function barriers(body: RigidBody, spec: TunedSpec, st: VehicleState, track: Track, tel: Telemetry, m: number) {
   const q = body.rotation(), p = body.translation();
-  let fixX = 0, fixY = 0, fixZ = 0, scrape = 0, wnx = 0, wnz = 0;
+  let fixY = 0, deep = 0, nx = 0, nz = 0, rx = 0, rz = 0, cy = 0;
+  // Every corner answers to the road the car's centre is on. Judged corner by corner, a car that met the tip of the
+  // fence between the road and a shortcut had its left side pushed one way and its right side the other, and stuck.
+  const road = track.surface(p.x, p.z, st.hint, surf).road;
   for (const corner of cornersOf(spec)) {
     const r = rotate(q, corner), x = p.x + r.x, z = p.z + r.z;
-    track.surface(x, z, st.hint, surf);
+    track.surface(x, z, st.hint, surf, road);
     const depthY = surf.height + 0.1 - (p.y + r.y - 0.28);
     if (depthY > 0) {
       fixY = Math.max(fixY, depthY * 0.5);
@@ -378,44 +428,36 @@ function barriers(body: RigidBody, spec: TunedSpec, st: VehicleState, track: Tra
       if (v.y < 0) body.applyImpulseAtPoint(vec(0, -v.y * m * 0.2, 0), vec(x, p.y + r.y, z), true);
     }
     const depth = Math.abs(surf.lateral) - surf.wall;
-    if (depth <= 0) continue;
-    const s = -Math.sign(surf.lateral), nx = s * surf.ax, nz = s * surf.az;
-    const v = add(body.linvel(), cross(body.angvel(), r));
-    const vn = v.x * nx + v.z * nz;
-    fixX = Math.abs(nx * depth) > Math.abs(fixX) ? nx * depth : fixX;
-    fixZ = Math.abs(nz * depth) > Math.abs(fixZ) ? nz * depth : fixZ;
-    scrape = 1; wnx = nx; wnz = nz;
-    if (vn < 0) {
-      const lever = r.z * nx - r.x * nz;
-      const j = (-vn * 1.12) / (1 / m + (lever * lever * 0.55) / iy);
-      const tx = -nz, tz = nx, vt = v.x * tx + v.z * tz;
-      const f = clamp(-vt * m * 0.02, -j * 0.16, j * 0.16);
-      const J = vec(nx * j + tx * f, 0, nz * j + tz * f);
-      body.applyImpulse(J, true);
-      // Only a little of the hit becomes spin: open-wheel cars have a wheel at every corner, so most hits land
-      // far from the centre and the full lever spun them round on the spot (9.8 rad/s from a glancing touch).
-      body.applyTorqueImpulse(vec(0, (r.z * J.x - r.x * J.z) * 0.22, 0), true);
-      tel.impact = Math.max(tel.impact, clamp01((-vn - 1.5) / 16));
-    }
-    tel.contactPoint.x = x; tel.contactPoint.y = p.y + r.y; tel.contactPoint.z = z;
+    if (depth <= -SKIN || depth + SKIN <= deep) continue;
+    // No barrier stands across a shortcut's mouth, so crossing that line is not a touch.
+    if (depth <= 0 && surf.road < 0 && (surf.lateral > 0 ? track.gapL : track.gapR)[surf.index]) continue;
+    // Deepest corner only: several corners each adding their own kick is what made a car rattle along a wall.
+    const side = -Math.sign(surf.lateral);
+    deep = depth + SKIN; nx = side * surf.ax; nz = side * surf.az; rx = r.x; rz = r.z; cy = p.y + r.y;
   }
-  tel.scrape = scrape;
-  // Wall ride: on a glancing contact, turn the car to run along the barrier and drop the speed into it, so it slides
-  // off and carries on instead of pinning its nose to the wall or bouncing back across the road.
-  if (scrape) {
-    const lv = body.linvel(), hv = Math.hypot(lv.x, lv.z), f = rotate(q, vec(0, 0, 1));
-    if (hv > 4) {
-      // Aim about 6 degrees off the wall, not flat along it, and leave it at a walking pace: lined up exactly
-      // parallel, the car just kept rubbing the barrier and felt glued to it.
-      let tx = -wnz, tz = wnx; if (tx * lv.x + tz * lv.z < 0) { tx = -tx; tz = -tz; }
-      tx += wnx * 0.1; tz += wnz * 0.1;
-      const err = Math.atan2(f.z * tx - f.x * tz, f.x * tx + f.z * tz);
-      if (Math.abs(err) < 1.05) {
-        const w = body.angvel(); body.setAngvel(vec(w.x, lerp(w.y, clamp(err * 5, -3, 3), 0.18), w.z), true);
-        const off = lv.x * wnx + lv.z * wnz, push = Math.max(0, 1.6 - off);
-        body.setLinvel(vec(lv.x + wnx * push, lv.y, lv.z + wnz * push), true);
-      }
+  tel.scrape = deep > 0 ? 1 : 0;
+  if (deep > 0) {
+    tel.contactPoint.x = p.x + rx; tel.contactPoint.y = cy; tel.contactPoint.z = p.z + rz;
+    const v = body.linvel(), w = body.angvel(), f = rotate(q, vec(0, 0, 1)), hv = Math.hypot(v.x, v.z);
+    const into = -(v.x * nx + v.z * nz); // speed of the whole car into the wall
+    const corner = into - w.y * (rz * nx - rx * nz); // and of the corner that touches
+    let vx = v.x, vz = v.z, wy = w.y;
+    if (corner > 0) tel.impact = Math.max(tel.impact, clamp01((corner - 1.5) / 16));
+    if (into > 0) {
+      // Take out the speed into the wall, a little back on a hard hit, and rub off some of the speed along it.
+      const bounce = into > 5 ? 0.12 : 0, rub = Math.min(into * 0.1, hv * 0.15) / (hv || 1);
+      vx += nx * into * (1 + bounce) - v.x * rub; vz += nz * into * (1 + bounce) - v.z * rub;
     }
+    // Swing the nose to run along the wall, at a rate that eases off as it lines up, and never let it turn further in.
+    // A steady slide: no kick, so no left-right shudder however long the player leans on the wall.
+    let tx = -nz, tz = nx; if (tx * f.x + tz * f.z < 0) { tx = -tx; tz = -tz; }
+    const err = Math.atan2(f.z * tx - f.x * tz, f.x * tx + f.z * tz); // + needs a left turn to line up
+    const nose = f.x * nx + f.z * nz; // below 0 the nose points into the wall
+    if (hv > 4 && nose < 0.02) {
+      wy = lerp(wy, clamp(err * 8, -4, 4), 0.5);
+    }
+    body.setLinvel(vec(vx, v.y, vz), true); body.setAngvel(vec(w.x, wy, w.z), true);
   }
-  if (fixX || fixY || fixZ) body.setTranslation(vec(p.x + fixX, p.y + fixY, p.z + fixZ), true);
+  const out = Math.max(0, deep - SKIN);
+  if (out || fixY) body.setTranslation(vec(p.x + nx * out, p.y + fixY, p.z + nz * out), true);
 }

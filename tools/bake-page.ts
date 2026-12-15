@@ -6,7 +6,7 @@ const r = new THREE.WebGLRenderer({ alpha: true, antialias: false, preserveDrawi
 r.outputColorSpace = THREE.LinearSRGBColorSpace;
 document.body.append(r.domElement);
 
-(window as any).bake = async (id: string, index: number, cell: number, views: number) => {
+(window as any).bake = async (id: string, index: number, cell: number, views: number, depth = false) => {
   const gltf = await new GLTFLoader().loadAsync(`/assets-src/raw/models/${id}/model.gltf`);
   const roots = gltf.scene.children;
   if (index >= roots.length) return null;
@@ -22,10 +22,11 @@ document.body.append(r.domElement);
     if (s.map) { s.map.anisotropy = 8; s.map.colorSpace = THREE.NoColorSpace; s.map.needsUpdate = true; }
     const cut = s.alphaTest > 0 || s.transparent || s.alphaMap;
     m.material = new THREE.ShaderMaterial({
-      side: THREE.DoubleSide, uniforms: { map: { value: s.map }, mode, cut: { value: cut ? 0.4 : 0 }, tint: { value: s.color } },
-      vertexShader: 'varying vec2 u;varying vec3 n;void main(){u=uv;n=normalize(normalMatrix*normal);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-      fragmentShader: `varying vec2 u;varying vec3 n;uniform sampler2D map;uniform float mode,cut;
+      side: THREE.DoubleSide, uniforms: { map: { value: s.map }, mode, cut: { value: cut ? 0.4 : 0 }, mid: { value: new THREE.Vector3(0, box.max.y * 0.58, 0) }, size: { value: new THREE.Vector3(box.max.x * 0.8, box.max.y * 0.42, box.max.z * 0.8) }, depth: { value: depth ? 1 : 0 }, tint: { value: s.color } },
+      vertexShader: 'varying vec2 u;varying vec3 n,w;void main(){u=uv;w=(modelMatrix*vec4(position,1.)).xyz;n=normalize(normalMatrix*normal);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+      fragmentShader: `varying vec2 u;varying vec3 n,w;uniform vec3 mid,size;uniform float depth;uniform sampler2D map;uniform float mode,cut;
         void main(){vec4 c=texture2D(map,u);if(c.a<cut)discard;vec3 k=normalize(n)*(gl_FrontFacing?1.:-1.);
+        float in_=smoothstep(.25,1.05,length((w-mid)/size))*smoothstep(-1.3,.7,(w.y-mid.y)/size.y);if(depth>.5)c.rgb*=mix(.55,1.25,in_);
         gl_FragColor=vec4(mode<.5?c.rgb:k*.5+.5,1.);}`,
     });
   });

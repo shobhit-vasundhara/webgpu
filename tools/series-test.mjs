@@ -3,13 +3,13 @@
 // points after every round, that the table adds up, and that the last round crowns a champion.
 // Usage: node tools/series-test.mjs [url] [screenshot dir]
 import { chromium } from 'playwright';
+import { driveKeys } from './key-driver.mjs';
 const [url = 'http://localhost:5173/', dir = '.'] = process.argv.slice(2), t0 = Date.now(), log = (...a) => console.log(((Date.now() - t0) / 1000).toFixed(1) + 's', ...a);
 const POINTS = [10, 8];
 const open = async (name, to) => {
   const b = await chromium.launch({ channel: 'chrome', args: ['--enable-gpu', '--use-angle=metal', '--enable-unsafe-webgpu', '--ignore-gpu-blocklist', '--mute-audio'] });
   const p = await (await b.newContext({ viewport: { width: 1100, height: 800 } })).newPage();
-  // version: without it, loadSettings migrates old saves and turns the assist back off.
-  const settings = JSON.stringify({ assist: 'full', quality: 'low', master: 0, name, onboarded: true, races: 3, version: 4 });
+  const settings = JSON.stringify({ quality: 'low', master: 0, name, onboarded: true, races: 3, version: 6 });
   await p.addInitScript((s) => { if (!localStorage['apex-horizon:settings']) localStorage['apex-horizon:settings'] = s; }, settings);
   p.on('pageerror', (e) => log(name, 'PAGEERROR', e.stack?.slice(0, 500)));
   await p.goto(to); return { b, p, name, click: (t) => p.getByRole('button', { name: t }).first().click() };
@@ -37,7 +37,7 @@ const round = async (n, drift) => {
   if (label !== `Start round ${n} of 3`) throw Error('unexpected start label ' + label);
   await host.p.click('.actions .primary'); await Promise.all(all.map((x) => x.p.waitForSelector('.hud', { timeout: 60000 })));
   log(`round ${n}: on grid, intro "${await host.p.textContent('.hud .brief b')}"`);
-  await Promise.all(all.map((x) => x.p.keyboard.down('KeyW')));
+  const stops = all.map((x) => driveKeys(x.p));
   // In the drift battle the guest throws the car sideways now and then; the host just drives.
   let flick;
   if (drift) {
@@ -47,7 +47,7 @@ const round = async (n, drift) => {
     log(`round ${n}: guest board`, await guest.p.evaluate(() => [...document.querySelectorAll('.board li')].map((l) => l.innerText.replace(/\s+/g, ' ')).join(' | ')));
   }
   await Promise.all(all.map((x) => x.p.waitForSelector('.results', { timeout: 300000 }))); clearInterval(flick);
-  await Promise.all(all.map((x) => x.p.keyboard.up('KeyW')));
+  await Promise.all(stops.map((stop) => stop()));
   await host.p.waitForTimeout(1200);
   const rows = await Promise.all(all.map((x) => x.p.evaluate(() => [...document.querySelectorAll('.results > ol li')].map((l) => l.innerText.replace(/\s+/g, ' ')))));
   const tables = await Promise.all(all.map(table));

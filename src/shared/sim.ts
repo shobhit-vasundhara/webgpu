@@ -17,7 +17,7 @@ export interface Progress {
   next: number; // next checkpoint index
   s: number; // metres along the lap
   finish: number; // race time in ticks (fractional), 0 while racing
-  stuck: number; // seconds flipped
+  stuck: number; // seconds flipped or wedged on a barrier
   cooldown: number; // seconds until recovery is allowed again
 }
 export class SimCar {
@@ -93,7 +93,7 @@ export class RaceSim {
     const { pos, rot, fwd } = this.track.pose(car.progress.s, 0, BODY.comHeight + 0.1);
     car.body.setTranslation(pos, true); car.body.setRotation(rot, true);
     car.body.setLinvel(vec(fwd.x * 12, fwd.y * 12, fwd.z * 12), true); car.body.setAngvel(vec(), true);
-    Object.assign(car.state, { drift: 0, slide: 0, gear: 1, steer: 0, air: 0, hint: -1, boosting: 0, surge: 0 });
+    Object.assign(car.state, { drift: 0, slide: 0, gear: 1, steer: 0, air: 0, hint: this.track.locate(pos.x, pos.z), boosting: 0, surge: 0 });
     car.progress.stuck = 0; car.progress.cooldown = 2;
   }
 
@@ -158,7 +158,11 @@ export class RaceSim {
     const up = rotate(c.body.rotation(), vec(0, 1, 0));
     const lost = c.tel.road >= 0 ? here.road < 0 && Math.abs(here.lateral) > here.wall + 4 || p.y < here.height - 6 || !Number.isFinite(p.x)
       : Math.abs(c.tel.lateral) > track.wall[i] + 4 || p.y < track.py[i] - 6 || !Number.isFinite(p.x);
-    pr.stuck = up.y < 0.35 ? pr.stuck + DT : 0;
+    // Wedged on a barrier with a pedal down and going nowhere (a nose caught where a shortcut's fence meets the main one
+    // cannot even reverse out): rescued after about three seconds. Counts back down rather than resetting, since a
+    // wedged car jitters on and off the wall.
+    const wedged = !locked && !pr.finish && c.tel.scrape > 0 && Math.abs(c.tel.speed) < 2 && Math.max(c.input.throttle, c.input.brake) > 0.5;
+    pr.stuck = up.y < 0.35 ? pr.stuck + DT : wedged ? pr.stuck + DT * 0.53 : Math.max(0, pr.stuck - DT * 0.4);
     if (lost || pr.stuck > 1.6) this.recover(c);
   }
 

@@ -1,15 +1,14 @@
-// A keyboard player stand-in, closer to a real person than assist-lab's blunt one: it sees the road with a
+// A keyboard player stand-in, simulated without a browser: it sees the road with a
 // reaction delay, aims at a point ahead, taps digital steer keys, and lifts or brakes for bends it can see
 // coming (with a human's optimism, not the AI's exact corner speeds). Drift mode adds the handbrake into
 // tight bends the way a player would. Reports what a player feels: wall hits, spins, unwanted slides.
-// Usage: npx tsx tools/player-lab.ts [grip|drift] [car] [assist]
-import { assist, type AssistLevel } from '../src/client/game/assist';
+// Usage: npx tsx tools/player-lab.ts [grip|drift] [car]
 import { F_HANDBRAKE, F_RECOVER, quantize, type DriverInput } from '../src/shared/input';
 import { rotate, vec } from '../src/shared/math';
 import { initPhysics, RaceSim } from '../src/shared/sim';
 import { getTrack, TRACKS } from '../src/shared/tracks';
 await initPhysics();
-const mode = process.argv[2] ?? 'grip', car = process.argv[3] ?? 'm4', level = (process.argv[4] ?? 'off') as AssistLevel;
+const mode = process.argv[2] ?? 'grip', car = process.argv[3] ?? 'm4';
 const DELAY = 7; // ticks, about 120 ms from seeing to pressing
 let tot = { hits: 0, spins: 0, wild: 0, laps: 0, time: 0, drift: 0 };
 for (const id of Object.keys(TRACKS)) {
@@ -42,7 +41,7 @@ for (const id of Object.keys(TRACKS)) {
       : quantize({ throttle: over > (mode === 'drift' ? target * 0.15 : 0) ? 0 : 1, brake: over > (mode === 'drift' ? target * 0.15 + 4 : 4) ? 1 : 0, steer: key, flags: hb ? F_HANDBRAKE : 0 });
     queue.push(want);
     const raw = queue.length > DELAY ? queue.shift()! : { throttle: 0, brake: 0, steer: 0, flags: 0 };
-    c.input = assist(level, raw, c, t); sim.step();
+    c.input = raw; sim.step();
     top = Math.max(top, c.tel.speed); if (c.tel.scrape && !was) { hits++; if (process.env.WHY && back === 0) log.push(`  hit @${c.state.hint} v${(v * 3.6) | 0} target${(target * 3.6) | 0} k${k.toFixed(3)} curv${t.curvature[i].toFixed(3)} steer${c.state.steer.toFixed(2)} key${key} beta${(c.tel.slipAngle * 57.3) | 0} drift${c.state.drift} lat${c.tel.lateral.toFixed(1)}/${t.wall[i].toFixed(1)} road${c.tel.road}`); } was = c.tel.scrape;
     const up = rotate(c.body.rotation(), vec(0, 1, 0)), beta = Math.abs(c.tel.slipAngle);
     if (beta > 1.1 && !spun && v > 8) spins++; spun = beta > 1.1;
@@ -54,4 +53,4 @@ for (const id of Object.keys(TRACKS)) {
   tot.hits += hits; tot.spins += spins; tot.wild += wild; tot.laps += lap ? 1 : 0; tot.time += lap; tot.drift += driftT;
   console.log(`${id.padEnd(9)} ${lap ? `lap ${lap.toFixed(1)} s` : 'NOT FINISHED'}  walls ${hits}  spins ${spins}  resets ${resets}  ${mode === 'grip' ? `unwanted slide ${(wild / 60).toFixed(1)} s` : `drifting ${(driftT / 60).toFixed(1)} s`}  top ${(top * 3.6) | 0}`);
 }
-console.log(`TOTAL ${mode} ${car} ${level}: finished ${tot.laps}/${Object.keys(TRACKS).length}, time ${tot.time.toFixed(1)} s, walls ${tot.hits}, spins ${tot.spins}, ${mode === 'grip' ? `unwanted slide ${(tot.wild / 60).toFixed(1)} s` : `drift ${(tot.drift / 60).toFixed(1)} s`}`);
+console.log(`TOTAL ${mode} ${car}: finished ${tot.laps}/${Object.keys(TRACKS).length}, time ${tot.time.toFixed(1)} s, walls ${tot.hits}, spins ${tot.spins}, ${mode === 'grip' ? `unwanted slide ${(tot.wild / 60).toFixed(1)} s` : `drift ${(tot.drift / 60).toFixed(1)} s`}`);

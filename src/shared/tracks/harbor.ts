@@ -14,17 +14,17 @@ export const harbor: TrackDef = {
     { s: 380 },
     { r: 120, a: 50, y: 2 }, // sea-wall sweeper
     { s: 200 },
-    { r: 22, a: -60 }, { r: 22, a: 60 }, // quay chicane
+    { r: 45, a: -45 }, { r: 45, a: 45 }, // quay chicane
     { s: 260, y: 2 },
-    { r: 45, a: 70 }, { s: 30 }, { r: 40, a: 60 }, // double-apex left round the pier head
+    { r: 45, a: 70 }, { s: 30 }, { r: 45, a: 60 }, // double-apex left round the pier head
     { s: 320 },
     { r: 90, a: 40, y: -2 },
     { s: 250 },
-    { r: 22, a: -55 }, { r: 22, a: 55 }, // warehouse chicane
+    { r: 45, a: -42 }, { r: 45, a: 42 }, // warehouse chicane
     { s: 260 },
     { r: 60, a: 45 }, { r: 140, a: -25 }, { r: 50, a: 60, y: -2 }, // esses along the breakwater
     { s: 300 },
-    { r: 38, a: 60 },
+    { r: 46, a: 60 },
     { s: 200 },
 ], [0, 10, 0], 0),
   sections: [{ from: 0.53, to: 0.57, kind: 'bridge' }],

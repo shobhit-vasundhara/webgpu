@@ -1,11 +1,12 @@
 import * as THREE from 'three/webgpu';
 import { pass, uniform, vec2, vec3, vec4, float, screenUV, smoothstep, mix, Loop, Fn, interleavedGradientNoise, screenCoordinate, renderOutput, screenSize } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
+import { gaussianBlur } from 'three/addons/tsl/display/GaussianBlurNode.js';
 import { fxaa } from 'three/addons/tsl/display/FXAANode.js';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { detail, QUALITY, type Quality, type QualityName } from './quality';
 
-/** Owns the renderer, the post-processing chain and adaptive resolution. Knows nothing about the game. */
+/** Owns the renderer, and the post-processing chain. Knows nothing about the game. */
 export class Engine {
   readonly renderer: THREE.WebGPURenderer;
   readonly camera = new THREE.PerspectiveCamera(62, 1, 0.15, 6000);
@@ -13,7 +14,6 @@ export class Engine {
   backend: 'WebGPU' | 'WebGL 2' = 'WebGL 2';
   /** Graphics hardware name as far as the browser reveals it. */
   gpu = '';
-  scale = 1;
   auto = true;
   /** Screen effects driven by the game each frame. */
   readonly fx = { speedBlur: uniform(0), nitro: uniform(0), vignette: uniform(0.22), fade: uniform(0), flash: uniform(0) };
@@ -21,10 +21,9 @@ export class Engine {
   private built?: THREE.Scene;
   private main?: ReturnType<typeof pass>;
   private nodes: { dispose(): void }[] = [];
-  private slow = 0; private fast = 0; private floor = 0; private ema = 16;
 
   constructor(readonly canvas: HTMLCanvasElement, quality: QualityName, forceWebGL: boolean) {
-    this.quality = QUALITY[quality]; detail.lite = this.quality.lite;
+    this.quality = QUALITY[quality]; detail.lite = this.quality.lite; detail.carRange = this.quality.carRange;
     this.renderer = new THREE.WebGPURenderer({ canvas, antialias: false, forceWebGL, powerPreference: 'high-performance', trackTimestamp: new URLSearchParams(location.search).has('gputime') });
   }
 
@@ -43,14 +42,16 @@ export class Engine {
   }
 
   setQuality(name: QualityName) {
-    this.quality = QUALITY[name]; detail.lite = this.quality.lite;
-    this.scale = 1; this.slow = this.fast = this.floor = 0; this.ema = 16; this.built = undefined;
+    this.quality = QUALITY[name]; detail.lite = this.quality.lite; detail.carRange = this.quality.carRange;
+    this.late = 0; this.ema = 16; this.built = undefined;
     this.resize();
   }
 
   resize() {
     const w = innerWidth, h = innerHeight;
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, this.quality.pixelRatio) * this.scale);
+    // WebGL pays about twice as much per pixel, so it keeps a lower cap below Ultra.
+    const cap = this.quality.name !== 'ultra' && !(this.renderer.backend as any).isWebGPUBackend ? Math.min(1.25, this.quality.pixelRatio) : this.quality.pixelRatio;
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, cap));
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
@@ -97,7 +98,11 @@ export class Engine {
       })();
       color = vec4(color.rgb.mul(mix(float(1), clean, near.mul(0.75))), 1);
     }
-    if (q.bloom) {
+    if (q.bloom === 'simple') {
+      const bright = tex.rgb.mul(smoothstep(1.6, 2.6, tex.rgb.dot(vec3(0.2126, 0.7152, 0.0722)))).min(vec3(12));
+      const glow: any = gaussianBlur(vec4(bright, 1) as any, null as any, 6, { resolutionScale: 0.25 }); this.nodes.push(glow);
+      color = color.add(glow.rgb.mul(0.16));
+    } else if (q.bloom) {
       const b = bloom(tex, 0.14, 0.4, 2);
       this.nodes.push(b); color = color.add(b);
     }
@@ -196,20 +201,15 @@ export class Engine {
     return (performance.now() - t) / frames;
   }
 
-  /** Lowers resolution within a second of frames running late, and raises it again after a long calm stretch.
-   *  Returns true once when even the lowest resolution stays slow, so a lighter tier is needed. */
-  adapt(frameMs: number, budget = 1000 / 60): boolean {
+  private late = 0; private ema = 16;
+  /** True once when frames have stayed well behind for several seconds, so the next race should use a lighter tier. The
+   *  running race is never touched: changing resolution mid-race blurred the picture and stalled while every render
+   *  target was rebuilt. */
+  struggling(frameMs: number, budget = 1000 / 60): boolean {
     if (!this.auto || frameMs > 1000) return false; // longer gaps are hidden tabs, not slow frames
     this.ema += (Math.min(frameMs, 250) - this.ema) * Math.min(0.3, frameMs / 250);
-    this.slow = this.ema > budget * 1.14 ? this.slow + frameMs : 0;
-    this.fast = this.ema < budget * 1.03 ? this.fast + frameMs : 0;
-    const before = this.scale, least = this.quality.minScale;
-    // Resizing reallocates every render target, so steps are coarse and never more often than ~1 s.
-    if (this.slow > 900) { this.scale = Math.max(least, this.scale * Math.min(0.9, Math.max(0.7, Math.sqrt(budget / this.ema)))); this.slow = 0; }
-    if (this.fast > 15000 && this.scale < 1) { this.scale = Math.min(1, this.scale * 1.06); this.fast = 0; }
-    if (this.scale !== before) this.resize();
-    this.floor = this.scale <= least && this.ema > budget * 1.38 ? this.floor + frameMs : 0;
-    if (this.floor < 4000) return false;
-    this.floor = -1e9; return true;
+    this.late = this.ema > budget * 1.38 ? this.late + frameMs : 0;
+    if (this.late < 6000) return false;
+    this.late = -1e9; return true;
   }
 }

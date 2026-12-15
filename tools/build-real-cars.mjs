@@ -78,8 +78,11 @@ const CARS = {
   // Aston Martin AMR23: one baked livery texture over meshes that include the wheels, so wheel triangles are picked by
   // distance from the hubs and tyre from rim by the texture colour.
   amr23: { scale: 1.42, x: 0, y: 0, z: -0.263, tri: true, square: true, palette: true, part: (node, mat, { c, rgb }) => {
-    const hub = Math.hypot(c[1] - 0.37, c[2] - (c[2] > 0 ? 1.672 : -1.712));
-    if (Math.abs(c[0]) > 0.66 && hub < 0.4) return ['spin', (rgb[0] + rgb[1] + rgb[2]) / 3 < 70 && hub > 0.24 ? 'Tire' : 'Wheel Rim'];
+    // Hubs fitted to the tread (circle fit, r 0.345-0.36). A loose sphere here once caught bits of the front wing and the
+    // wishbones, and put the axle 4 cm off, so the front wheels wobbled as they turned. Inside the rim (|x| < 0.84,
+    // r < 0.22) are the upright and arms, which do not rotate.
+    const hub = Math.hypot(c[1] - 0.36, c[2] - (c[2] > 0 ? 1.6435 : -1.7)), x = Math.abs(c[0]);
+    if (x > 0.53 && hub < 0.368 && (hub > 0.22 || x > 0.84)) return ['spin', (rgb[0] + rgb[1] + rgb[2]) / 3 < 70 && hub > 0.24 ? 'Tire' : 'Wheel Rim'];
     return ['body', 'Livery'];
   } },
   // Lightning McQueen: livery body texture; tyre and rim share a material and are told apart by the texture colour.
@@ -149,6 +152,19 @@ function crease(doc, prim) {
   prim.setIndices(acc('SCALAR', Uint32Array.from(I, (_, i) => i))).setAttribute('POSITION', acc('VEC3', pos)).setAttribute('NORMAL', acc('VEC3', nor));
   weldPrimitive(prim);
 }
+/** Vertex colours from the nearest sampled point of the original surface that faces the same way. */
+function stain(doc, prim, ink, shift) {
+  const CELL = 0.06, grid = new Map(), key = (a, b, c) => a * 73856093 ^ b * 19349663 ^ c * 83492791, P = prim.getAttribute('POSITION'), N = prim.getAttribute('NORMAL'), out = new Uint8Array(P.getCount() * 4), p = [], n = [];
+  for (const s of ink) { const k = key(...s.p.map((x, a) => Math.floor((x + (a === 2 ? shift : 0)) / CELL))), l = grid.get(k); if (l) l.push(s); else grid.set(k, [s]); }
+  for (let i = 0; i < P.getCount(); i++) {
+    P.getElement(i, p); N.getElement(i, n); const g = p.map((x) => Math.floor(x / CELL)); let best = Infinity, c = [0.03, 0.03, 0.032];
+    for (let r = 1; r <= 3 && best === Infinity; r++) for (let a = -r; a <= r; a++) for (let b = -r; b <= r; b++) for (let d = -r; d <= r; d++) for (const s of grid.get(key(g[0] + a, g[1] + b, g[2] + d)) ?? []) {
+      const e = (s.p[0] - p[0]) ** 2 + (s.p[1] - p[1]) ** 2 + (s.p[2] + shift - p[2]) ** 2 + (1 - (s.n[0] * n[0] + s.n[1] * n[1] + s.n[2] * n[2])) * 0.002; if (e < best) { best = e; c = s.c; }
+    }
+    for (let k = 0; k < 3; k++) out[i * 4 + k] = Math.round(Math.min(1, c[k]) * 255); out[i * 4 + 3] = 255;
+  }
+  prim.setAttribute('COLOR_0', doc.createAccessor().setType('VEC4').setNormalized(true).setArray(out).setBuffer(doc.getRoot().listBuffers()[0]));
+}
 /** Some sources spend hundreds of thousands of triangles on tread. */
 function thinTyres(root) {
   let saved = 0;
@@ -171,6 +187,7 @@ function smooth(v) {
 const LODS = [{ name: 'lod0', target: 190000, error: 0.00025 }, { name: 'lod1', target: 26000, error: 0.006, far: true }, { name: 'lod2', target: 9000, error: 0.03, far: true }];
 
 for (const [id, car] of Object.entries(CARS)) if (!process.argv[2] || process.argv[2] === id) for (const lod of LODS) {
+  if (process.argv[3] === 'far' && !lod.far) continue; // rebuild only the distant models
   const doc = await io.read(`assets-src/cars/${id}.glb`), root = doc.getRoot(), scene = root.listScenes()[0], chunks = new Map();
   if (root.listExtensionsUsed().some((e) => /SpecularGlossiness/.test(e.extensionName))) await doc.transform(metalRough()); // three.js no longer reads spec-gloss materials
   for (const e of root.listExtensionsUsed()) if (/draco/.test(e.extensionName)) e.dispose();
@@ -213,6 +230,16 @@ for (const [id, car] of Object.entries(CARS)) if (!process.argv[2] || process.ar
     if (Math.abs(yaw) < 0.02 || car.square) yaw = 0; // square: tyres too wide for the thin axis to tell their turn
     hubs[c.group.split('_')[0]] = { at, yaw, r: (hi[1] - lo[1]) / 2 };
   }
+  // A printed livery has no plain colour to fall back on far away, so its artwork is sampled here and painted onto the
+  // simplified body's vertices below. Without it every liveried car turned dark grey past 16 m.
+  const ink = [];
+  if (lod.far && [...chunks.values()].some((c) => c.name === 'Livery')) for (const c of chunks.values()) if (c.group === 'Body' && !/^(Lens|Decal|Brake|Glass)/.test(c.name)) {
+    const tex = await pixels(c.src), f = c.src.getBaseColorFactor();
+    for (let i = 0; i < c.v.length; i += 3) {
+      const t = [c.v[i], c.v[i + 1], c.v[i + 2]], at = (a, b, d) => { const w = [a, b, d], u = [0, 1].map((k) => t[0].uv[k] * a + t[1].uv[k] * b + t[2].uv[k] * d), q = tex ? tex(u[0], u[1]).map((x) => (x / 255) ** 2.2) : [1, 1, 1]; ink.push({ p: [0, 1, 2].map((k) => t.reduce((s, e, j) => s + e.pos[k] * w[j], 0)), n: t[0].nor, c: q.map((x, k) => x * f[k]) }); };
+      at(1 / 3, 1 / 3, 1 / 3); at(0.8, 0.1, 0.1); at(0.1, 0.8, 0.1); at(0.1, 0.1, 0.8);
+    }
+  }
   const mean = (k) => (hubs[`Wheel${k}L`].at[2] + hubs[`Wheel${k}R`].at[2]) / 2, shift = MID - (mean('Front') + mean('Rear')) / 2;
   for (const k of ['Front', 'Rear']) { const l = hubs[`Wheel${k}L`], r = hubs[`Wheel${k}R`], x = (l.at[0] - r.at[0]) / 2, y = (l.at[1] + r.at[1]) / 2, z = mean(k); l.home = [x, y, z]; r.home = [-x, y, z]; }
   if (!lod.far) console.log(id, 'shift', shift.toFixed(3), Object.entries(hubs).map(([k, h]) => `${k} ${h.at.map((x) => x.toFixed(3))} r${h.r.toFixed(3)} yaw ${(h.yaw * 57.3).toFixed(1)}`).join(' | '));
@@ -253,7 +280,8 @@ for (const [id, car] of Object.entries(CARS)) if (!process.argv[2] || process.ar
   // Up close, painted panels keep every triangle: reflections show the slightest change. Only over-dense ones are thinned.
   else for (const m of root.listMeshes()) for (const p of m.listPrimitives()) { const paint = /^(Paint|Glass)/.test(p.getMaterial().getName()), n = p.getIndices().getCount() / 3; if (!paint || n > 90000) simplifyPrimitive(p, { simplifier: MeshoptSimplifier, ratio: paint ? 90000 / n : ratio, error: paint ? 0.00005 : lod.error }); }
   if (lod.far) for (const m of root.listMeshes()) for (const p of m.listPrimitives()) crease(doc, p);
-  await doc.transform(join({ keepNamed: false, keepMeshes: false }), prune({ keepAttributes: false }));
+  if (ink.length) for (const m of root.listMeshes()) for (const p of m.listPrimitives()) if (p.getMaterial().getName() === 'Dark') stain(doc, p, ink, shift);
+  await doc.transform(join({ keepNamed: false, keepMeshes: false }), prune({ keepAttributes: !!ink.length }));
   await doc.transform(textureCompress({ encoder: sharp, targetFormat: 'webp', resize: [car.texture ?? 1024, car.texture ?? 1024], quality: 88 }), unpartition(), meshopt({ encoder: MeshoptEncoder, level: 'medium', quantizeNormal: 14 }));
   if (car.flat) for (const e of root.listExtensionsUsed()) if (/SpecularGlossiness/.test(e.extensionName)) e.dispose(); // sampled above, no longer used
   await mkdir(`public/assets/car/${id}`, { recursive: true }); await io.write(`public/assets/car/${id}/${lod.name}.glb`, doc);

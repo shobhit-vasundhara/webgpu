@@ -17,7 +17,7 @@ while (!(await p.$('.results')) && Date.now() - t0 < 150000) {
 }
 console.log('lessons', seen.size, 'callouts', [...pops]); await p.waitForTimeout(1200); await shot('results'); console.log((await p.innerText('.results')).replace(/\n+/g, ' / '));
 await click('All events'); await p.waitForSelector('.career'); await p.waitForTimeout(1500); await shot('career'); await click('Back'); await p.waitForTimeout(700); await shot('menu');
-await click('Tracks'); await p.waitForTimeout(3500); await shot('tracks'); await p.locator('.atlas .cars button').nth(2).click(); await p.waitForFunction(() => document.querySelector('.atlas h1')?.textContent === 'Falken Pass', null, { timeout: 30000 }); await p.waitForTimeout(6000); await shot('tracks2'); await click('Back');
+await click('Tracks'); await p.waitForTimeout(3500); await shot('tracks'); await p.locator('.atlas .track').nth(2).click(); await p.waitForFunction(() => document.querySelector('.atlas h1')?.textContent === 'Falken Pass', null, { timeout: 30000 }); await p.waitForTimeout(6000); await shot('tracks2'); await click('Back');
 await click('Garage'); await p.waitForTimeout(1500); await shot('garage'); await click('Back');
 await click('Play with friends'); await p.waitForTimeout(600); await shot('online'); await click('Create room'); await p.waitForSelector('.codebar'); await p.waitForTimeout(800); await shot('lobby'); console.log('invite:', await p.textContent('.link'));
 await click('Start race'); await p.waitForSelector('.hud', { timeout: 40000 }); await p.waitForTimeout(9000); await shot('room_race'); console.log('room grid:', await p.evaluate(() => document.querySelectorAll('.board li').length)); await b.close();

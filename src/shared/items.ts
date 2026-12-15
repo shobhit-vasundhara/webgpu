@@ -8,6 +8,7 @@ export const SURGE_TIME = 1.15, CANISTER = 0.34;
 
 /** Places items from the shape of the road. Pure, so client and server always agree. */
 export function buildItems(t: Track): Item[] {
+  if (t.def.items === false) return [];
   const n = t.count, L = t.length, hw = t.def.halfWidth, out: Item[] = [];
   const at = (s: number) => t.curvature[((Math.round(s / t.step) % n) + n) % n]; // + turns left
   const bend = (from: number, to: number) => { let m = 0; for (let s = from; s <= to; s += t.step) m = Math.max(m, Math.abs(at(s))); return m; };
@@ -28,6 +29,8 @@ export function buildItems(t: Track): Item[] {
   for (let s = 150; s < L - 100; s += 130) {
     if (ramps.some((r) => s > r - 45 && s < r + 115)) continue;
     const b = bend(s - 5, s + 45);
+    // A pad's shove lasts well over a second: never fire one into a tunnel or with a real bend inside its reach.
+    if (b < 0.005 && (bend(s, s + 90) > 0.018 || t.kindAt(s / L) === 'tunnel' || t.kindAt((s + 80) / L) === 'tunnel')) continue;
     if (b < 0.005) { if (kPad++ % 3 !== 0) out.push({ kind: 'pad', s, lat: (flip *= -1) * hw * 0.45, group: group++ }); }
     else if (kApex++ % 3 !== 0) {
       const side = at(s + 20) > 0 ? 1 : -1; // hugs the inside of the turn, where the racing line clips the apex

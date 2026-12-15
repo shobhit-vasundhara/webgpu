@@ -117,7 +117,7 @@ describe('vehicle', () => {
   });
 });
 
-describe.each(Object.keys(TRACKS))('items on %s', (id) => {
+describe.each(Object.keys(TRACKS).filter((id) => TRACKS[id].items !== false))('items on %s', (id) => {
   const at = (kind: string) => { const sim = make(1, id), c = sim.cars[0], it = sim.track.items.find((x) => x.kind === kind)!, p = sim.track.pose(it.s - 12, it.lat, 0.44); c.body.setTranslation(p.pos, true); c.body.setRotation(p.rot, true); c.body.setLinvel({ x: p.fwd.x * 50, y: p.fwd.y * 50, z: p.fwd.z * 50 }, true); c.state.hint = -1; c.state.gear = 4; return { sim, c }; };
   it('pads surge, canisters refill, ramps fly and land upright', () => {
     const a = at('pad'); go(a.sim, 50, { throttle: 1 }); expect(a.c.tel.speed).toBeGreaterThan(57);
@@ -173,8 +173,23 @@ describe('house rules', () => {
 describe('controls', () => {
   it('follows a stick more closely than a key', () => {
     const key = make(), pad = make(); go(key, 120, { throttle: 1 }); go(pad, 120, { throttle: 1 });
-    go(key, 4, { throttle: 1, steer: 1 }); go(pad, 4, { throttle: 1, steer: 1, flags: F_ANALOG });
+    go(key, 2, { throttle: 1, steer: 1 }); go(pad, 2, { throttle: 1, steer: 1, flags: F_ANALOG });
     expect(pad.cars[0].state.steer).toBeGreaterThan(key.cars[0].state.steer * 1.5);
+  });
+  const heading = (c: { body: { linvel(): { x: number; z: number } } }) => { const v = c.body.linvel(); return Math.atan2(v.x, v.z); };
+  const apart = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+  it('never steers or brakes for the player', () => {
+    // Into a bend with only the throttle held: the car must run straight on until it meets the barrier.
+    const sim = make(), c = sim.cars[0], t = sim.track; let bent = 0, n = 0;
+    go(sim, 120, { throttle: 1 }); const from = heading(c);
+    while (n++ < 1200 && !c.tel.scrape) { go(sim, 1, { throttle: 1 }); if (c.tel.scrape) break; bent = Math.max(bent, apart(heading(c), from)); expect(c.tel.brake).toBe(0); }
+    expect(c.tel.scrape).toBeTruthy(); expect(Math.max(...t.curvature.map(Math.abs))).toBeGreaterThan(0.01); expect(bent).toBeLessThan(0.06);
+  });
+  it('ends a slide and runs straight once the steering is released', () => {
+    const sim = make(), c = sim.cars[0]; go(sim, 200, { throttle: 1 });
+    go(sim, 14, { throttle: 1, steer: 1, flags: F_HANDBRAKE }); expect(c.state.drift).toBe(1);
+    go(sim, 10, { throttle: 1 }); const from = heading(c); go(sim, 30, { throttle: 1 });
+    expect(c.state.drift).toBe(0); expect(apart(heading(c), from)).toBeLessThan(0.12);
   });
   it('manual gearbox holds gear until told, refuses an over-revving downshift', () => {
     const sim = make(), c = sim.cars[0];

@@ -8,6 +8,9 @@ const JOBS = [ // id, variant, output, cell size, views
   ['fir_sapling_medium', 0, 'fir_a', 384, 8], ['fir_sapling_medium', 1, 'fir_b', 384, 8],
   ['searsia_lucida', 1, 'bush_a', 384, 4], ['searsia_lucida', 2, 'bush_b', 384, 4], ['shrub_04', 2, 'bush_c', 256, 4],
 ];
+// node tools/bake-impostors.mjs hd: only the large park tree again at four times the pixels, as broad_a_hd, with its
+// canopy shaded darker toward the inside. The shared meta.json is left alone: size and layout are those of broad_a.
+const HD = process.argv[2] === 'hd'; if (HD) JOBS.splice(0, JOBS.length, ['jacaranda_tree', 0, 'broad_a_hd', 1024, 8]);
 const OUT = 'public/assets/plants/';
 await mkdir(OUT, { recursive: true });
 const server = await createServer({ configFile: false, server: { port: 5199, watch: null }, logLevel: 'error' });
@@ -19,7 +22,7 @@ for (const [id, index, name, cell, views] of JOBS) {
   page.on('pageerror', (e) => console.log('ERR', e.message));
   await page.goto('http://localhost:5199/tools/bake.html');
   await page.waitForFunction(() => window.ready);
-  const res = await page.evaluate((a) => window.bake(...a), [id, index, cell, views]);
+  const res = await page.evaluate((a) => window.bake(...a), [id, index, cell, views, HD]);
   await page.close();
   if (!res) { console.log('no variant', id, index); continue; }
   const raw = await Promise.all(res.images.map((d) => sharp(Buffer.from(d.split(',')[1], 'base64')).ensureAlpha().raw().toBuffer()));
@@ -29,7 +32,7 @@ for (const [id, index, name, cell, views] of JOBS) {
   meta[name] = { radius: +res.radius.toFixed(3), height: +res.height.toFixed(3), cols: res.cols, rows: res.rows, views };
   console.log(name, res.name, JSON.stringify(meta[name]), res.w + 'x' + res.h);
 }
-await writeFile(OUT + 'meta.json', JSON.stringify(meta, null, 1));
+if (!HD) await writeFile(OUT + 'meta.json', JSON.stringify(meta, null, 1));
 await browser.close(); await server.close(); process.exit(0);
 
 /** Un-premultiplies nothing; spreads opaque colour outward so mipmaps do not darken leaf edges. */

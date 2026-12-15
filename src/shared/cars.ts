@@ -21,6 +21,9 @@ export interface CarSpec {
   model: string;
   /** Exhaust tip [x, y, z, side]: side 1 or -1 for a single pipe on that side, else a pair at ±x. Built-in cars keep theirs in model.ts. */
   exhaust?: [number, number, number, number?];
+  /** How fast a key winds the steering in, against the usual (1). A light, high-grip car turns in faster than the
+   *  driver expects at the same rate, so it gets a slower one. Keys only: a stick is metered by the hand. */
+  steerResponse?: number;
   /** Stars needed to unlock, for cars not listed in career.ts. */
   stars?: number;
   /** Attribution for the credits screen. */
@@ -90,8 +93,10 @@ export const CARS: CarSpec[] = [
   {
     id: 'amr23', livery: true, name: 'Aston Martin AMR23', tagline: 'Open-wheel V6 hybrid. Glued to the road, savage on the straights', kit: 'street', model: 'amr23', hull: { halfWidth: 0.99, front: 2.95, rear: 2.28 },
     mass: 798, torque: 860, gears: [3.1, 2.35, 1.86, 1.52, 1.28, 1.1, 0.96, 0.85], finalDrive: 3.4,
-    drag: 0.75, downforce: 4.2, gripFront: 2.15, gripRear: 2.2, driveFront: 0,
-    topSpeed: 290, nitroThrust: 7.5, driftAngle: 24 * deg,
+    // Mechanical grip close to a road racer's; the wings add the rest with speed, as on the real car. It used to grip
+    // at 2.6 g at walking pace, so a key tap darted the nose in at any speed.
+    drag: 0.75, downforce: 7, gripFront: 1.78, gripRear: 1.86, driveFront: 0, steerResponse: 0.72,
+    topSpeed: 290, nitroThrust: 7.5, driftAngle: 18 * deg,
     stats: { speed: 1, acceleration: 1, handling: 1, drift: 0.3, nitro: 0.8 },
   },
   {

@@ -8,6 +8,7 @@ export class Heightfield {
   readonly n: number; readonly size: number; readonly x0: number; readonly z0: number;
   readonly h: Float32Array; readonly dist: Float32Array;
   private bridge: Float32Array; private tunnel: Float32Array;
+  readonly tunnels: boolean;
 
   constructor(readonly track: Track) {
     const c = track.count, theme = track.def.theme, coast = theme === 'coast';
@@ -20,7 +21,9 @@ export class Heightfield {
     this.n = this.size / CELL + 1;
     this.x0 = (minX + maxX) / 2 - this.size / 2; this.z0 = (minZ + maxZ) / 2 - this.size / 2;
     this.h = new Float32Array(this.n * this.n); this.dist = new Float32Array(this.n * this.n);
-    this.bridge = this.mask('bridge', 14); this.tunnel = this.mask('tunnel', 0);
+    this.bridge = this.mask('bridge', 14); this.tunnel = this.mask('tunnel', 14);
+
+    this.tunnels = track.def.sections.some((s) => s.kind === 'tunnel') && theme !== 'city';
 
     const near = new Int32Array(this.n * this.n);
     this.nearest(near);
@@ -31,7 +34,7 @@ export class Heightfield {
       this.dist[k] = d * side;
       const wall = track.wall[i], roadY = track.py[i] + clamp(lat, -wall - 2, wall + 2) * track.bank[i];
       const out = Math.max(0, d - wall - 2);
-      let y = coast ? this.coast(x, z, i, out, side, roadY) : theme === 'city' ? -0.25 : this.mountain(x, z, out, roadY, this.level(x, z));
+      let y = coast ? this.coast(x, z, i, out, side, roadY) : theme === 'city' ? -0.25 : theme === 'circuit' ? this.park(x, z, out, roadY) : this.mountain(x, z, out, roadY, this.level(x, z));
       const B = this.bridge[i], T = this.tunnel[i];
       if (B > 0) {
         const floor = coast ? -9 : track.py[i] - 34 + noise(x / 30, z / 30) * 8;
@@ -39,9 +42,10 @@ export class Heightfield {
         y = lerp(y, floor, smoothstep(0, 1, B) * reach);
       }
       if (theme === 'city') { this.h[k] = out > 0 ? -0.25 : -0.7; continue; }
-      if (T > 0.5) {
-        const hump = track.py[i] + 13 + noise(x / 18, z / 18) * 9 + Math.min(d, 60) * 0.25;
-        y = Math.max(y, lerp(hump, y, smoothstep(25, side > 0 ? 160 : 75, d)));
+      if (track.kindAt(i / c) === 'tunnel') {
+        // Starts just under the top of the portal and grows inward, so the mouth reads as a hillside, not a sheer wall.
+        const hump = track.py[i] + 11 + T * (2 + noise(x / 18, z / 18) * 9 + Math.min(d, 60) * 0.25);
+        y = Math.max(y, lerp(hump, y, smoothstep(lerp(17, 25, T), lerp(34, side > 0 ? 160 : 75, T), d)));
       } else {
         const carve = 1 - smoothstep(0, 9, out);
         if (B < 0.5) y = lerp(y, roadY - 0.45 - (out > 0 ? 0 : 0.25), out <= 0 ? 1 : carve);
@@ -127,12 +131,36 @@ export class Heightfield {
     return s / w;
   }
 
+  /** Royal parkland: flat lawns and woods, a metre or two of swell, the ground a little below the run-off. */
+  private park(x: number, z: number, out: number, roadY: number) {
+    const swell = (fbm(x / 260 + 3, z / 260 + 7, 3) - 0.5) * 7 + (fbm(x / 40, z / 40, 2) - 0.5) * 0.8;
+    return roadY - 0.3 + swell * smoothstep(4, 90, out) + smoothstep(250, 600, out) * 6 * fbm(x / 500, z / 500, 2);
+  }
+
   private mountain(x: number, z: number, out: number, roadY: number, level: number) {
     const near = smoothstep(0, 40, out), far = smoothstep(60, 520, out);
     // Cuttings and drops alternate along the road.
     const bias = (fbm(x / 120 + 5, z / 120 + 9, 2) - 0.47) * 120;
     const local = lerp(roadY, level, near) + bias * smoothstep(0, 60, out) * (0.7 + 0.6 * fbm(x / 30, z / 30, 3)) + (ridged(x / 46, z / 46, 4) - 0.3) * 12 * clamp01(out / 14);
     return local + far * (30 + 420 * Math.pow(ridged(x / 640 + 1.7, z / 640 + 4.2), 1.2));
+  }
+
+  private boreCache?: number[];
+  private get bore() {
+    if (this.boreCache) return this.boreCache;
+    const { track } = this, n = track.count, tunnel = (i: number) => track.kindAt(((i + n) % n) / n) === 'tunnel', out: number[] = [];
+    for (let i = 0; i < n; i++) if (tunnel(i) || tunnel(i + 4) || tunnel(i - 4)) out.push(i);
+    return (this.boreCache = out);
+  }
+  /** Inside a tunnel's bore, portals included: terrain here would hang across the road. */
+  inBore(x: number, y: number, z: number) {
+    const { track } = this;
+    // Only tunnel samples are searched: this is asked tens of thousands of times while the terrain is built.
+    let i = -1, best = Infinity;
+    for (const k of this.bore) { const d = (x - track.px[k]) ** 2 + (z - track.pz[k]) ** 2; if (d < best) { best = d; i = k; } }
+    if (i < 0 || Math.abs((x - track.px[i]) * track.tx[i] + (z - track.pz[i]) * track.tz[i]) > track.step) return false;
+    const lat = Math.abs((x - track.px[i]) * track.lx[i] + (z - track.pz[i]) * track.lz[i]), up = y - track.py[i];
+    return lat < track.wall[i] + 1.2 && up > -0.35 && up < 10;
   }
 
   at(x: number, z: number) {

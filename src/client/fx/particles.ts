@@ -52,10 +52,13 @@ export class Particles {
     this.smoke = new Pool(max, true); this.sparks = new Pool(Math.ceil(max / 2), false);
     this.group.add(this.smoke.mesh, this.sparks.mesh);
   }
-  tyre(x: number, y: number, z: number, vx: number, vz: number, k: number, dirt: boolean) {
+  /** `power` 0..1: how hard a drift is driven. Spinning tyres leave denser smoke that hangs and billows behind the car. */
+  tyre(x: number, y: number, z: number, vx: number, vz: number, k: number, dirt: boolean, power = 0) {
     const j = () => Math.random() - 0.5, l = this.ambient * (0.85 + Math.random() * 0.25);
     const c = dirt ? [0.5 * l, 0.39 * l, 0.28 * l] : [0.86 * l, 0.85 * l, 0.86 * l];
-    this.smoke.emit({ x: x + j() * 0.2, y: y + 0.12, z: z + j() * 0.2, vx: vx * 0.22 + j() * 1.6, vy: 0.5 + Math.random() * 0.9, vz: vz * 0.22 + j() * 1.6, size: 0.45, grow: dirt ? 2.4 : 3.1, life: 0.7 + Math.random() * 0.7, r: c[0], g: c[1], b: c[2], a: (dirt ? 0.3 : 0.2) * k, drag: 1.7, gravity: dirt ? 0.8 : -0.25 });
+    // Smoke off a spinning tyre is dragged along in the car's wake before it stops and spreads.
+    const p = dirt ? 0 : power, carry = 0.22 + 0.4 * p, spread = 1.6 + 1.2 * p;
+    this.smoke.emit({ x: x + j() * 0.2, y: y + 0.12, z: z + j() * 0.2, vx: vx * carry + j() * spread, vy: 0.5 + Math.random() * (0.9 + 0.7 * p), vz: vz * carry + j() * spread, size: 0.45 + 0.25 * p, grow: dirt ? 2.4 : 3.1 + 0.9 * p, life: (0.7 + Math.random() * 0.7) * (1 + 0.45 * p), r: c[0], g: c[1], b: c[2], a: (dirt ? 0.3 : 0.2 + 0.2 * p) * k, drag: 1.7, gravity: dirt ? 0.8 : -0.25 });
   }
   spark(x: number, y: number, z: number, vx: number, vy: number, vz: number) {
     const j = () => (Math.random() - 0.5) * 5;

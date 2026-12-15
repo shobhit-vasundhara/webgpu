@@ -5,7 +5,7 @@ import { detail } from '../render/quality';
 import type { PbrSet } from '../render/assets';
 import { CELL, type Heightfield } from './heightfield';
 
-export interface TerrainLook { ground: PbrSet; rock: PbrSet; low: PbrSet; groundTint: number; rockTint: number; lowLine: number; lowBlend: number; snow?: boolean }
+export interface TerrainLook { ground: PbrSet; rock: PbrSet; low: PbrSet; groundTint: number; rockTint: number; lowLine: number; lowBlend: number; snow?: boolean; /** No sea here: skip the wet band along the waterline. */ dry?: boolean }
 
 export function buildTerrain(hf: Heightfield, look: TerrainLook): THREE.Group {
   const group = new THREE.Group(), mat = terrainMaterial(look), N = hf.n - 1, CH = 48;
@@ -25,11 +25,21 @@ export function buildTerrain(hf: Heightfield, look: TerrainLook): THREE.Group {
       const ax = H(gx - 1, gz) - H(gx + 1, gz), az = H(gx, gz - 1) - H(gx, gz + 1), l = Math.hypot(ax, 2 * CELL, az);
       nor.push(ax / l, (2 * CELL) / l, az / l);
     };
+    // Any part of the triangle inside a tunnel's bore?
+    const crosses = (a: number, b: number, c: number) => {
+      for (let u = 0; u <= 5; u++) for (let v = 0; v <= 5 - u; v++) {
+        const w = 5 - u - v, m = (k: number) => (pos[a * 3 + k] * u + pos[b * 3 + k] * v + pos[c * 3 + k] * w) / 5;
+        if (hf.inBore(m(0), m(1), m(2))) return true;
+      }
+      return false;
+    };
     const gx = (i: number) => cx + Math.min(w, i * step), gz = (i: number) => cz + Math.min(d, i * step);
     for (let z = 0; z <= nz; z++) for (let x = 0; x <= nx; x++) put(gx(x), gz(z));
     for (let z = 0; z < nz; z++) for (let x = 0; x < nx; x++) {
       const a = z * (nx + 1) + x, b = a + 1, c = a + nx + 1, e = c + 1;
-      idx.push(a, c, b, b, c, e);
+      const bore = step === 1 && hf.tunnels && Math.abs(hf.dist[(cz + z) * hf.n + cx + x]) < 30;
+      if (!bore || !crosses(a, c, b)) idx.push(a, c, b);
+      if (!bore || !crosses(b, c, e)) idx.push(b, c, e);
     }
     // Skirts hide cracks between chunks of different resolution.
     const edge = (list: [number, number][], flip: boolean) => {
@@ -73,7 +83,7 @@ function terrainMaterial(l: TerrainLook) {
     : smoothstep(l.lowLine + l.lowBlend, l.lowLine, p.y.add(fine.mul(3)));
   const base = l.snow ? mix(mix(ground, rockC, steep), low, lowMask) : mix(mix(ground, low, lowMask), rockC, steep);
   // Wet band along the waterline.
-  const wet = l.snow ? float(0) : smoothstep(1.6, 0.2, p.y);
+  const wet = l.snow || l.dry ? float(0) : smoothstep(1.6, 0.2, p.y);
   m.colorNode = base.mul(float(1).sub(wet.mul(0.55)));
   m.roughnessNode = mix(float(0.95), float(0.35), wet);
 

@@ -12,15 +12,15 @@ export const drift: TrackDef = {
     { s: 200 },
     { r: 60, a: 75, y: 2 }, { r: 55, a: -70, y: 2 }, // opening flick: left into right
     { s: 90, y: 6 },
-    { r: 26, a: 165, y: 4 }, // first hairpin
+    { r: 36, a: 165, y: 4 }, // first hairpin
     { s: 130, y: 10 },
     { r: 45, a: -85, y: 3 }, { r: 45, a: 85, y: 3 }, { r: 45, a: -60, y: 2 }, // the snake
     { s: 110 },
     { r: 70, a: 120, y: -6 }, // long left, one held angle
     { s: 330, y: -14 },
-    { r: 24, a: -170, y: -4 }, // second hairpin
+    { r: 36, a: -170, y: -4 }, // second hairpin
     { s: 120, y: -8 },
-    { r: 50, a: 90, y: -2 }, { s: 40 }, { r: 38, a: 110, y: -2 }, // tightening left pair
+    { r: 50, a: 90, y: -2 }, { s: 75 }, { r: 44, a: 110, y: -2 }, // tightening left pair
     { s: 260 },
     { r: 80, a: 100 },
     { s: 150 },
@@ -29,5 +29,5 @@ export const drift: TrackDef = {
   // Same mountains, sun a little higher and trees set back, so the road is not striped with shade.
   look: { sunHeight: 0.6, env: 1.05, exposure: 0.8, treeGap: 11 },
   // Hidden: a gravel cut across the inside of the long left, for anyone who would rather save time than slide.
-  shortcuts: [{ from: 0.38, to: 0.49, via: [[0.435, 80]], halfWidth: 4.5, surface: 'gravel' }],
+  shortcuts: [{ from: 0.38, to: 0.49, via: [[0.43, 60]], halfWidth: 4.5, surface: 'gravel' }],
 };

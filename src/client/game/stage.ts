@@ -29,7 +29,7 @@ export class Stage {
   async show(car: string, paint: string) {
     if (this.key !== car) {
       const mine = ++this.token; this.key = car;
-      const m = await (this.custom ? CarModel.createCustom(this.custom, getCar(car), paint) : CarModel.create(this.assets, car, paint));
+      const m = (await (this.custom ? CarModel.createCustom(this.custom, getCar(car), paint) : CarModel.create(this.assets, car, paint, true))).hero();
       if (mine !== this.token) { m.dispose(); return; }
       const { pos, rot } = this.world.track.pose(this.at * this.world.track.length, -2.2); m.root.position.set(pos.x, pos.y, pos.z); m.root.quaternion.set(rot.x, rot.y, rot.z, rot.w);
       m.setState({ steer: 0.32, compression: [0, 0, 0, 0], spin: [0, 0.4, 0.9, 0.2], brake: 0, boost: 0, lights: 1, airborne: 0 }); m.setPaint(paint); this.world.scene.add(m.root);

@@ -61,9 +61,9 @@ export class CarView {
       w.set(this.model.wheels[i].x, 0, this.model.wheels[i].z).applyQuaternion(root.quaternion).add(root.position);
       const slip = tel.contact[i] ? tel.slip[i] : 0, speed = Math.abs(tel.speed), dirt = tel.rough > 0.5;
       skids.lay(this.car.id * 4 + i, w.x, w.y, w.z, left.x, left.y, left.z, dirt ? 0 : slip);
-      const rate = dirt ? Math.min(1, speed / 25) * 26 : slip > 0.3 && !front ? slip * 46 : 0;
+      const rate = dirt ? Math.min(1, speed / 25) * 26 : slip > 0.3 && !front ? slip * (46 + 34 * state.slide * tel.throttle) : 0;
       this.smokeAcc[i] += rate * dt;
-      while (this.smokeAcc[i] > 1) { this.smokeAcc[i]--; fx.tyre(w.x, w.y, w.z, v.x, v.z, dirt ? 1 : Math.min(1, slip * 1.2), dirt); }
+      while (this.smokeAcc[i] > 1) { this.smokeAcc[i]--; fx.tyre(w.x, w.y, w.z, v.x, v.z, dirt ? 1 : Math.min(1, slip * 1.2), dirt, state.slide * tel.throttle); }
     }
     if (tel.scrape && Math.hypot(v.x, v.z) > 9) for (let k = 0; k < 2 + tel.impact * 14; k++) fx.spark(tel.contactPoint.x, tel.contactPoint.y, tel.contactPoint.z, v.x, v.y, v.z);
   }

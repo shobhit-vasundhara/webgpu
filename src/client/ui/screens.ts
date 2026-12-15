@@ -34,10 +34,14 @@ export function menu(app: App) {
     sponsors());
 }
 
-/** Partner logos under the menu. Each opens the partner's site in a new tab; a logo that fails to load falls back to its name. */
+/** Partner logos under the menu. Each opens the partner's site, if it has one, in a new tab; a logo that fails to load falls back to its name. */
 function sponsors() {
-  return h('div.sponsors', {}, h('small', {}, 'Partners'), SPONSORS.map((sp) => h('a', { href: sp.url, target: '_blank', rel: 'noopener noreferrer sponsored', title: `${sp.name}: ${sp.line}` },
-    h('img', { src: sp.logo, alt: sp.name, draggable: false, onerror: (e: Event) => (e.currentTarget as HTMLElement).replaceWith(sp.name) }))));
+  return h('div.sponsors', {}, h('small', {}, 'Partners'), SPONSORS.map((sp) => {
+    const logo = h('img', { src: sp.logo, alt: sp.name, draggable: false, onerror: (e: Event) => (e.currentTarget as HTMLElement).replaceWith(sp.name) });
+    const el = sp.url ? h('a', { href: sp.url, target: '_blank', rel: 'noopener noreferrer sponsored', title: sp.line ? `${sp.name}: ${sp.line}` : sp.name }, logo) : h('span', { title: sp.name }, logo);
+    if (sp.ink) { el.className = 'plate'; el.style.background = sp.bg[0]; el.style.color = sp.ink; }
+    return el;
+  }));
 }
 
 export function solo(app: App) {
@@ -47,7 +51,7 @@ export function solo(app: App) {
     el.replaceChildren(h('div.scroll', {}, back(app, () => app.go('menu')), head('Quick race'), track,
       h('div.row', {}, 'Mode', segmented([['race', 'Race'], ['drift', 'Drift']], app.mode, (v) => { app.mode = v; draw(); })),
       // A drift run is a free-form practice session, not a race: rivals and difficulty are meaningless here.
-      drift ? h('p.hint', {}, 'Chain slides for style points, no rivals, no finish line.')
+      drift ? h('p.hint', {}, 'Chain slides for style points, no rivals, no finish line. Steer and tap the handbrake to slide, hold the throttle to keep it going, let go of the steering to straighten up. To link slides, steer the other way and tap the handbrake again.')
         : [h('div.row', {}, 'Rivals', segmented([[0, 'None'], [3, '3'], [5, '5'], [7, '7']], app.rivals, (v) => { app.rivals = v; })),
           h('div.row', {}, 'Difficulty', segmented([[0.35, 'Relaxed'], [0.75, 'Skilled'], [1.05, 'Expert']], app.difficulty, (v) => { app.difficulty = v; }))],
       ...gearbox(app)),
@@ -85,9 +89,17 @@ export function tracks(app: App) {
     const p0 = t.pose(0), [sx, sy] = m.at(p0.pos.x, p0.pos.z), a = (Math.atan2(-p0.fwd.z, -p0.fwd.x) * 180) / Math.PI; map.append(svg('path', { d: 'M-2.5 -4L5 0L-2.5 4Z', class: 'start', transform: `translate(${sx} ${sy}) rotate(${a})` }));
     const me = pin(0, 0, 'me', 2.8); map.append(me); const move = () => { if (!me.isConnected && started) return; started ||= me.isConnected; const p = t.pose(app.flown * t.length).pos, [x, y] = m.at(p.x, p.z); me.setAttribute('transform', `translate(${x} ${y})`); requestAnimationFrame(move); }; let started = false;
     let lo = Infinity, hi = -Infinity; for (const y of t.py) { lo = Math.min(lo, y); hi = Math.max(hi, y); } let d = 'M0 30'; for (let i = 0; i < t.count; i += 6) d += `L${((i / t.count) * 200).toFixed(1)} ${(28 - ((t.py[i] - lo) / Math.max(20, hi - lo)) * 24).toFixed(1)}`;
-    el.replaceChildren(back(app, () => app.go('menu')), head(t.def.name, t.def.subtitle), h('div.cars', {}, Object.values(TRACKS).map((x) => h(x.id === t.def.id ? 'button.on' : 'button', { onclick: () => void app.setTrack(x.id).then(() => { draw(); }) }, x.name))), map as unknown as HTMLElement,
-      h('ul.legend', {}, h('li.start', {}, 'Start, race direction'), h('li.pad', {}, `${count('pad')} boost pads`), h('li.ramp', {}, `${count('ramp')} jumps`), h('li.nitro', {}, `${count('nitro')} nitro stops`), t.def.sections.some((x) => x.kind === 'tunnel') && h('li.tunnel', {}, 'Tunnel'), t.def.sections.some((x) => x.kind === 'bridge') && h('li.bridge', {}, 'Bridge')),
-      hi - lo > 3 ? h('div.profile', {}, svg('svg', { viewBox: '0 0 200 30', preserveAspectRatio: 'none' }, svg('path', { d: d + 'L200 30Z' })) as unknown as HTMLElement, h('span', {}, `${(t.length / 1000).toFixed(1)} km lap, ${Math.round(hi - lo)} m of climb`)) : h('p.hint', {}, `${(t.length / 1000).toFixed(1)} km lap, flat`), h('button.primary', { onclick: () => app.startQuick() }, 'Race here'));
+    const best = app.settings.best[t.def.id], fact = (label: string, value: string) => h('div', {}, h('dt', {}, label), h('dd', {}, value));
+    // Only what this circuit has: no "0 boost pads". Class names carry a prefix, as .nitro alone is the bar in the race display.
+    const key = (kind: string, one: string, many = `${one}s`) => { const n = count(kind); return n ? h(`li.k-${kind}`, {}, `${n} ${n === 1 ? one : many}`) : null; }, has = (kind: string) => t.def.sections.some((x) => x.kind === kind);
+    const top = el.querySelector('.scroll')?.scrollTop ?? 0;
+    const body = h('div.scroll', {}, back(app, () => app.go('menu')), head(t.def.name, t.def.subtitle),
+      trackPicker(app, t.def.id, (id) => void app.setTrack(id).then(() => { if (el.isConnected) draw(); })),
+      h('div.sheet', {}, map as unknown as HTMLElement, h('div', {},
+        h('dl.facts', {}, fact('Length', `${(t.length / 1000).toFixed(1)} km`), fact('Laps', String(t.def.laps)), fact('Climb', hi - lo > 3 ? `${Math.round(hi - lo)} m` : 'Flat'), fact('Best lap', best ? clock(best) : 'None')),
+        h('ul.legend', {}, h('li.k-start', {}, 'Start'), key('pad', 'boost pad'), key('ramp', 'jump'), key('nitro', 'nitro stop'), has('tunnel') && h('li.k-tunnel', {}, 'Tunnel'), has('bridge') && h('li.k-bridge', {}, 'Bridge')))),
+      hi - lo > 3 ? h('div.profile', {}, svg('svg', { viewBox: '0 0 200 30', preserveAspectRatio: 'none' }, svg('path', { d: d + 'L200 30Z' })) as unknown as HTMLElement) : null);
+    el.replaceChildren(body, h('div.solo-foot', {}, h('button.primary', { onclick: () => app.startQuick() }, 'Race here'))); body.scrollTop = top;
     requestAnimationFrame(move);
   };
   draw(); return el;
@@ -95,22 +107,20 @@ export function tracks(app: App) {
 
 const nameField = (app: App) => h('label.row', {}, 'Your name', h('input', { value: app.settings.name, maxLength: 16, oninput: (e: Event) => { app.settings.name = (e.target as HTMLInputElement).value.trim() || app.settings.name; app.save(); } }));
 const paintRow = (app: App, after: () => void) => h('div.paints', {}, PAINTS.map((p) => h(p.id === app.settings.paint ? 'button.on' : 'button', { title: p.name, ariaLabel: `${p.name} paint`, style: `--c:#${p.color.toString(16).padStart(6, '0')}`, onclick: () => { app.settings.paint = p.id; app.saveCar(); after(); } })));
-/** First visit: a name, a colour, how much help, then straight onto the road. */
+/** First visit: a name, a colour, then straight onto the road. */
 export function welcome(app: App) {
   const el = h('section.panel.welcome'), s = app.settings;
   const draw = () => el.replaceChildren(h('div.logo', {}, h('b', {}, 'Apex'), h('b', {}, 'Horizon')), h('p.lead', {}, 'Win races, hit the jumps, collect stars, unlock faster cars.'), nameField(app), h('label', {}, 'Pick your colour'), paintRow(app, draw),
-    h('label', {}, 'Driving'), segmented([['full', 'Easy'], ['brake', 'Normal'], ['off', 'Pro']], s.assist, (v) => { s.assist = v; app.save(); }),
     h('button.primary', { onclick: () => void app.continueCareer() }, 'Start first race'), h('div.actions', {}, h('button.ghost', { onclick: () => { s.onboarded = true; app.save(); app.go('online'); } }, 'Play with friends'), h('button.ghost', { onclick: () => { s.onboarded = true; app.save(); app.go('menu'); } }, 'Skip to menu')));
   draw(); return el;
 }
-// A grid of compact tiles, not a list of rows: name and stats sit on one line each, so a long
-// subtitle can no longer force a card to wrap and grow taller than its neighbours. The subtitle
-// still exists - it is the tile's title tooltip - just not fighting for space on the card itself.
+// Two columns of compact rows: the circuit's outline, its name, and one line of figures, so that every track fits on
+// screen at once. The subtitle is the row's tooltip.
 function trackPicker(app: App, value: string, set?: (id: string) => void) {
   return h('div.tracks', {}, Object.values(TRACKS).map((t) => {
     const best = app.settings.best[t.id];
     return h(t.id === value ? 'button.track.on' : 'button.track', { disabled: !set, title: t.subtitle, onclick: (e: Event) => { for (const b of (e.currentTarget as HTMLElement).parentElement!.children) b.classList.toggle('on', b === e.currentTarget); set?.(t.id); } },
-      trackMap(t.id), h('b', {}, t.name), h('span', {}, `${(getTrack(t.id).length / 1000).toFixed(1)} km · ${t.laps} laps`), best ? h('span.best', {}, `Best ${clock(best)}`) : null);
+      trackMap(t.id), h('b', {}, t.name), h('span', {}, `${(getTrack(t.id).length / 1000).toFixed(1)} km · ${best ? `Best ${clock(best)}` : `${t.laps} laps`}`));
   }));
 }
 
@@ -261,13 +271,12 @@ export function settings(app: App, close: () => void) {
   const draw = () => {
     const body: HTMLElement[] = tab === 'Graphics' ? [
       h('div.row', {}, 'Quality', segmented([['auto', 'Auto'], ['lite', 'Lite'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra']], s.quality, (v) => { s.quality = v; app.save(); app.applyQuality(); })), h('p.hint', {}, `Running ${app.engine.quality.name} on ${app.engine.backend}. Shadows and scenery density update when the next track loads.`),
-      h('div.row', {}, 'Frame rate', segmented([[30, '30'], [60, '60'], [120, '120'], [0, 'Max']], s.fpsCap, (v) => { s.fpsCap = v; app.save(); })), h('p.hint', {}, 'A cap keeps frame pacing even and laptops cool. Max follows your display.'),
-      h('div.row', {}, 'Speed blur', segmented([[1, 'On'], [0, 'Off']], +s.speedBlur, (v) => { s.speedBlur = !!v; app.save(); })), num('shake', 'Camera shake', 0, 1), h('div.row', {}, 'Speed units', segmented([['kmh', 'km/h'], ['mph', 'mph']], s.units, (v) => { s.units = v; app.save(); }))]
+      h('div.row', {}, 'Frame rate', segmented([[0, 'Max'], [120, '120'], [60, '60'], [30, '30']], s.fpsCap, (v) => { s.fpsCap = v; app.save(); })), h('p.hint', {}, 'Max runs as fast as your display allows. Graphics stay the same in menus and races.'),
+      h('div.row', {}, 'Nitro blur', segmented([[1, 'On'], [0, 'Off']], +s.speedBlur, (v) => { s.speedBlur = !!v; app.save(); })), num('shake', 'Camera shake', 0, 1), h('div.row', {}, 'Speed units', segmented([['kmh', 'km/h'], ['mph', 'mph']], s.units, (v) => { s.units = v; app.save(); }))]
       : tab === 'Sound' ? [num('master', 'Master', 0, 1), num('engine', 'Engines', 0, 1), num('effects', 'Effects', 0, 1)]
-      : tab === 'Controls' ? [h('div.row', {}, 'Driving', segmented([['full', 'Easy'], ['brake', 'Normal'], ['off', 'Pro']], s.assist, (v) => { s.assist = v; app.save(); })),
-        ...gearbox(app), h('p.hint', {}, 'Launch: press the throttle just before GO.'), ...(Object.keys(ACTIONS) as Action[]).map((a) => h('div.row', {}, ACTIONS[a], h('button.key', { onclick: (e: Event) => bind(e.currentTarget as HTMLElement, a) }, s.keys[a].map(keyName).join('  or  ')))),
+      : tab === 'Controls' ? [...gearbox(app), h('p.hint', {}, 'Launch: press the throttle just before GO.'), ...(Object.keys(ACTIONS) as Action[]).map((a) => h('div.row', {}, ACTIONS[a], h('button.key', { onclick: (e: Event) => bind(e.currentTarget as HTMLElement, a) }, s.keys[a].map(keyName).join('  or  ')))),
         num('keySensitivity', 'Keyboard steering', 0.5, 1), num('padSensitivity', 'Gamepad steering', 0.5, 1.5), num('deadZone', 'Stick dead zone', 0, 0.4), num('padCurve', 'Stick response curve', 1, 2.6), num('rumble', 'Vibration', 0, 1), h('p.hint', {}, `${app.input.padName ? `Connected: ${app.input.padName}. ` : ''}Gamepad: triggers drive, A drifts, B nitro, bumpers shift gears in manual, Y camera, Back recovers.`), h('button.ghost', { onclick: () => { s.keys = structuredClone(DEFAULT_KEYS); app.save(); draw(); } }, 'Reset keys')]
-      : [...CARS.filter((c) => c.credit).map((c) => h('p', {}, c.credit!)), h('p', {}, 'Car based on “Car Concept” by Eric Chadwick, Darmstadt Graphics Group, and Unity Fan. CC BY 4.0, via Khronos glTF Sample Assets. Modified: logos removed, parts merged, levels of detail and aero parts added.'), h('p', {}, '“BMW M4 Competition M Package” by SRT Performance, CC BY 4.0. “(FREE) Porsche 911 Carrera 4S” by Karol Miklas (Lionsharp Studios), CC BY-SA 4.0; our modified version is shared under the same licence. “FREE 1975 Porsche 911 (930) Turbo” by Karol Miklas (Lionsharp Studios), CC BY 4.0. “Nissan GTR R35” by Ciasny, CC BY 4.0. “BMW E36 M3” by Martin Trafas (Bexxie), “Custom Uras S14” by DRIVER-FIRE, “Toyota Mark II (JZX100) Drift” by Mona x Supercars “Aston Martin F1 AMR23 2023” by Redgrund and “Lightning McQueen” by DinseyPixarCarsModels, all CC BY 4.0. “Harlow’s Chevrolet Corvette Stingray NFS Unbound” by Ddiaz Design, CC BY-NC-SA 4.0. All via Sketchfab. Modified: repainted, parts removed and merged, levels of detail added. BMW, Porsche, Nissan, Toyota, Aston Martin and Chevrolet names and designs, and Lightning McQueen (Disney/Pixar), belong to their owners, who are not affiliated with this game.'), h('p', {}, 'Skies, ground textures, plants and rocks from Poly Haven, CC0.'), h('p', {}, 'Built with three.js, Rapier and Colyseus. Typeface: Saira, SIL Open Font License.')];
+      : [...CARS.filter((c) => c.credit).map((c) => h('p', {}, c.credit!)), h('p', {}, 'Monza Parco GP track layout traced from OpenStreetMap data, © OpenStreetMap contributors, Open Database Licence (openstreetmap.org/copyright).'), h('p', {}, 'Car based on “Car Concept” by Eric Chadwick, Darmstadt Graphics Group, and Unity Fan. CC BY 4.0, via Khronos glTF Sample Assets. Modified: logos removed, parts merged, levels of detail and aero parts added.'), h('p', {}, '“BMW M4 Competition M Package” by SRT Performance, CC BY 4.0. “(FREE) Porsche 911 Carrera 4S” by Karol Miklas (Lionsharp Studios), CC BY-SA 4.0; our modified version is shared under the same licence. “FREE 1975 Porsche 911 (930) Turbo” by Karol Miklas (Lionsharp Studios), CC BY 4.0. “Nissan GTR R35” by Ciasny, CC BY 4.0. “BMW E36 M3” by Martin Trafas (Bexxie), “Custom Uras S14” by DRIVER-FIRE, “Toyota Mark II (JZX100) Drift” by Mona x Supercars “Aston Martin F1 AMR23 2023” by Redgrund and “Lightning McQueen” by DinseyPixarCarsModels, all CC BY 4.0. “Harlow’s Chevrolet Corvette Stingray NFS Unbound” by Ddiaz Design, CC BY-NC-SA 4.0. All via Sketchfab. Modified: repainted, parts removed and merged, levels of detail added. BMW, Porsche, Nissan, Toyota, Aston Martin and Chevrolet names and designs, and Lightning McQueen (Disney/Pixar), belong to their owners, who are not affiliated with this game.'), h('p', {}, 'Skies, ground textures, plants and rocks from Poly Haven, CC0.'), h('p', {}, 'Built with three.js, Rapier and Colyseus. Typeface: Saira, SIL Open Font License.')];
     el.replaceChildren(back(app, close), head('Settings'), h('div.tabs', { role: 'tablist' }, ['Graphics', 'Sound', 'Controls', 'Credits'].map((t) => h(t === tab ? 'button.on' : 'button', { role: 'tab', ariaSelected: String(t === tab), onclick: () => { tab = t; draw(); } }, t))), h('div.body', {}, body));
   };
   const bind = (b: HTMLElement, a: Action) => {

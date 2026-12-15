@@ -6,6 +6,7 @@ import type { RaceView } from '../game/race-view';
 import type { Settings } from '../game/settings';
 import type { Style } from '../game/style';
 import { clock, h, outline, svg } from './dom';
+import { NameTags } from './tags';
 
 const REV = 28;
 /** What the race is about: the intro card, a live line under it, and for a drift battle the order and score column of the board. */
@@ -24,7 +25,7 @@ export class Hud {
   private pos = h('b'); private of = h('span'); private lap = h('b'); private lapOf = h('span'); private time = h('div.time'); private best = h('div.sub'); private speed = h('b'); private gear = h('i'); private revs = h('div.revs', {}, Array.from({ length: REV }, () => h('i')));
   private nitro = h('i'); private nitroBox = h('div.nitro', {}, this.nitro); private gates = h('i'); private count = h('div.count'); private msg = h('div.msg'); private net = h('div.net'); private board = h('ol.board'); private drift = h('div.drift');
   private goal: Goal; private brief = h('div.brief'); private pops = h('div.pops'); private turn = h('div.turn'); private goalEl = h('div.goal'); private score = h('b', {}, '0');
-  private cuts: Element[] = [];
+  private cuts: Element[] = []; private tags: NameTags;
   private lastCount = 99; private lapNo = 0; private lapStart = 0; private lapBest = 0; private wrong = 0; private flash = 0; private boardAt = 0;
 
   constructor(private view: RaceView, private settings: Settings, private style: Style, goal: Goal, onPause: () => void) {
@@ -45,7 +46,8 @@ export class Hud {
     }
     this.goal = goal; this.brief.append(h('b', {}, goal.title), h('span', {}, goal.text), h('small', {}, `${t.def.name}, ${(t.length * sim0.laps / 1000).toFixed(1)} km`));
     this.rows = session.racers.map(() => { const li = h('li', {}, h('b'), h('span'), h('em')); this.board.append(li); return li; });
-    this.el = h('div.hud', {}, h('div.tl', {}, h('div.place', {}, this.pos, this.of), this.board), h('div.tr', {}, h('div.lap', {}, h('label', {}, 'Lap'), this.lap, this.lapOf), h('div.gates', {}, this.gates), this.time, this.best, this.net),
+    this.tags = new NameTags(view);
+    this.el = h('div.hud', {}, this.tags.el, h('div.tl', {}, h('div.place', {}, this.pos, this.of), this.board), h('div.tr', {}, h('div.lap', {}, h('label', {}, 'Lap'), this.lap, this.lapOf), h('div.gates', {}, this.gates), this.time, this.best, this.net),
       h('div.bl', {}, s as unknown as HTMLElement), h('div.br', {}, h('div.dial', {}, this.gear, this.speed, h('span', {}, settings.units === 'kmh' ? 'km/h' : 'mph')), this.revs, h('div.nrow', {}, h('label', {}, 'Nitro'), this.nitroBox)),
       this.count, this.drift, this.msg, this.brief, this.pops, this.turn, this.goalEl, h('div.score', {}, this.score, h('span', {}, 'style')), h('button.pause', { onclick: onPause, ariaLabel: 'Pause', tabIndex: -1 }, h('i'), h('i')));
   }
@@ -54,6 +56,7 @@ export class Hud {
   private set(n: Node, v: string) { if (this.cache.get(n) !== v) { this.cache.set(n, v); n.textContent = v; } }
 
   update(dt: number, ping: number, connected: boolean) {
+    this.tags.update();
     const { session } = this.view, { sim } = session, me = this.view.local.car, st = me.state, pr = me.progress, race = (sim.tick - sim.startTick) * DT;
     const rank = this.goal.order?.() ?? sim.ranking(), place = rank.indexOf(me) + 1;
     this.set(this.pos, String(place)); this.set(this.of, `/${rank.length}`); this.set(this.lap, String(Math.min(sim.laps, Math.max(1, pr.lap)))); this.set(this.lapOf, `/${sim.laps}`);
@@ -75,7 +78,7 @@ export class Hud {
       this.rows.forEach((li, i) => {
         const c = rank[i]; li.hidden = !c; if (!c) return; const r = session.racers.find((x) => x.id === c.id)!;
         this.set(li.children[0], String(i + 1)); this.set(li.children[1], r.name); li.classList.toggle('me', c === me);
-        const gap = (sim.distance(c) - mine) / Math.max(25, Math.abs(me.tel.speed)); this.set(li.children[2], this.goal.label ? this.goal.label(c) : c === me ? '' : c.progress.finish ? 'FIN' : `${gap > 0 ? '−' : '+'}${Math.abs(gap).toFixed(1)}`);
+        const gap = (sim.distance(c) - mine) / Math.max(25, Math.abs(me.tel.speed)); this.set(li.children[2], this.goal.label ? this.goal.label(c) : c === me ? '' : c.progress.finish ? 'FIN' : `${gap > 0 ? '-' : '+'}${Math.abs(gap).toFixed(1)}`);
       });
     }
     // Countdown follows the race clock, which is the server's clock when online.
@@ -92,7 +95,7 @@ export class Hud {
     this.set(this.score, (this.style.total + live).toLocaleString('en')); this.set(this.goalEl, race > 0 ? this.goal.live?.() ?? '' : ''); this.brief.classList.toggle('off', race > -3.1);
     // Corner warning, early enough to brake.
     let bend = 0; const speed = Math.abs(me.tel.speed), t = sim.track; for (let d = 25; d < 35 + speed * 2.2; d += 6) { const c = t.curvature[(i + Math.round(d / t.step)) % t.count]; if (Math.abs(c) > Math.abs(bend)) bend = c; }
-    const sharp = Math.abs(bend) * speed * speed > 21 && Math.abs(bend) > 0.009 && race > 0 && !pr.finish; this.turn.className = `turn${sharp ? ' on' : ''}${Math.abs(bend) > 0.017 ? ' tight' : ''}`; if (sharp) this.set(this.turn, bend > 0 ? '❮❮❮' : '❯❯❯');
+    const sharp = Math.abs(bend) * speed * speed > 21 && Math.abs(bend) > 0.009 && race > 0 && !pr.finish; this.turn.className = `turn${sharp ? ' on' : ''}${this.turn.classList.contains('left') ? ' left' : ''}${Math.abs(bend) > 0.017 ? ' tight' : ''}`; if (sharp) this.turn.classList.toggle('left', bend > 0);
     this.set(this.net, session.online ? `${Math.round(ping)} ms` : '');
   }
   pop(text: string, pts: number, kind: string) { const e = h('div.' + kind, {}, text, pts ? h('b', {}, `+${pts}`) : null); this.pops.append(e); while (this.pops.children.length > 3) this.pops.firstChild!.remove(); setTimeout(() => e.remove(), 1700); }

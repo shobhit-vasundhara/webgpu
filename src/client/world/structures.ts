@@ -1,12 +1,13 @@
 import * as THREE from 'three/webgpu';
-import { attribute, texture, vec2, vec3, float, mix, smoothstep, fract, abs, positionWorld, normalMap, step } from 'three/tsl';
+import { attribute, texture, vec2, vec3, float, mix, smoothstep, fract, abs, positionWorld, normalMap, step, uniform } from 'three/tsl';
 import { grain } from '../render/noise';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import type { Track } from '../../shared/track';
+import { newSurface, type Track } from '../../shared/track';
 import type { PbrSet } from '../render/assets';
 import type { Heightfield } from './heightfield';
 import { chunks, ranges, sweep, type ProfilePoint } from './sweep';
 import { tunnelLight, withSky } from './road';
+import { circuitBarrier } from './circuit';
 
 type Kind = 'rail' | 'jersey' | 'parapet' | 'none';
 
@@ -28,6 +29,7 @@ export function buildStructures(track: Track, sky: Float32Array, hf: Heightfield
     if (k === 'bridge') return 'parapet';
     if (k === 'tunnel') return 'none';
     if (track.def.theme === 'city') return 'jersey';
+    if (track.def.theme === 'circuit') { const c = circuitBarrier(track, i, side); return c === 'tyres' ? 'none' : c === 'pit' ? 'jersey' : 'rail'; } // Armco, tyre walls and fences: circuit.ts
     return side > 0 && Math.floor(i / 90) % 3 !== 1 ? 'jersey' : 'rail';
   };
   const posts: THREE.Matrix4[] = [];
@@ -58,7 +60,7 @@ export function buildStructures(track: Track, sky: Float32Array, hf: Heightfield
     const open = (i: number) => {
       const lat = side * p.wall[i], x = p.px[i] + p.lx[i] * lat, z = p.pz[i] + p.lz[i] * lat;
       const j = (hint = track.locate(x, z, hint)), off = Math.abs((x - track.px[j]) * track.lx[j] + (z - track.pz[j]) * track.lz[j]);
-      return off > track.wall[j] + 1.5;
+      return off > track.wall[j] + 0.2; // runs right up to the road's own barrier: an open slot there looked like a way through
     };
     const keep = Array.from({ length: p.count }, (_, i) => open(i));
     for (let i = 0; i < p.count - 1; ) {
@@ -83,6 +85,23 @@ export function buildStructures(track: Track, sky: Float32Array, hf: Heightfield
     }
   }
   for (const f of fence) add(f, city ? conc : steel);
+  // Crash drums where the two roads part, so the tip of the fence can be seen coming.
+  const drums: THREE.Matrix4[] = [], spot = newSurface();
+  for (const p of track.paths) for (const [from, dir] of [[p.sFrom, 1], [p.sFrom + p.span, -1]] as const) {
+    const mid = Math.round((from + dir * 24) / track.step), side = [1, -1].find((s) => [...Array(13).keys()].some((k) => gap(mid + k - 6, s)));
+    if (!side) continue;
+    let k = mid; while (gap(k, side) || !gap(k - dir, side)) { k += dir; if (Math.abs(k - mid) > 40) break; }
+    for (let e = 0, put = 0; e < 14 && put < 3; e++) {
+      const i = (((k + dir * e) % n) + n) % n, lat = side * (track.wall[i] + 0.62), x = track.px[i] + track.lx[i] * lat, z = track.pz[i] + track.lz[i] * lat;
+      if (!p.project(x, z, spot) || Math.abs(spot.lateral) < spot.wall + 0.55) continue;
+      drums.push(new THREE.Matrix4().setPosition(x, hf.at(x, z) + 0.55, z)); put++;
+    }
+  }
+  if (drums.length) {
+    const band = new THREE.MeshStandardNodeMaterial({ roughness: 0.55 }), y: any = (attribute('uv', 'vec2') as any).y;
+    band.colorNode = mix(vec3(0.9, 0.5, 0.02), vec3(0.85), step(0.5, fract(y.mul(2.5)))); band.emissiveNode = band.colorNode.mul(night ? 0.35 : 0.06);
+    g.add(instances(new THREE.CylinderGeometry(0.42, 0.46, 1.15, 14), band, drums));
+  }
 
   const postGeo = new THREE.BoxGeometry(0.09, 1.05, 0.13);
   postGeo.setAttribute('sky', new THREE.BufferAttribute(new Float32Array(postGeo.getAttribute('position').count).fill(1), 1));
@@ -124,10 +143,10 @@ export function buildStructures(track: Track, sky: Float32Array, hf: Heightfield
   const lamp = new THREE.MeshBasicNodeMaterial({ color: new THREE.Color(1, 0.74, 0.42).multiplyScalar(9) });
   const lamps: THREE.Matrix4[] = [];
   for (const r of ranges(track, (i) => kind(i) === 'tunnel')) {
-    // A real tunnel bore clears a lane car by metres on every side, not centimetres: hugging the road
-    // width read as a tight squeeze. Extra margin plus a taller arch gives the bore actual headroom.
+    // The lining stands exactly where the car is stopped. Set further out it left an invisible wall in front of
+    // it and an open slot beside the road, through which the sea and sky showed.
     const ring = (i: number, grow = 0): ProfilePoint[] => {
-      const w = track.wall[i] + 2.2 + grow, p: ProfilePoint[] = [[-w, -0.4, 0], [-w, 2.6, 3]];
+      const w = track.wall[i] + 0.12 + grow, p: ProfilePoint[] = [[-w, -0.4, 0], [-w, 2.6, 3]];
       for (let a = 0; a <= 10; a++) { const t = Math.PI * (1 - a / 10); p.push([Math.cos(t) * w, 2.6 + Math.sin(t) * (6.4 + grow), 3 + a * 1.9]); }
       p.push([w, 2.6, 25], [w, -0.4, 28]);
       return p;
@@ -141,7 +160,11 @@ export function buildStructures(track: Track, sky: Float32Array, hf: Heightfield
       shape.holes.push(new THREE.Path(inner.map(([x, y]) => new THREE.Vector2(x, y))));
       const face = boxUv(new THREE.ExtrudeGeometry(shape, { depth: 1.6, bevelEnabled: true, bevelSize: 0.15, bevelThickness: 0.15, bevelSegments: 2 }));
       face.translate(0, 0, dir > 0 ? -0.6 : -1.0).rotateY(Math.atan2(track.tx[i], track.tz[i])).translate(track.px[i], track.py[i], track.pz[i]);
-      add(face, conc);
+      // No shadow casting: the sun grazes this wall, and it shaded itself in one shadow cascade but not the next.
+      add(face, conc, false);
+      // Concrete cover behind the face, bridging the strip where the hillside is cut away to keep the mouth clear.
+      const cover = (k: number): ProfilePoint[] => { const w = track.wall[k] + 8; return [[w, -3, 0], [w, 11.4, 14], [-w, 11.4, 40], [-w, -3, 54]]; };
+      add(withSky(sweep(track, dir < 0 ? end : end - 8, dir < 0 ? end + 8 : end, cover), track, new Float32Array(n).fill(track.def.theme === 'city' ? 0.5 : 1)), conc, false);
     }
     for (let s = Math.ceil((r[0] * track.step) / 18) * 18 + 9; s < r[1] * track.step; s += 18) for (const lat of [-2.6, 2.6]) {
       const { pos, rot } = track.pose(s, lat, 7.25);
@@ -150,9 +173,10 @@ export function buildStructures(track: Track, sky: Float32Array, hf: Heightfield
   }
   if (lamps.length) g.add(instances(new THREE.BoxGeometry(0.4, 0.12, 2.6), lamp, lamps, false));
 
-  if (track.def.theme !== 'city') g.add(chevrons(track));
-  g.add(streetLamps(track, night));
-  g.add(gantry(track));
+  // A grand prix circuit has marker boards instead of road chevrons, and races by day without street lamps.
+  if (track.def.theme !== 'city' && track.def.theme !== 'circuit') g.add(chevrons(track));
+  if (track.def.theme !== 'circuit') g.add(streetLamps(track, night));
+  const start = gantry(track); g.add(start); g.userData.lights = start.userData.lights;
   return g;
 }
 
@@ -268,6 +292,18 @@ function gantry(track: Track) {
     const b = new THREE.Mesh(new THREE.PlaneGeometry(w * 2 - 0.6, 1.5), bm); b.position.set(0, H + 0.8, s * 0.6); if (s < 0) b.rotation.y = Math.PI; b.castShadow = s > 0; g.add(b);
   }
   g.add(frame);
+  if (track.def.theme === 'circuit') {
+    // Five pods of red lamps under the banner, facing the grid: one more lights each second of the countdown and all
+    // of them go out for the start.
+    const lit = uniform(0), housing = new THREE.MeshStandardNodeMaterial({ color: 0x0c0d0f, roughness: 0.5, metalness: 0.4 });
+    for (let k = 0; k < 5; k++) {
+      const lamp = new THREE.MeshStandardNodeMaterial({ color: 0x1a0202, roughness: 0.25 });
+      lamp.emissiveNode = vec3(1, 0.04, 0.02).mul(step(k + 0.5, lit).mul(9).add(0.02));
+      const x = (2 - k) * 0.9, pod = new THREE.Mesh(new THREE.BoxGeometry(0.62, 1.45, 0.3), housing); pod.position.set(x, H - 0.85, -0.65); g.add(pod);
+      for (const y of [-0.35, 0.35]) { const l = new THREE.Mesh(new THREE.CircleGeometry(0.2, 20).rotateY(Math.PI), lamp); l.position.set(x, H - 0.85 + y, -0.81); g.add(l); }
+    }
+    g.userData.lights = lit;
+  }
   const { pos, rot } = track.pose(0); g.position.set(pos.x, pos.y, pos.z); g.quaternion.set(rot.x, rot.y, rot.z, rot.w);
   return g;
 }

@@ -7,6 +7,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { BODY, getCar, PAINTS, type CarSpec } from '../../shared/cars';
 import type { Assets } from '../render/assets';
+import { farMaterial, flatten, plain } from './far';
 
 /** A one-off loader for player-supplied files: never touches the Assets URL cache. */
 const customLoader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
@@ -116,10 +117,14 @@ export class CarModel {
   private shadow: THREE.Mesh;
   private materials = new Map<string, THREE.Material>();
 
-  static async create(assets: Assets, carId: string, paint: string) {
+  /** `showroom`: the detailed body on every tier, for the menu, the garage and the player's own car in a race, so it looks
+   *  the same everywhere. One such car costs little. */
+  static async create(assets: Assets, carId: string, paint: string, showroom = false) {
     const { model } = getCar(carId), dir = model === 'concept' ? '' : `${model}/`;
-    const lods = await Promise.all((detail.lite ? [1, 2] : [0, 1, 2]).map((i) => assets.model(`/assets/car/${dir}lod${i}.glb`)));
-    return new CarModel(lods.map((l) => l.scene), getCar(carId), paint);
+    const lods = await Promise.all((showroom ? [0, 2] : detail.lite ? [1, 2] : [0, 1, 2]).map((i) => assets.model(`/assets/car/${dir}lod${i}.glb`)));
+    const scenes = lods.map((l) => l.scene);
+    // The simplest body still casts the shadow: the detailed one in every shadow pass cost a third of the frame rate.
+    return showroom ? new CarModel([scenes[0]], getCar(carId), paint, scenes[1]) : new CarModel(scenes, getCar(carId), paint);
   }
 
   /** A player's own .glb, kept to a single level of detail. Wheel spin/steer only works if meshes follow the game's WheelFrontL/R, WheelRearL/R naming; paint swatches only tint a material named "Paint 1". Neither is required to drive. */
@@ -135,30 +140,50 @@ export class CarModel {
     }
   }
 
-  private constructor(sources: THREE.Group[], spec: CarSpec, paint: string) {
+  private constructor(sources: THREE.Group[], spec: CarSpec, paint: string, caster = sources.at(-1)!) {
     for (let i = 0; i < 4; i++) { const h = new THREE.Group(); this.hubs.push(h); this.root.add(h); }
     const wheelLods = this.hubs.map((h) => { const l = new THREE.LOD(); h.add(l); return l; });
-    sources.forEach((src, level) => {
-      const dist = (detail.lite ? [0, 14] : [0, 16, 60])[level], body = new THREE.Group(), clone = src.clone(true);
-      const parts = [...clone.children];
+    // The nearest level keeps every material; the rest are one mesh per moving part (far.ts), and the farthest is a
+    // single mesh with its wheels standing still. The lightest tier uses the one-mesh form up close too.
+    const last = sources.length - 1, flat = sources.length > 1 && sources.every((s, i) => (i === 0 && !detail.lite) || plain(s));
+    const plan: { src: THREE.Group; dist: number; form: 'full' | 'parts' | 'whole' }[] = !flat ? sources.map((src, i) => ({ src, dist: (detail.lite ? [0, 14] : [0, 16, 60])[i] ?? 60, form: 'full' }))
+      : detail.lite ? [{ src: sources[0], dist: 0, form: 'parts' }, { src: sources[last], dist: 14, form: 'parts' }, { src: sources[last], dist: 45, form: 'whole' }]
+        : [{ src: sources[0], dist: 0, form: 'full' }, { src: sources[1], dist: detail.carRange, form: 'parts' }, { src: sources[last], dist: 60, form: 'whole' }];
+    const far = flat ? farMaterial(this.paintColor, this.brake, this.head, this.sky, (c) => this.lampGlow(c.mul(1.2), 0.3)) : undefined;
+    if (far) this.materials.set('far', far);
+    plan.forEach(({ src, dist, form }, level) => {
+      const body = new THREE.Group();
+      const mesh = (g: THREE.BufferGeometry) => { const m = new THREE.Mesh(g, far!); m.receiveShadow = true; return m; };
+      if (form === 'whole') { body.add(mesh(flatten(src, 'whole', src.children))); this.lod.addLevel(body, dist, 0.1); wheelLods.forEach((l) => l.addLevel(new THREE.Group(), dist, 0.1)); return; }
+      const parts = form === 'full' ? [...src.clone(true).children] : src.children;
+      const bodies: THREE.Object3D[] = [];
       for (const part of parts) {
-        this.dress(part);
         const w = WHEELS.findIndex((n) => part.name.startsWith(n));
-        if (w < 0) { body.attach(part); continue; }
-        this.wheels[w].copy(part.position); part.position.set(0, 0, 0);
+        if (form === 'full') this.dress(part);
+        if (w < 0) { if (form === 'full') body.attach(part); else bodies.push(part); continue; }
+        this.wheels[w].copy(part.position);
         let lv = wheelLods[w].levels[level]?.object;
         if (!lv) { lv = new THREE.Group(); wheelLods[w].addLevel(lv, dist, 0.1); }
-        lv.attach(part);
-        if (part.name.includes('_spin')) this.spins[w].push(part);
+        let shown = part;
+        if (form === 'full') { part.position.set(0, 0, 0); lv.attach(part); } else { shown = mesh(flatten(src, part.name, [part], part)); lv.add(shown); }
+        if (part.name.includes('_spin')) this.spins[w].push(shown);
       }
+      if (bodies.length) body.add(mesh(flatten(src, 'body', bodies)));
       this.lod.addLevel(body, dist, 0.1);
     });
     this.chassis.add(this.lod, kit(spec, this.carbon()));
-    this.root.add(this.chassis, shadowProxy(sources.at(-1)!, spec.model));
+    this.root.add(this.chassis, shadowProxy(caster, spec.model));
     const e = EXHAUST[spec.model] ?? spec.exhaust ?? [0.45, 0.3, -spec.hull.rear + 0.1]; this.flames.add(...[-1, 1].filter((x) => !e[3] || x === e[3]).map((x) => { const f = this.flameMesh(); f.position.set(x * e[0], e[1], e[2]); return f; }));
     this.chassis.add(this.flames);
     this.shadow = this.groundShadow(); this.shadow.scale.set(spec.hull.halfWidth / 1.12, 1, (spec.hull.front + spec.hull.rear) / 4.34); this.shadow.position.z = (spec.hull.front - spec.hull.rear) / 2; this.root.add(this.shadow);
     this.setPaint(paint);
+  }
+
+  /** The car being looked at, the player's own or the one in the garage, keeps its full detail at any camera distance
+   *  in use. The early switch to the simple model is meant for rivals only. */
+  hero() {
+    this.root.traverse((o) => { const l = o as THREE.LOD; if (l.isLOD) l.levels.forEach((v, i) => { if (i) v.distance = Math.max(v.distance, i * 60); }); });
+    return this;
   }
 
   setPaint(id: string) { this.paintColor.value.setHex((PAINTS.find((p) => p.id === id) ?? PAINTS[0]).color); }

@@ -7,7 +7,7 @@ import type { Track } from './track';
 export class RacingLine {
   readonly offset: Float64Array;
   readonly speed: Float64Array;
-  constructor(readonly track: Track, grip = 25) {
+  constructor(readonly track: Track, grip = 31) {
     const n = track.count, off = (this.offset = new Float64Array(n));
     const lim = track.def.halfWidth - 1.7;
     const x = (i: number) => track.px[i] + track.lx[i] * off[i], z = (i: number) => track.pz[i] + track.lz[i] * off[i];

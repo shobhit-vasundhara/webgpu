@@ -1,5 +1,5 @@
 import { AiDriver, RacingLine } from '../../shared/ai';
-import { CARS, PAINTS, STOCK, type Upgrades } from '../../shared/cars';
+import { CARS, PAINTS, STOCK, getCar, type Upgrades } from '../../shared/cars';
 import { COUNTDOWN_TICKS, DT } from '../../shared/constants';
 import { NEUTRAL, type DriverInput } from '../../shared/input';
 import { RaceSim, type SimCar } from '../../shared/sim';
@@ -40,8 +40,9 @@ export class LocalSession implements Session {
     const mine = add({ id: 0, ...me, human: true }, rivals);
     this.autopilot = new AiDriver(mine, line, 1);
     const paints = PAINTS.filter((p) => p.id !== me.paint);
+    // An F1 car races F1 cars on a grand prix circuit.
     for (let i = 0; i < rivals; i++) {
-      const car = add({ id: i + 1, name: NAMES[i], car: CARS[i % CARS.length].id, paint: paints[i % paints.length].id, human: false }, i);
+      const car = add({ id: i + 1, name: NAMES[i], car: this.sim.track.def.theme === 'circuit' && getCar(me.car).id === 'amr23' ? 'amr23' : CARS[i % CARS.length].id, paint: paints[i % paints.length].id, human: false }, i);
       this.ai.push(new AiDriver(car, line, difficulty - i * 0.09, ((i % 3) - 1) * 0.9));
     }
   }

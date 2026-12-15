@@ -2,7 +2,7 @@ import { CHECKPOINTS } from './constants';
 import { buildItems, RAMP, type Item } from './items';
 import { clamp, lerp, lookRotation, normalize, vec, cross, type Quat, type Vec3 } from './math';
 
-export type TrackTheme = 'coast' | 'city' | 'mountain';
+export type TrackTheme = 'coast' | 'city' | 'mountain' | 'circuit';
 /** A stretch of road, in fractions of a lap, with special construction or width. */
 export interface Section { from: number; to: number; kind: 'bridge' | 'tunnel' | 'inland' | 'narrow' }
 /** Lighting and sky mood a track can override on top of its theme's defaults, so two tracks sharing a
@@ -32,6 +32,10 @@ export interface TrackDef {
   look?: TrackLook;
   /** Most jump ramps the item builder may place; default 5. A circuit sets 0. */
   ramps?: number;
+  /** False for a real racing circuit: no boost pads, canisters or ramps on the road. */
+  items?: boolean;
+  /** Pit lane beside the main straight, as lap fractions, on the left (1) or right (-1). Scenery only. */
+  pit?: { from: number; to: number; side: 1 | -1 };
   /** Hidden side roads that rejoin the lap further on. The AI never takes them. */
   shortcuts?: ShortcutDef[];
 }
@@ -61,6 +65,8 @@ export interface Surface {
 export const newSurface = (): Surface => ({ height: 0, nx: 0, ny: 1, nz: 0, lateral: 0, index: 0, t: 0, grip: 1, rough: 0, road: -1, wall: 0, ax: 1, az: 0, s: 0 });
 
 const STEP = 3;
+/** Metres past the track edge that stay paved on a circuit: the kerb and the painted strip behind it. */
+export const PAVED_STRIP = 2.2;
 
 /** Road geometry sampled at a constant spacing. The drivable corridor is a continuous analytic surface:
  *  wheels never see polygon seams, and a rollback can replay many ticks cheaply. */
@@ -74,6 +80,9 @@ export class Track {
   readonly lx: Float64Array; readonly lz: Float64Array;
   readonly bank: Float64Array; // height gain per metre toward the left
   readonly curvature: Float64Array; // + turns left
+  /** What lies between the paved strip behind the kerb and the barrier, per side: 0 the usual shoulder, 1 mown grass,
+   *  2 a gravel trap. Only grand prix circuits use 1 and 2. */
+  readonly vergeL: Uint8Array; readonly vergeR: Uint8Array;
   readonly wall: Float64Array; // barrier distance from centre, both sides
 
   readonly items: Item[];
@@ -120,11 +129,16 @@ export class Track {
       this.curvature[i] = Math.atan2(Math.sin(hb - ha), Math.cos(hb - ha)) / (4 * this.step);
     }
     smoothLoop(this.curvature, 12);
+    this.vergeL = new Uint8Array(n); this.vergeR = new Uint8Array(n);
+    if (def.theme === 'circuit') this.layVerges();
     for (let i = 0; i < n; i++) {
       // Outside of the bend is higher.
-      this.bank[i] = def.theme === 'city' ? 0 : -clamp(this.curvature[i] * 9, -0.1, 0.1);
+      this.bank[i] = def.theme === 'city' || def.theme === 'circuit' ? 0 : -clamp(this.curvature[i] * 9, -0.1, 0.1);
       const k = this.kindAt(i / n);
-      this.wall[i] = def.halfWidth + (k === 'bridge' || k === 'tunnel' || k === 'narrow' ? 0.9 : def.shoulder);
+      // Tunnels keep the open road's full width: a funnel at the mouth, in the dark, caught cars on its edge.
+      // Bends get extra run-off (bridges cannot: their deck is built to width), so running a little wide is not a crash.
+      const bend = clamp((Math.abs(this.curvature[i]) - 0.006) / 0.01, 0, 1) * (def.theme === 'city' ? 1.2 : 2.5);
+      this.wall[i] = def.halfWidth + (k === 'bridge' || k === 'narrow' ? 0.9 : def.shoulder + (k === 'tunnel' ? 0 : bend));
     }
     smoothLoop(this.bank, 60); smoothLoop(this.wall, 30);
     this.items = buildItems(this); this.ramps = this.items.filter((i) => i.kind === 'ramp'); this.rampAt = new Int8Array(n).fill(-1);
@@ -163,15 +177,16 @@ export class Track {
   }
 
   /** Ground under a point: the main road, or a shortcut when the point is outside the main road's barriers
-   *  and inside the shortcut's. Outside both, the nearer barrier decides, so it pushes the car back the right way. */
-  surface(x: number, z: number, hint: number, out: Surface): Surface {
+   *  and inside the shortcut's. Outside both, the nearer barrier decides, so it pushes the car back the right way;
+   *  `prefer` names the road that decides instead (-1 the main road), so one car is never pushed both ways at once. */
+  surface(x: number, z: number, hint: number, out: Surface, prefer?: number): Surface {
     this.mainSurface(x, z, hint, out);
     const over = Math.abs(out.lateral) - out.wall;
     if (over <= 0 || !this.paths.length) return out;
     for (const p of this.paths) {
       if (!p.covers(x, z) || !p.project(x, z, scratch)) continue;
       const pover = Math.abs(scratch.lateral) - scratch.wall;
-      if (pover < over) { Object.assign(out, scratch); return out; }
+      if (pover <= 0 || (prefer === undefined ? pover < over : prefer === p.id)) { Object.assign(out, scratch); return out; }
     }
     return out;
   }
@@ -209,9 +224,25 @@ export class Track {
       if (over < 0.9) out.rough = 0.25; // rumble strip
       // Concrete still grips better than loose gravel or grass, but cutting a corner always costs something:
       // without this, a paved shoulder made the track limits meaningless and corners free to straight-line.
-      else { out.grip *= this.def.shoulderSurface === 'concrete' ? 0.88 : 0.68; out.rough = 1; }
+      else {
+        const verge = over < PAVED_STRIP ? 0 : (lat > 0 ? this.vergeL : this.vergeR)[i];
+        out.grip *= verge ? (verge === 1 ? 0.76 : 0.7) : this.def.shoulderSurface === 'concrete' ? 0.88 : 0.68; out.rough = 1;
+      }
     }
     return out;
+  }
+
+  /** Grand prix verges: mown grass beside the track, gravel on the outside of the fast corners, sealed run-off around
+   *  the tight chicanes and along the pit straight. */
+  private layVerges() {
+    const n = this.count, at = (i: number) => ((i % n) + n) % n, m = (d: number) => Math.round(d / this.step), pit = this.def.pit;
+    this.vergeL.fill(1); this.vergeR.fill(1);
+    for (let i = 0; i < n; i++) {
+      const c = this.curvature[i], r = 1 / Math.max(1e-6, Math.abs(c));
+      if (r > 45 && r < 230) for (let k = -m(6); k <= m(54); k++) (c > 0 ? this.vergeR : this.vergeL)[at(i + k)] = 2;
+    }
+    for (let i = 0; i < n; i++) if (Math.abs(this.curvature[i]) > 1 / 45) for (let k = -m(66); k <= m(54); k++) this.vergeL[at(i + k)] = this.vergeR[at(i + k)] = 0;
+    if (pit) for (let i = 0; i < n; i++) { const f = i / n; if (pit.from <= pit.to ? f >= pit.from && f < pit.to : f >= pit.from || f < pit.to) this.vergeL[i] = this.vergeR[i] = 0; }
   }
 
   wallAt(i: number, t: number) { return lerp(this.wall[i], this.wall[(i + 1) % this.count], t); }
@@ -291,7 +322,10 @@ export class Path {
       const dx = this.px[b] - this.px[a], dy = this.py[b] - this.py[a], dz = this.pz[b] - this.pz[a];
       const l = Math.hypot(dx, dy, dz), h = Math.hypot(dx, dz);
       this.tx[i] = dx / l; this.ty[i] = dy / l; this.tz[i] = dz / l; this.lx[i] = dz / h; this.lz[i] = -dx / h;
-      this.wall[i] = def.halfWidth + 1.2;
+      // Funnel mouths: the fences stand well back where the branch meets the road, so a car can peel off at speed and the
+      // tip between the two roads sits further along, where they have already parted.
+      const end = Math.min(i, n - 1 - i) * this.step;
+      this.wall[i] = def.halfWidth + 1.2 + 2.6 * clamp((75 - end) / 35, 0, 1);
       const m = this.wall[i] + 2;
       this.x0 = Math.min(this.x0, this.px[i] - m); this.x1 = Math.max(this.x1, this.px[i] + m);
       this.z0 = Math.min(this.z0, this.pz[i] - m); this.z1 = Math.max(this.z1, this.pz[i] + m);

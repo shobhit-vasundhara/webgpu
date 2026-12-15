@@ -20,11 +20,12 @@ export class RaceView {
 
   static async create(engine: Engine, assets: Assets, session: Session, settings: Settings, cached?: World, customCar?: File | null) {
     const world = cached ?? (await buildWorld(session.sim.track, engine.renderer, assets, engine.quality));
-    const models = await Promise.all(session.racers.map((r) => (customCar && r.id === session.localId ? CarModel.createCustom(customCar, getCar(r.car), r.paint) : CarModel.create(assets, r.car, r.paint))));
+    const models = await Promise.all(session.racers.map((r) => (customCar && r.id === session.localId ? CarModel.createCustom(customCar, getCar(r.car), r.paint) : CarModel.create(assets, r.car, r.paint, r.id === session.localId))));
     const v = new RaceView(engine, world, session, settings);
     session.sim.cars.forEach((c) => {
       const i = session.racers.findIndex((r) => r.id === c.id);
       if (world.reflects) reflected(models[i].root);
+      if (c.id === session.localId) models[i].hero();
       world.scene.add(models[i].root); v.views.push(new CarView(c, models[i]));
     });
     session.onTick = () => { for (const x of v.views) x.capture(); };
@@ -44,10 +45,10 @@ export class RaceView {
     for (const v of this.views) { v.model.root.visible = v.car.active; if (v.car.active) v.update(dt, this.session.alpha, this.session.offset?.(v.car), this.world, this.fx, this.skids, v === me || v.pos.distanceToSquared(me.pos) < 120 ** 2); }
     if (this.lamp) { this.lamp.position.set(0, 0.35, 2.3).applyQuaternion(me.rot).add(me.pos); this.lamp.target.position.set(0, -0.6, 24).applyQuaternion(me.rot).add(me.pos); this.lamp.target.updateMatrixWorld(); }
     this.fx.update(dt);
-    const vel = me.car.body.linvel(), speed = Math.hypot(vel.x, vel.z);
+    const vel = me.car.body.linvel();
     this.camera.shakeScale = this.settings.shake;
     this.camera.update(cam, me.pos, me.rot, me.car.tel, vel, me.boost, lookBack, dt);
-    fx.speedBlur.value = this.settings.speedBlur ? Math.min(1.5, Math.max(0, (speed - 38) / 60) + me.boost * 0.45) : 0;
+    fx.speedBlur.value = this.settings.speedBlur ? me.boost * 0.3 : 0; // only on nitro: blur at plain speed made the race look worse than the menu
     fx.nitro.value = me.boost;
     this.world.update(cam);
     for (const v of this.views) v.car.tel.impact = 0;

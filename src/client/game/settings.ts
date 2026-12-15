@@ -1,5 +1,4 @@
 import { CARS, PAINTS, STOCK, type Upgrades } from '../../shared/cars';
-import type { AssistLevel } from './assist';
 import type { QualityName } from '../render/quality';
 
 export type Action = 'throttle' | 'brake' | 'left' | 'right' | 'handbrake' | 'nitro' | 'shiftUp' | 'shiftDown' | 'recover' | 'camera' | 'lookBack';
@@ -10,7 +9,7 @@ export const DEFAULT_KEYS: Record<Action, string[]> = {
 export interface Settings {
   name: string; car: string; paint: string;
   quality: QualityName | 'auto';
-  units: 'kmh' | 'mph'; assist: AssistLevel;
+  units: 'kmh' | 'mph';
   master: number; engine: number; effects: number;
   shake: number; speedBlur: boolean;
   deadZone: number; padSensitivity: number; keySensitivity: number;
@@ -19,7 +18,7 @@ export interface Settings {
   /** Gamepad vibration strength, 0 off. */
   rumble: number;
   gearbox: 'auto' | 'manual';
-  /** Frame rate limit; 0 follows the display. Capping saves power and heat and keeps pacing even. */
+  /** Frame rate limit; 0 runs as fast as the display. Capping saves power and heat and keeps pacing even. */
   fpsCap: number;
   keys: Record<Action, string[]>;
   best: Record<string, number>;
@@ -34,16 +33,17 @@ export interface Settings {
 const KEY = 'apex-horizon:settings';
 const defaults = (): Settings => ({
   name: `Driver ${Math.floor(100 + Math.random() * 900)}`, car: CARS[0].id, paint: PAINTS[0].id,
-  quality: 'auto', units: 'kmh', assist: 'off', master: 0.8, engine: 0.8, effects: 0.9, shake: 0.7, speedBlur: true,
-  deadZone: 0.12, padSensitivity: 1, keySensitivity: 1, padCurve: 1.45, rumble: 0.8, gearbox: 'auto', fpsCap: 60, keys: structuredClone(DEFAULT_KEYS), best: {}, found: {}, races: 0, wins: 0, onboarded: false, stars: {}, credits: 500, upgrades: { ...STOCK }, version: 4,
+  quality: 'auto', units: 'kmh', master: 0.8, engine: 0.8, effects: 0.9, shake: 0.7, speedBlur: true,
+  deadZone: 0.12, padSensitivity: 1, keySensitivity: 1, padCurve: 1.45, rumble: 0.8, gearbox: 'auto', fpsCap: 0, keys: structuredClone(DEFAULT_KEYS), best: {}, found: {}, races: 0, wins: 0, onboarded: false, stars: {}, credits: 500, upgrades: { ...STOCK }, version: 6,
 });
 export function loadSettings(): Settings {
   const d = defaults();
   try {
     const s = JSON.parse(localStorage.getItem(KEY) ?? '{}');
-    if ((s.version ?? 1) < 2) { s.version = 2; s.assist = 'full'; } // Easy became the default
-    if (s.version < 3) { s.version = 3; s.car = CARS[0].id; } // show the new cars first
-    if (s.version < 4) { s.version = 4; s.assist = 'off'; } // Pro became the default
+    if ((s.version ?? 1) < 3) { s.version = 3; s.car = CARS[0].id; } // show the new cars first
+    if (s.version < 5) { s.version = 5; delete s.assist; } // driving help was removed: the player does all the steering and braking
+    if (s.version < 6) { s.version = 6; if (s.fpsCap === 60) s.fpsCap = 0; }
+    if (s.version < 7) { s.version = 7; if (s.fpsCap < 0) s.fpsCap = 0; } // Auto is gone: it dropped to 60 in the middle of a race
     if (s.car && !CARS.some((c) => c.id === s.car)) s.car = CARS[0].id; // the saved car was removed
     return { ...d, ...s, upgrades: { ...d.upgrades, ...s.upgrades }, keys: { ...d.keys, ...s.keys } };
   } catch { return d; }

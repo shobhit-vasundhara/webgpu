@@ -1,11 +1,10 @@
 import { CARS, getCar, type Upgrades } from '../shared/cars';
 import { MAX_CUSTOM_MB } from './car/model';
-import { DT } from '../shared/constants';
+import { COUNTDOWN_TICKS, DT, TICK_RATE } from '../shared/constants';
 import type { PlayerState, RoomState } from '../shared/protocol';
 import { initPhysics } from '../shared/sim';
 import { DEFAULT_TRACK, getTrack } from '../shared/tracks';
 import { GameAudio } from './audio/audio';
-import { assist } from './game/assist';
 import { brief, nextEvent, prize, starsFor, unlocked, type CareerEvent } from './game/career';
 import { Style } from './game/style';
 import { InputSystem } from './game/input';
@@ -86,7 +85,7 @@ export class App {
 
   /** Loads the other cars quietly in the menus, so the garage switches at once. */
   private async fetchCars() {
-    for (const model of new Set(CARS.map((c) => c.model))) for (const lod of this.engine.quality.lite ? [1, 2] : [0, 1, 2]) {
+    for (const model of new Set(CARS.map((c) => c.model))) for (const lod of [0, 1, 2]) {
       while (this.race) await new Promise((r) => setTimeout(r, 1000));
       await this.assets.model(`/assets/car/${model === 'concept' ? '' : `${model}/`}lod${lod}.glb`).catch(() => undefined);
     }
@@ -204,7 +203,7 @@ export class App {
       : room ? roomGoal(room, session, style)
       : quickDrift ? { title: 'Drift run', text: 'Chain slides for style points. No rivals, no clock.', live: () => `${Math.round(style.drift + style.live)} points` }
       : { title: 'Quick race', text: session.sim.cars.length > 1 ? `Beat ${session.sim.cars.length - 1} rivals to the line.` : 'Set your best lap.' };
-    const hud = new Hud(view, this.settings, style, goal, () => this.setPaused(true)), coach = this.settings.onboarded && this.settings.races ? undefined : new Coach(this.settings, this.input.padName ? 'pad' : matchMedia('(pointer:coarse)').matches ? 'touch' : 'keys', () => undefined);
+    const hud = new Hud(view, this.settings, style, goal, () => this.setPaused(true)), coach = this.settings.onboarded && this.settings.races ? undefined : new Coach(this.settings, this.input.padName ? 'pad' : matchMedia('(pointer:coarse)').matches ? 'touch' : 'keys', () => undefined, session.sim.rules.items);
     if (coach) hud.el.append(coach.el); if (matchMedia('(pointer:coarse)').matches) hud.el.append(touchPad(this.input)); this.world!.items.reset(); this.world!.items.setPickups(session.sim.rules.items);
     style.onEvent = (t, p, k) => hud.pop(t, p, k); style.onItem = (k, g) => { this.audio.pickup(k === 'pad'); this.world?.items.take(g); };
     style.onShortcut = (k) => {
@@ -314,6 +313,11 @@ export class App {
     if (++this.waited < every) return true;
     this.waited = 0; return false;
   }
+  /** Start lights over the grid (circuits only): one more each step of the countdown, all out at the start. */
+  private lights(r: Race) {
+    const { sim } = r.session, total = COUNTDOWN_TICKS / TICK_RATE, left = (sim.startTick - sim.tick) / TICK_RATE;
+    this.world!.startLights(left > 0 && left < total ? Math.min(5, Math.ceil(((total - left) / (total - 0.5)) * 5)) : 0);
+  }
   /** Gamepad vibration from what the car is doing. Runs before the view clears the frame's impacts. */
   private lastGear = 1;
   private feel(car: Race['view']['local']['car']) {
@@ -331,20 +335,20 @@ export class App {
     if (r) {
       const stop = this.paused && !r.session.online;
       if (!stop) {
-        r.session.update(dt, () => assist(this.settings.assist, this.input.sample(), r.view.local.car, r.session.sim.track));
+        r.session.update(dt, () => this.input.sample());
         if (r.view.local.car.tel.impact > 0.12 && now - r.hitAt > 600) { r.hits++; r.hitAt = now; }
         this.feel(r.view.local.car);
         const me = r.view.local, i = Math.max(0, me.car.state.hint), tick = me.car;
         if (!tick.progress.finish) { r.top = Math.max(r.top, tick.tel.speed); if (tick.state.drift) r.drift += dt; }
-        this.audio.update(me, this.engine.camera, this.world!.sky[i], dt, false); r.style.update(dt); this.world!.items.update(dt); r.coach?.update(dt, me.car, r.session.sim.tick > r.session.sim.startTick); r.view.update(dt, this.input.lookBack); r.hud.update(dt, this.lobby.rtt, this.connected);
+        this.audio.update(me, this.engine.camera, this.world!.sky[i], dt, false); r.style.update(dt); this.world!.items.update(dt); r.coach?.update(dt, me.car, r.session.sim.tick > r.session.sim.startTick); r.view.update(dt, this.input.lookBack); this.lights(r); r.hud.update(dt, this.lobby.rtt, this.connected);
         if (tick.progress.finish && !r.done && !r.session.online && (r.session.sim.tick - r.session.sim.startTick - tick.progress.finish) * DT > 2) this.finishSolo(r);
       } else this.audio.update(r.view.local, this.engine.camera, 1, dt, true);
     } else this.stage?.update(dt);
     if (this.world) this.engine.render(this.world.scene);
-    this.perf.frame(ms, performance.now() - now, r?.session, this.lobby.rtt);
-    // Resolution defends 60 fps at most: past that, a higher cap is best effort and never costs sharpness.
-    const target = this.settings.fpsCap ? Math.max(1000 / 60, this.vsync * Math.max(1, Math.floor(1000 / this.vsync / this.settings.fpsCap + 0.25))) : 1000 / 60;
-    if (r && !this.paused && this.engine.adapt(ms, target) && this.settings.quality === 'auto') {
+    const cpu = performance.now() - now;
+    this.perf.frame(ms, cpu, r?.session, this.lobby.rtt);
+    const cap = this.settings.fpsCap, target = cap ? Math.max(1000 / 60, 1000 / cap) : 1000 / 60;
+    if (r && !this.paused && this.settings.quality === 'auto' && this.engine.struggling(ms, target)) {
       // Switching now would recompile every shader mid-corner, so the lighter tier waits for the next race.
       const order = Object.keys(QUALITY) as QualityName[], n = order.indexOf(this.engine.quality.name);
       if (n > 0) { this.settings.tier = { gpu: this.gpuKey, name: order[n - 1] }; this.save(); this.toast('Graphics will be lighter from the next race'); }

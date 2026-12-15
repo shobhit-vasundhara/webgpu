@@ -1,12 +1,13 @@
-// Full multiplayer race between separate Chrome processes against a running build: invite, lobby, race, reload mid-race, results, rematch.
-// Drivers hold the throttle with the full driving assist, so inputs travel the same path as a person's.
+// Full multiplayer race between separate Chrome processes against the dev server: invite, lobby, race, reload mid-race, results, rematch.
+// Drivers press real keys (key-driver.mjs), so inputs travel the same path as a person's.
 import { chromium } from 'playwright';
-const [url = 'http://localhost:2567/', dir = '.', players = '2'] = process.argv.slice(2), log = (...a) => console.log(((Date.now() - t0) / 1000).toFixed(1) + 's', ...a), t0 = Date.now();
-const assist = JSON.stringify({ assist: 'full', quality: 'low', master: 0, onboarded: true, races: 3, version: 4 }); // straight to the menu, no coach; version keeps the assist on
+import { driveKeys } from './key-driver.mjs';
+const [url = 'http://localhost:5173/', dir = '.', players = '2'] = process.argv.slice(2), log = (...a) => console.log(((Date.now() - t0) / 1000).toFixed(1) + 's', ...a), t0 = Date.now();
+const settings = JSON.stringify({ quality: 'low', master: 0, onboarded: true, races: 3, version: 6 }); // straight to the menu, no coach
 const open = async (name, to) => {
   const b = await chromium.launch({ channel: 'chrome', args: ['--enable-gpu', '--use-angle=metal', '--enable-unsafe-webgpu', '--ignore-gpu-blocklist', '--mute-audio'] });
   const p = await (await b.newContext({ viewport: { width: 1000, height: 640 } })).newPage();
-  await p.addInitScript(([s, n]) => { if (!localStorage['apex-horizon:settings']) localStorage['apex-horizon:settings'] = JSON.stringify({ ...JSON.parse(s), name: n }); }, [assist, name]);
+  await p.addInitScript(([s, n]) => { if (!localStorage['apex-horizon:settings']) localStorage['apex-horizon:settings'] = JSON.stringify({ ...JSON.parse(s), name: n }); }, [settings, name]);
   p.on('pageerror', (e) => log(name, 'PAGEERROR', e.stack?.slice(0, 500))); p.on('console', (m) => m.type() === 'error' && log(name, 'error', m.text().slice(0, 300)));
   await p.goto(to); return { b, p, name, click: (t) => p.getByRole('button', { name: t }).first().click() };
 };
@@ -17,7 +18,7 @@ const guests = []; for (let i = 1; i < +players; i++) { const g = await open('Gu
 await host.p.getByRole('button', { name: 'Neon District' }).click(); await guests[0].p.waitForFunction(() => document.querySelector('.track.on b')?.textContent === 'Neon District', null, { timeout: 30000 }); log('track change reached guest');
 for (const g of guests) await g.click(/^Ready$/); await host.p.waitForTimeout(800); await host.p.screenshot({ path: `${dir}/mp_lobby.jpg`, type: 'jpeg' });
 await host.click('Start race'); const all = [host, ...guests]; await Promise.all(all.map((x) => x.p.waitForSelector('.hud', { timeout: 60000 }))); log('all on grid');
-const drive = async (x) => { await x.p.keyboard.down('KeyW'); }; await Promise.all(all.map(drive)); await host.p.keyboard.press('Backquote'); await host.p.waitForTimeout(16000);
+const drive = (x) => { x.stop?.(); x.stop = driveKeys(x.p); }; await Promise.all(all.map(drive)); await host.p.keyboard.press('Backquote'); await host.p.waitForTimeout(16000);
 await Promise.all(all.map((x) => x.p.screenshot({ path: `${dir}/mp_${x.name.replace(' ', '')}.jpg`, type: 'jpeg' })));
 const stats = () => host.p.evaluate(() => document.querySelector('.perf').textContent); log('\n' + await stats());
 const g = guests[0], before = await g.p.textContent('.hud .time'); await g.p.reload(); await g.p.waitForSelector('.hud', { timeout: 28000 }); await drive(g); await g.p.waitForTimeout(1500); log('reload mid-race:', before, 'then', await g.p.textContent('.hud .time'));
