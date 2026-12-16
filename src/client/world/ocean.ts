@@ -13,7 +13,7 @@ export function buildOcean(hf: Heightfield, sunDir: THREE.Vector3, sunColor: THR
     const v = Math.max(0, Math.min(255, (h + 14) * 16)); data.set([v, v, v, 255], (z * N + x) * 4);
   }
   const bed = new THREE.DataTexture(data, N, N); bed.magFilter = bed.minFilter = THREE.LinearFilter; bed.needsUpdate = true;
-  const m = new THREE.MeshStandardNodeMaterial({ metalness: 0 });
+  const m = new THREE.MeshStandardNodeMaterial({ metalness: 0 }); m.addEventListener('dispose', () => bed.dispose());
   const p = positionWorld, t = time, toCam = cameraPosition.sub(p), dist = toCam.length(), V = toCam.div(dist);
   const layer = (s: number, vx: number, vz: number) => {
     const q = p.xz.mul(s).add(vec2(vx, vz).mul(t));

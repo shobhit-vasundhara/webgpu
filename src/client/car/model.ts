@@ -118,6 +118,14 @@ function inCarSpace(src: THREE.Object3D) {
     m.geometry.setAttribute('car', new THREE.BufferAttribute(out, 3));
   });
 }
+/** Gives back the graphics memory of everything under `o`. */
+function release(o: THREE.Object3D, textures = false) {
+  o.traverse((c) => {
+    const m = c as THREE.Mesh; if (!m.isMesh) return;
+    m.geometry.dispose();
+    for (const x of [m.material].flat()) { if (textures) for (const t of Object.values(x)) if ((t as THREE.Texture | null)?.isTexture) (t as THREE.Texture).dispose(); x.dispose(); }
+  });
+}
 const FORE = new THREE.Vector3(0, 0, 1), SIDE = new THREE.Vector3(1, 0, 0), LEAN = new THREE.Quaternion(), LIFT = new THREE.Quaternion();
 const WHEELS = ['WheelFrontL', 'WheelFrontR', 'WheelRearL', 'WheelRearR'];
 
@@ -140,6 +148,10 @@ export class CarModel {
   /** Where the exhausts end, in the chassis frame. */
   exhausts: THREE.Vector3[] = [];
   private shadow: THREE.Mesh;
+  /** Wings and the like, built for this one car. */
+  private aero: THREE.Group;
+  /** An imported model, read afresh for every car made from it. */
+  private imported?: THREE.Object3D;
   private materials = new Map<string, THREE.Material>();
 
   /** `showroom`: the detailed body on every tier, for the menu, the garage and the player's own car in a race, so it looks
@@ -159,7 +171,7 @@ export class CarModel {
     try {
       const gltf = await customLoader.loadAsync(url);
       fitToCar(gltf.scene, spec);
-      return new CarModel([gltf.scene], spec, paint);
+      const car = new CarModel([gltf.scene], spec, paint); car.imported = gltf.scene; return car;
     } finally {
       URL.revokeObjectURL(url);
     }
@@ -198,7 +210,7 @@ export class CarModel {
       if (bodies.length) body.add(mesh(flatten(src, 'body', bodies)));
       this.lod.addLevel(body, dist, 0.1);
     });
-    this.chassis.add(this.lod, kit(spec, this.carbon()));
+    this.aero = kit(spec, this.carbon()); this.chassis.add(this.lod, this.aero);
     if (spec.bike) { this.wheels[1].copy(this.wheels[0]); this.wheels[3].copy(this.wheels[2]); }
     this.frame.add(this.chassis, shadowProxy(caster, spec.model));
     const e = EXHAUST[spec.model] ?? spec.exhaust ?? [0.45, 0.3, -spec.hull.rear + 0.1]; this.exhausts = [-1, 1].filter((x) => !e[3] || x === e[3]).map((x) => new THREE.Vector3(x * e[0], e[1], e[2])); this.buildFlames(-spec.hull.rear);
@@ -269,11 +281,11 @@ export class CarModel {
       m.colorNode = paint; m.emissiveNode = this.lampGlow(paint.mul(1.4)); m.aoNode = this.sky; return m;
     }
     if (s.name.startsWith('Paint 1')) {
-      const m = new THREE.MeshPhysicalNodeMaterial({ clearcoat: 1, clearcoatRoughness: 0.03, metalness: 0.45, envMapIntensity: 1.25 });
+      const m = new THREE.MeshPhysicalNodeMaterial({ clearcoat: 1, clearcoatRoughness: 0.03, metalness: 0.5, envMapIntensity: 1.35 });
       const facing = normalView.dot(positionViewDirection).clamp(0, 1), paint = this.paintAt(attribute('car', 'vec3'));
       // Metallic paint: full colour where it faces the viewer, deeper as it turns away. Mostly a coloured surface, so
       // the side in the shade still reads as painted rather than as a dark mirror.
-      m.colorNode = mix(paint.mul(0.6), paint.mul(1.25), pow(facing, float(1.2)));
+      m.colorNode = mix(paint.mul(0.42), paint.mul(1.12), pow(facing, float(1.5)));
       m.roughnessNode = float(0.4); // under the clear coat
       m.clearcoatNode = smoothstep(0.02, 0.22, normalView.dot(positionViewDirection));
       m.emissiveNode = this.lampGlow(paint.mul(1.4));
@@ -389,7 +401,16 @@ export class CarModel {
     this.shadow.visible = o.airborne < 0.12;
   }
 
-  dispose() { this.materials.forEach((m) => m.dispose()); this.root.removeFromParent(); }
+  /** Frees what was made for this one car. Bodies stay: every car of the model shares them, in every race. */
+  dispose() {
+    this.materials.forEach((m) => m.dispose());
+    for (const part of [this.flames, this.shadow, this.aero]) release(part);
+    if (this.imported) release(this.imported, true);
+    // The renderer keeps a record of every mesh it has drawn until the mesh, its shape or its material goes. Where a car
+    // shares both, the record would hold on to the car, and through it to the whole finished race.
+    this.root.traverse((o) => (o as THREE.EventDispatcher<{ dispose: object }>).dispatchEvent({ type: 'dispose' }));
+    this.root.removeFromParent();
+  }
 }
 
 /** One merged low-detail mesh casts the shadow for every level of detail: a single draw per cascade. */
