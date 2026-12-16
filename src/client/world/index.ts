@@ -18,6 +18,7 @@ import { plantMesh, type PlantSpot } from './plants';
 import { buildPaths, buildRoad, skyVisibility } from './road';
 import { boxUv, buildStructures, instances } from './structures';
 import { buildTerrain } from './terrain';
+import { buildVillage, plots, villageKeepOut, type Plot } from './village';
 
 interface Look {
   sky: SkyOptions; sun: number; sunPower: number; sunHeight: number; env: number; exposure: number;
@@ -66,7 +67,7 @@ export const LOOKS: Record<TrackTheme, Look> = {
  *  sky, buildings, street furniture, cars and the lights. The road, terrain and effects stay out, which roughly
  *  halves the cost of the mirrored pass (it was a second full scene render). */
 export const REFLECT_LAYER = 3;
-export const reflected = (o: THREE.Object3D) => o.traverse((x) => { if ((x as THREE.Mesh).isMesh || (x as THREE.Light).isLight) x.layers.enable(REFLECT_LAYER); });
+export const reflected = (o: THREE.Object3D) => o.traverse((x) => { if (!x.userData.unmirrored && ((x as THREE.Mesh).isMesh || (x as THREE.Light).isLight)) x.layers.enable(REFLECT_LAYER); });
 
 /** startLights: the grand prix start lights, 0 to 5 lit; a no-op on tracks without them. */
 export interface World { startLights(n: number): void; reflects: boolean; scene: THREE.Scene; track: Track; hf: Heightfield; look: Look; sky: Float32Array; items: ItemsView; sun: THREE.DirectionalLight; update(camera: THREE.Camera): void; dispose(): void }
@@ -121,12 +122,14 @@ export async function buildWorld(track: Track, renderer: THREE.WebGPURenderer, a
   const structures = buildStructures(track, vis, hf, concrete, look.night); scene.add(structures);
   await breathe();
   if (reflection) reflected(structures);
-  if (track.def.theme === 'city') { const city = buildCity(track, hf); if (reflection) reflected(city); scene.add(city); }
+  if (track.def.theme === 'city') { const city = buildCity(track, hf, look.night); if (reflection) reflected(city); scene.add(city);
+    const spots: PlantSpot[] = city.userData.trees; if (spots.length) { const trees = await plantMesh(assets, 'broad_a', spots, look.night ? 0x8f9a86 : 0xd8e0c8, dir); trees.traverse((o) => { o.castShadow = false; }); trees.userData.reach = 420; scene.add(trees); } }
   if (circuit) scene.add(buildCircuit(track, vis, concrete, hf));
   if (track.def.theme === 'coast') { scene.add(buildOcean(hf, dir, new THREE.Color(look.sun))); scene.add(islands(rock)); }
   // Sponsor boards are scenery only: no collision, so they cannot change how a race plays.
   try { const ads = buildAds(track, hf, look.night); if (reflection) reflected(ads); scene.add(ads); } catch (e) { console.warn('sponsor boards skipped', e); }
-  if (look.trees.length) await scatter(scene, track, hf, look, assets, q, dir);
+  const village = plots(track, hf); if (village.length) scene.add(buildVillage(track, village));
+  if (look.trees.length) await scatter(scene, track, hf, look, assets, q, dir, village);
 
   for (const g of scene.children) if ((g as THREE.Group).isGroup && g !== items.group) mergeStatic(g, q.area);
   // Nothing in the scenery moves by itself, so its matrices are worked out once and not every frame.
@@ -163,7 +166,7 @@ export async function buildWorld(track: Track, renderer: THREE.WebGPURenderer, a
   };
 }
 
-async function scatter(scene: THREE.Scene, track: Track, hf: Heightfield, look: Look, assets: Assets, q: Quality, sun: THREE.Vector3) {
+async function scatter(scene: THREE.Scene, track: Track, hf: Heightfield, look: Look, assets: Assets, q: Quality, sun: THREE.Vector3, village: Plot[]) {
   const r = rng(77), spots = new Map<string, PlantSpot[]>(), rocks: THREE.Matrix4[] = [];
   const put = (n: string, s: PlantSpot) => { const l = spots.get(n); if (l) l.push(s); else spots.set(n, [s]); };
   const coast = track.def.theme === 'coast', tunnel = (i: number) => track.kindAt(i / track.count) === 'tunnel';
@@ -171,6 +174,7 @@ async function scatter(scene: THREE.Scene, track: Track, hf: Heightfield, look: 
   // Keep sponsor boards in view: no trees or bushes right around them.
   const boards = adSpots(track, hf).map(({ x, z }) => [x, z]);
   const blocked = track.def.theme === 'circuit' ? circuitKeepOut(track, hf) : undefined;
+  const built = villageKeepOut(track, village);
   for (let k = 0; k < tries; k++) {
     const i = Math.floor(r() * track.count), side = r() < 0.72 ? 1 : -1, near = r();
     const d = track.wall[i] + 2.4 + Math.pow(near, 2.4) * 230, lat = side * d;
@@ -178,7 +182,7 @@ async function scatter(scene: THREE.Scene, track: Track, hf: Heightfield, look: 
     const pick = r(), size = r(), seed = r();
     const rd = Math.abs(hf.roadDistance(x, z));
     if (rd < track.wall[i] + 2 || (tunnel(i) && rd < 26)) continue;
-    if (blocked?.(x, z)) continue;
+    if (blocked?.(x, z) || built(x, z, hf.roadDistance(x, z))) continue;
     if (boards.some(([bx, bz]) => (bx - x) ** 2 + (bz - z) ** 2 < 14 * 14)) continue;
     const y = hf.at(x, z), sl = hf.slope(x, z);
     if (coast && y < 3) { if (y > -1.5 && pick < 0.5) rocks.push(rockAt(x, y, z, 0.6 + size * size * 3.4, r)); continue; }

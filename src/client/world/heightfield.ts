@@ -111,6 +111,8 @@ export class Heightfield {
   }
 
   private coast(x: number, z: number, i: number, out: number, side: number, roadY: number) {
+    // Dredged water beyond the harbour's quays; the quay itself is built in village.ts and hides the edge.
+    if (side <= 0 && this.track.def.id === 'harbor') return out < 14 ? roadY - 2 : -14;
     if (side <= 0) {
       const width = 26 + 110 * Math.pow(fbm(i / 45, 3.3, 2), 2.2);
       const t = out / width, rock = (ridged(x / 38, z / 38, 4) - 0.35) * 11 * smoothstep(0.02, 0.35, t) * (1 - smoothstep(0.9, 1.6, t));
