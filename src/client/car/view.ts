@@ -90,12 +90,12 @@ export class CarView {
 
   /** What a rider does, for show only: leans against the cornering force and lets the front wheel rise under hard drive. */
   private balance(dt: number, burning: boolean) {
-    const { tel, state } = this.car, grounded = state.air < 0.12 && !tel.spin, speed = Math.max(0, tel.speed);
+    const { tel, state, spec } = this.car, most = spec.leanMax ?? 0.87, grounded = state.air < 0.12 && !tel.spin, speed = Math.max(0, tel.speed);
     if (dt > 0) { this.gain = damp(this.gain, Math.max(-40, Math.min(40, (tel.speed - this.pace) / dt)), 6, dt); this.pace = tel.speed; }
-    const side = grounded ? speed * this.car.body.angvel().y : 0, want = Math.max(-0.92, Math.min(0.92, Math.atan((side / 9.81) * 0.55)));
-    this.lean = damp(this.lean, want, 7, dt);
+    const side = grounded ? speed * this.car.body.angvel().y : 0, want = Math.max(-most, Math.min(most, Math.atan((side / 9.81) * (spec.lean ?? 0.55))));
+    this.lean = damp(this.lean, want, spec.leanSpeed ?? 5, dt);
     const upright = Math.max(0, 1 - Math.abs(this.lean) * 1.8), pull = Math.max(0, Math.min(1, (this.gain - 8) / 9)) * 0.42 + (burning ? this.punch * 0.25 : 0);
-    const rise = grounded && tel.throttle > 0.5 && tel.brake < 0.1 ? pull * upright : 0;
+    const rise = grounded && tel.throttle > 0.5 && tel.brake < 0.1 ? pull * upright * (spec.wheelie ?? 1) : 0;
     this.lift = damp(this.lift, rise, rise > this.lift ? 5 : 3.5, dt);
     this.model.pose(this.lean, this.lift);
   }

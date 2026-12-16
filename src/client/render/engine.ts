@@ -5,6 +5,7 @@ import { gaussianBlur } from 'three/addons/tsl/display/GaussianBlurNode.js';
 import { fxaa } from 'three/addons/tsl/display/FXAANode.js';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { extras } from './extras';
+import { oneUpload } from './uploads';
 import { detail, ladder, QUALITY, type Quality, type QualityName } from './quality';
 
 /** Owns the renderer, and the post-processing chain. Knows nothing about the game. */
@@ -16,6 +17,8 @@ export class Engine {
   /** Graphics hardware name as far as the browser reveals it. */
   gpu = '';
   auto = true;
+  /** Share of the tier's resolution that Auto settled on, for hardware too slow for the lightest tier. Set between races only. */
+  scale = 1;
   /** Screen effects driven by the game each frame. */
   readonly fx = { speedBlur: uniform(0), nitro: uniform(0), vignette: uniform(0.22), fade: uniform(0), flash: uniform(0) };
   private pipeline?: THREE.RenderPipeline;
@@ -24,7 +27,7 @@ export class Engine {
   private nodes: { dispose(): void }[] = [];
 
   constructor(readonly canvas: HTMLCanvasElement, quality: QualityName, forceWebGL: boolean) {
-    this.quality = QUALITY[quality]; detail.lite = this.quality.lite; detail.carRange = this.quality.carRange;
+    this.quality = QUALITY[quality]; detail.lite = this.quality.lite; detail.carRange = this.quality.carRange; detail.name = this.quality.name;
     this.renderer = new THREE.WebGPURenderer({ canvas, antialias: false, forceWebGL, powerPreference: 'high-performance', trackTimestamp: new URLSearchParams(location.search).has('gputime') });
   }
 
@@ -33,6 +36,7 @@ export class Engine {
     const b = this.renderer.backend as unknown as { isWebGPUBackend?: boolean };
     this.backend = b.isWebGPUBackend ? 'WebGPU' : 'WebGL 2';
     this.gpu = this.identify();
+    if (!b.isWebGPUBackend) oneUpload(this.renderer);
     this.renderer.toneMapping = extras.on?.tone ?? THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1;
     this.renderer.shadowMap.enabled = true;
@@ -44,16 +48,16 @@ export class Engine {
   }
 
   setQuality(name: QualityName) {
-    this.quality = QUALITY[name]; detail.lite = this.quality.lite; detail.carRange = this.quality.carRange;
+    this.quality = QUALITY[name]; detail.lite = this.quality.lite; detail.carRange = this.quality.carRange; detail.name = this.quality.name;
     this.late = 0; this.ema = 16; this.built = undefined;
     this.resize();
   }
 
   resize() {
     const w = innerWidth, h = innerHeight;
-    // WebGL pays about twice as much per pixel, so it keeps a lower cap below Ultra.
-    const cap = this.quality.name !== 'ultra' && this.quality.name !== 'real-max' && !(this.renderer.backend as any).isWebGPUBackend ? Math.min(1.25, this.quality.pixelRatio) : this.quality.pixelRatio;
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, cap));
+    // WebGL pays about twice as much per pixel, so there each tier has a fixed number of them below Ultra.
+    const { pixels, pixelRatio } = this.quality, fixed = pixels && this.backend !== 'WebGPU';
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, fixed ? Math.sqrt((pixels * 1e6) / (w * h)) : pixelRatio) * (this.auto ? this.scale : 1));
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
@@ -77,7 +81,8 @@ export class Engine {
         const sum = vec3(0).toVar();
         Loop(8, ({ i }: any) => {
           const t = float(i).add(jitter).div(8);
-          sum.addAssign(tex.sample(screenUV.sub(d.mul(amount).mul(t))).rgb);
+          // Level 0 is stated because Direct3D unrolls loops around reads that must work out their own level.
+          sum.addAssign((tex.sample(screenUV.sub(d.mul(amount).mul(t))) as any).level(0).rgb);
         });
         return vec4(sum.div(8), 1);
       })();
@@ -93,8 +98,8 @@ export class Engine {
         const here = float(1).sub(zed.sample(screenUV).r).max(1e-7).toVar(), texel = vec2(2).div(screenSize).toVar(), sum = float(0).toVar(), weight = float(0).toVar();
         Loop(25, ({ i }: any) => {
           const at = screenUV.add(vec2(float(i.mod(5)).sub(2), float(i.div(5)).sub(2)).mul(texel));
-          const w = smoothstep(0.04, 0, float(1).sub(zed.sample(at).r).div(here).sub(1).abs()).add(0.0001);
-          sum.addAssign(raw.sample(at).r.mul(w)); weight.addAssign(w);
+          const w = smoothstep(0.04, 0, float(1).sub(zed.sample(at).level(0).r).div(here).sub(1).abs()).add(0.0001);
+          sum.addAssign(raw.sample(at).level(0).r.mul(w)); weight.addAssign(w);
         });
         return sum.div(weight);
       })();
@@ -184,7 +189,7 @@ export class Engine {
   /** Starting tier from the hardware name. A measurement then corrects it downward. */
   guess(): QualityName {
     const t = this.rate();
-    return ladder.names.includes(t) ? t : ladder.names[t === 'high' ? 1 : 0];
+    return ladder.names.includes(t) ? t : ladder.names[t === 'high' ? 2 : t === 'medium' ? 1 : 0];
   }
   private rate(): QualityName {
     const g = this.gpu, gpu = this.backend === 'WebGPU';
@@ -197,16 +202,17 @@ export class Engine {
     return gpu && /apple|nvidia|geforce|amd|radeon/.test(g) ? 'high' : 'medium';
   }
 
-  /** Milliseconds per finished frame, waiting for the GPU rather than the display. */
-  async measure(scene: THREE.Scene, frames = 6) {
+  /** Milliseconds per finished frame: the median, waiting for the GPU rather than the display. */
+  async measure(scene: THREE.Scene, frames = 6, settle = 0) {
     const b = this.renderer.backend as unknown as { device?: GPUDevice; gl?: WebGL2RenderingContext }, frame = (this.renderer as any)._nodes?.nodeFrame;
     const wait = async () => { if (b.device) await b.device.queue.onSubmittedWorkDone(); else b.gl?.readPixels(0, 0, 1, 1, b.gl.RGBA, b.gl.UNSIGNED_BYTE, new Uint8Array(4)); };
     // Passes render once per node frame, so each draw needs a new one.
     const draw = () => { frame?.update(); this.draw(scene); };
-    draw(); await wait();
-    const t = performance.now();
-    for (let i = 0; i < frames; i++) { draw(); await wait(); }
-    return (performance.now() - t) / frames;
+    // Drivers finish compiling on first use, above all on Windows, so the first frames say nothing about the hardware.
+    const from = performance.now(); do { draw(); await wait(); } while (performance.now() - from < settle);
+    const times: number[] = [];
+    for (let i = 0; i < frames; i++) { const t = performance.now(); draw(); await wait(); times.push(performance.now() - t); }
+    return times.sort((a, b) => a - b)[frames >> 1];
   }
 
   private late = 0; private ema = 16;

@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import type { Extras, SceneContext } from '../client/render/extras';
+import { detail } from '../client/render/quality';
 import { atmosphere } from './atmosphere';
 import { DETAIL } from './layers';
 import { grade } from './film';
@@ -18,11 +19,11 @@ const probes = new WeakMap<THREE.Scene, Probe>();
 export const ultra: Extras = {
   asset: (url) => (TEX.test(url) || FILES.test(url) ? url.replace('/assets/', '/assets/ultra/') : url),
   material,
-  async plants(c) { if (Trees.has(c.name)) { Trees.cards(c.group, c.material, c.name.startsWith('fir')); await planted.add(c); } },
+  async plants(c) { if (!Trees.has(c.name)) return; const full = detail.name !== 'real-low'; Trees.cards(c.group, c.material, c.name.startsWith('fir'), full); if (full) await planted.add(c); },
   scene(c: SceneContext) {
     const trees = planted; planted = new Trees(); setNear(c.quality.name === 'real-max' ? 90 : c.quality.name === 'real' ? 56 : 36);
     atmosphere(c);
-    const probe = new Probe(c), grass = c.city ? undefined : new Grass(c); probes.set(c.scene, probe);
+    const probe = new Probe(c, c.quality.name === 'real-low' ? 3 : 0), grass = c.city || c.quality.name === 'real-low' ? undefined : new Grass(c); probes.set(c.scene, probe);
     return {
       update(camera, focus) { grass?.update(camera); trees.update(camera); probe.follow(focus ?? camera.position); },
       dispose() { grass?.dispose(); probe.dispose(); probes.delete(c.scene); },

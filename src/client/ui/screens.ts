@@ -31,7 +31,8 @@ export function menu(app: App) {
   return h('div', {}, h('section.menu', {}, h('div.logo', {}, h('b', {}, 'Apex'), h('b', {}, 'Horizon')), h('nav', {},
     item(app.settings.races ? 'Continue' : 'Start racing', `${next.name}. ${brief(next)}`, () => void app.continueCareer(), '.first'), item('Play with friends', 'Open a room and share the link', () => app.go('online')), item('Career', `${totalStars(app.settings)} of ${EVENTS.length * 3} stars`, () => app.go('career')), item('Quick race', 'Any track, your rules', () => app.go('solo')), item('Tracks', 'Maps, jumps and boosts', () => app.go('tracks')),
     item('Garage', getCar(app.settings.car).name, () => app.go('garage')),
-    item('Profile', app.settings.name, () => app.go('profile')), item('Settings', 'Graphics, sound, controls', () => app.go('settings')))),
+    item('Profile', app.settings.name, () => app.go('profile')), item('Settings', 'Graphics, sound, controls', () => app.go('settings')),
+    item('Admin', 'Change how your vehicles drive', () => app.adminPanel.toggle()))),
     sponsors());
 }
 
@@ -292,10 +293,10 @@ export function settings(app: App, close: () => void) {
 
 /** `score` set: a drift round, ranked and shown on style score instead of time. */
 export interface ResultRow { name: string; car: string; time: number; score?: number; me: boolean }
-export function results(rows: ResultRow[], stats: [string, string][], buttons: HTMLElement[], award?: HTMLElement, table?: HTMLElement) {
+export function results(rows: ResultRow[], stats: [string, string][], buttons: HTMLElement[], award?: HTMLElement, table?: HTMLElement, live = false) {
   const place = rows.findIndex((r) => r.me) + 1, mine = rows[place - 1], lead = rows[0]?.time, drift = mine?.score !== undefined;
   const pts = (n = 0) => `${n.toLocaleString('en')} pts`;
-  return h('section.panel.results', {}, h('header', {}, h('h1', {}, mine?.time || mine?.score ? (place === 1 ? 'Victory' : `${ordinal(place)} place`) : 'Not classified'), h('p', {}, drift ? `${(mine.score ?? 0).toLocaleString('en')} style points` : clock(mine?.time ?? 0))), award,
+  return h(live ? 'section.panel.results.driving' : 'section.panel.results', {}, h('header', {}, h('h1', {}, mine?.time || mine?.score ? (place === 1 ? 'Victory' : `${ordinal(place)} place`) : 'Not classified'), h('p', {}, drift ? `${(mine.score ?? 0).toLocaleString('en')} style points` : clock(mine?.time ?? 0))), award,
     h('ol', {}, rows.map((r, i) => h(r.me ? 'li.me' : 'li', { style: `animation-delay:${i * 60}ms` }, h('b', {}, String(i + 1)), h('span', {}, r.name), h('span', {}, r.car), h('em', {}, drift ? pts(r.score) : r.time ? (i ? `+${(r.time - lead).toFixed(3)}` : clock(r.time)) : 'DNF')))),
     table, h('dl', {}, stats.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])), h('div.actions', {}, buttons));
 }

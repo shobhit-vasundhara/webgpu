@@ -122,5 +122,10 @@ export class GameAudio {
   beep(go: boolean) { this.tone(go ? 1040 : 520, go ? 0.7 : 0.2, 0.28, 'square'); this.tone(go ? 1560 : 780, go ? 0.7 : 0.2, 0.12, 'sine'); }
   pickup(pad: boolean) { if (pad) { this.tone(180, 0.5, 0.2, 'sawtooth', 900); } else { this.tone(900, 0.1, 0.14, 'triangle', 1400); setTimeout(() => this.tone(1500, 0.16, 0.12, 'triangle', 2100), 70); } }
   knock() { this.burst(0.35, 1100, 0.9, 'lowpass'); this.tone(80, 0.28, 0.5, 'sine', 32); }
+  /** The finish: a rising fanfare for the podium, a sad trombone below it. */
+  finale(lost: boolean) {
+    const at = (ms: number, f: number, len: number, to = f) => setTimeout(() => this.tone(f, len, 0.2, lost ? 'sawtooth' : 'triangle', to), ms);
+    if (lost) { at(250, 311, 0.4, 294); at(650, 294, 0.4, 277); at(1050, 277, 0.4, 262); at(1450, 262, 1.3, 208); } else { at(0, 523, 0.22); at(130, 659, 0.22); at(260, 784, 0.22); at(400, 1047, 1); at(400, 1319, 1); at(400, 784, 1); }
+  }
   lap() { this.tone(880, 0.12, 0.15, 'triangle'); setTimeout(() => this.tone(1320, 0.25, 0.15, 'triangle'), 110); }
 }

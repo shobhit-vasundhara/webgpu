@@ -161,7 +161,7 @@ export function stepVehicle(body: RigidBody, st: VehicleState, spec: TunedSpec, 
   // it only gets a light filter against jitter.
   const reversing = input.steer * st.steer < 0 || Math.abs(input.steer) < Math.abs(st.steer);
   const wind = analog ? lerp(14, 10, clamp01(speed / 65)) : lerp(7, 5, clamp01(speed / 65)) * (spec.steerResponse ?? 1);
-  st.steer = approach(st.steer, input.steer, DT * (reversing ? 14 : wind));
+  st.steer = approach(st.steer, input.steer, DT * (reversing ? 14 * (spec.steerReturn ?? 1) : wind));
   tel.bonus = 0;
 
   // --- Ground under the car ------------------------------------------------
@@ -254,7 +254,8 @@ export function stepVehicle(body: RigidBody, st: VehicleState, spec: TunedSpec, 
   const g = GRAVITY + aero / m;
   const grip = lerp(CORNER_GRIP, CORNER_GRIP_WINGED, clamp01((spec.downforce - 3) / 4));
   const gripAccel = spec.gripFront * grip * g * gripHere;
-  const limit = Math.min(MAX_STEER, Math.atan((WHEELBASE * gripAccel) / Math.max(speed * speed, 20)) + 0.1);
+  const share = spec.steerAngle ?? 1, asked = gripAccel * share; // the hardest turn full steering asks for
+  const limit = Math.min(MAX_STEER, Math.atan((WHEELBASE * asked) / Math.max(speed * speed, 20)) + 0.1 * share);
   let wheelAngle = st.steer * limit;
   // Against a barrier (lean, 0..1) the car settles along it: steering further in does nothing, the tyres stop pushing, and
   // the nose is eased parallel below. Otherwise tyres and wall fight each other and the car shakes left and right. Judged
@@ -342,7 +343,7 @@ export function stepVehicle(body: RigidBody, st: VehicleState, spec: TunedSpec, 
       let fx = (drive * (wheel.front ? spec.driveFront : 1 - spec.driveFront)) / 2;
       // Rear brakes stop short of the tyre's limit so it keeps side grip: a hard stop while turning would otherwise
       // leave the tail with nothing to hold it, and the car swaps ends instead of slowing (arcade brake balance).
-      const brakeF = locked ? cap : Math.min(brake * m * 23 * (wheel.front ? 0.31 : 0.19), wheel.front ? Infinity : cap * 0.55);
+      const brakeF = locked ? cap : Math.min(brake * m * 23 * (spec.brakes ?? 1) * (wheel.front ? 0.31 : 0.19), wheel.front ? Infinity : cap * 0.55);
       const resist = brakeF + (handbrake && !wheel.front ? cap * 0.35 * (st.drift ? 1 - throttle : 1) : 0) + m * 0.05 + (throttle < 0.05 ? m * 0.28 : 0) + surf.rough * m * 0.3;
       fx -= clamp((a * m) / 4 / DT * 0.8, -resist, resist);
       const fxMax = cap * 0.94; // traction control and ABS
@@ -437,7 +438,7 @@ export function stepVehicle(body: RigidBody, st: VehicleState, spec: TunedSpec, 
       // The car's weight takes time to come back: slower to straighten than to swing out.
       want = turn / Math.max(speed, 12) + (target - beta) * (target * beta >= 0 && Math.abs(target) < Math.abs(beta) && hold > -0.3 ? 2.6 : 5); gain = lerp(3.2, 18, st.slide); // ramps in with st.slide, not a snap on entry
     } else {
-      want = clamp((vLong * Math.tan(wheelAngle)) / WHEELBASE, -gripAccel / Math.max(speed, 6), gripAccel / Math.max(speed, 6));
+      want = clamp((vLong * Math.tan(wheelAngle)) / WHEELBASE, -asked / Math.max(speed, 6), asked / Math.max(speed, 6));
       // Firmer at speed: a key tap at 200 km/h used to swing the nose to a yaw rate five times what the tyres could
       // turn the car at, so the body weaved left and right of its path. Settling the yaw onto the path makes a tap a
       // clean lane change instead of a wobble.

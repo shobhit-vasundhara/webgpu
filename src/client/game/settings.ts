@@ -27,7 +27,7 @@ export interface Settings {
   races: number; wins: number; onboarded: boolean; stars: Record<string, number>;
   credits: number; upgrades: Upgrades;
   /** Tier that Auto settled on for this graphics hardware. */
-  tier?: { gpu: string; name: QualityName };
+  tier?: { gpu: string; name: QualityName; scale?: number };
   version: number;
 }
 const KEY = 'apex-horizon:settings';

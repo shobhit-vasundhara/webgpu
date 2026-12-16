@@ -18,12 +18,12 @@ export class Trees {
 
   static has(name: string) { return MODELS.has(name); }
   /** Cards step aside near the player, except in shadow maps and in the car's paint, where they are all that is needed. */
-  static cards(group: THREE.Group, m: any, fir: boolean) {
+  static cards(group: THREE.Group, m: any, fir: boolean, swap: boolean) {
     // The cards are lit flat, so a conifer wood came out lime: bring it to the tone of the trees in front of it.
     if (fir) { m.colorNode = vec4(m.colorNode.rgb.mul(vec3(0.44, 0.5, 0.42)), 1); m.emissiveNode = m.emissiveNode.mul(0.45); }
     else { m.colorNode = vec4(m.colorNode.rgb.mul(vec3(0.56, 0.6, 0.52)), 1); m.emissiveNode = m.emissiveNode.mul(0.7); }
     const whole = m.clone(); whole.maskShadowNode = m.maskShadowNode; // the version seen in reflections
-    group.userData.reflection = whole;
+    group.userData.reflection = whole; if (!swap) return; // flat cards all the way to the camera
     const spot: any = attribute('spot', 'vec4'), k: any = varying(closeness(spot));
     m.opacityNode = m.opacityNode.mul(door().greaterThanEqual(k).select(1, 0));
   }

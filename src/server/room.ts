@@ -151,7 +151,7 @@ export class RaceRoom extends Room<{ state: RoomState }> {
     if (this.state.round >= this.state.rounds) this.newSeries(); // the last series is over: this race opens the next
     for (const [, p] of all) { p.loaded = false; p.place = 0; p.time = 0; p.style = 0; p.gained = 0; }
     this.sim?.dispose();
-    const sim = (this.sim = new RaceSim(getTrack(this.state.track), this.state.laps, { items: this.state.items, contact: this.state.contact })); sim.autoStop = true;
+    const sim = (this.sim = new RaceSim(getTrack(this.state.track), this.state.laps, { items: this.state.items, contact: this.state.contact })); sim.finishedGhosts = true;
     this.drivers = all.sort((a, b) => a[1].slot - b[1].slot).map(([sessionId, p], i) =>
       ({ sessionId, car: sim.addCar(p.slot, p.car, i, ROOM_TUNE), inputs: new Map(), last: NEUTRAL, lastTick: 0, drift: new DriftMeter() }));
     this.loadingSince = Date.now(); this.firstFinish = 0;
@@ -165,8 +165,8 @@ export class RaceRoom extends Room<{ state: RoomState }> {
 
   private update() {
     if (this.phase === 'lobby' || this.phase === 'results') {
-      if (Date.now() - this.idleSince > IDLE_LIMIT) void this.disconnect();
-      return;
+      if (Date.now() - this.idleSince > IDLE_LIMIT) { void this.disconnect(); return; }
+      if (this.phase === 'lobby') return; // under the results everyone keeps driving
     }
     const sim = this.sim!;
     if (this.phase === 'loading') {
@@ -196,7 +196,7 @@ export class RaceRoom extends Room<{ state: RoomState }> {
     // Drift is judged here, on the authoritative simulation, the same way the HUD judges it.
     if (sim.tick >= sim.startTick) for (const d of this.drivers) { if (!d.car.progress.finish) d.drift.update(d.car, DT); else if (d.drift.slide) d.drift.bank(); }
     if (sim.tick % SNAPSHOT_EVERY === 0) this.sendSnapshot(sim);
-    if (sim.tick % 15 === 0) this.score(sim);
+    if (sim.tick % 15 === 0 && this.phase === 'race') this.score(sim);
   }
 
   private sendSnapshot(sim: RaceSim) {

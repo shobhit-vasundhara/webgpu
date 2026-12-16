@@ -1,0 +1,35 @@
+import { CARS, getCar } from '../../shared/cars';
+import type { Admin } from '../game/admin';
+import { ABOUT, CAMERA_KNOBS, CAR_KNOBS, type Knob } from '../game/tuning';
+import { h } from './dom';
+
+/** Sliders over the running game. Every move applies at once, so a change is felt on the next corner. */
+export class AdminPanel {
+  readonly el = h('section.admin', { hidden: true });
+  private car = ''; private tab = 'Steering';
+  constructor(private admin: Admin, private current: () => string, private online: () => boolean) {}
+
+  toggle() { this.el.hidden = !this.el.hidden; if (!this.el.hidden) { this.car = this.current(); this.draw(); } }
+  /** The chosen vehicle changed elsewhere. */
+  follow() { if (!this.el.hidden && this.car !== this.current()) { this.car = this.current(); this.draw(); } }
+
+  private row(id: string | null, k: Knob) {
+    const scale = k.degrees ? 180 / Math.PI : k.percent ? 100 : 1, text = (v: number) => `${+(v * scale).toFixed(scale > 1 || k.step >= 1 ? 0 : 2)}${k.percent ? '%' : k.unit ?? ''}`;
+    const value = h('output', {}, text(this.admin.value(id, k))), normal = text(this.admin.standard(id, k));
+    const undo = h<HTMLButtonElement>('button.undo', { title: `Back to the default, ${normal}`, ariaLabel: `${k.label}: back to the default, ${normal}`, onclick: () => { this.admin.reset(id, k); this.draw(); } }, '↺'), mark = () => { undo.style.visibility = this.admin.changed(id, k) ? '' : 'hidden'; }; mark();
+    // Focus goes back to the game after a move: a focused slider would swallow the driving keys.
+    const input = h<HTMLInputElement>('input', { type: 'range', min: k.min, max: k.max, step: k.step, value: String(this.admin.value(id, k)), ariaLabel: k.label, onchange: () => input.blur(),
+      oninput: () => { this.admin.set(id, k, +input.value); value.textContent = text(+input.value); mark(); } });
+    return h('div.knob', {}, h('span', {}, k.label), value, undo, input, h('p', {}, k.info, h('i', {}, ` Default: ${normal}.`)));
+  }
+  private draw() {
+    const bike = getCar(this.car).bike, tabs = [...Object.keys(CAR_KNOBS).filter((t) => bike || t !== 'Bike'), 'Camera']; if (!tabs.includes(this.tab)) this.tab = 'Steering';
+    const id = this.tab === 'Camera' ? null : this.car, knobs = id ? CAR_KNOBS[this.tab] : CAMERA_KNOBS;
+    const pick = h<HTMLSelectElement>('select', { ariaLabel: 'Vehicle', onchange: () => { this.car = pick.value; pick.blur(); this.draw(); } }, CARS.map((c) => h('option', { value: c.id, selected: c.id === this.car }, c.name)));
+    this.el.replaceChildren(h('header', {}, h('b', {}, 'Admin'), pick, h('button.close', { ariaLabel: 'Close', onclick: () => this.toggle() }, '✕')),
+      h('div.tabs', { role: 'tablist' }, tabs.map((t) => h(t === this.tab ? 'button.on' : 'button', { role: 'tab', ariaSelected: String(t === this.tab), onclick: (e: Event) => { this.tab = t; (e.currentTarget as HTMLElement).blur(); this.draw(); } }, t))),
+      h('p.hint', {}, ABOUT[this.tab]), h('div.knobs', {}, knobs.map((k) => this.row(id, k))),
+      h('p.hint', {}, this.online() && id ? 'Races with friends always use the defaults, so they stay fair.' : 'Only you get these changes. They are kept in this browser.'),
+      h('footer', {}, h('button.ghost', { onclick: () => { this.admin.reset(id); this.draw(); } }, id ? 'Reset this vehicle' : 'Reset camera')));
+  }
+}

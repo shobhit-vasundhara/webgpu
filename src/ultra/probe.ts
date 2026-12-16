@@ -11,8 +11,9 @@ export const surroundings = target.texture;
 /** Keeps that picture live: the real trees, barriers, buildings and tunnel walls slide along the bodywork. Two of the six
  *  sides are redrawn each frame, so it lags by three frames, which cannot be seen at speed. */
 export class Probe {
-  private cube = new THREE.CubeCamera(0.4, 900, target); private face = -1; private ready = false; private floor?: THREE.Mesh;
-  constructor(private c: SceneContext) {
+  private cube = new THREE.CubeCamera(0.4, 900, target); private face = -1; private ready = false; private tick = 0; private floor?: THREE.Mesh;
+  /** `rest`: redraw a single side only every so many frames, 0 for two sides every frame. */
+  constructor(private c: SceneContext, private rest = 0) {
     for (const cam of this.cube.children) cam.layers.set(LAYER);
     const twins: [THREE.Object3D, THREE.Mesh][] = [];
     c.scene.traverse((o) => {
@@ -35,12 +36,13 @@ export class Probe {
   }
   render(renderer: THREE.WebGPURenderer) {
     if (this.cube.coordinateSystem !== renderer.coordinateSystem) { this.cube.coordinateSystem = renderer.coordinateSystem; this.cube.updateCoordinateSystem(); this.cube.updateMatrixWorld(true); }
+    if (this.ready && this.rest && ++this.tick % this.rest) return;
     const { scene } = this.c, was = renderer.getRenderTarget(), face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel();
     // Shadows already drawn are reused: a fresh set for each side would cost more than the rest of the frame.
     const held: [THREE.LightShadow, boolean, boolean][] = [];
     const hold = (s: THREE.LightShadow) => { held.push([s, s.autoUpdate, s.needsUpdate]); s.autoUpdate = false; s.needsUpdate = false; };
     scene.traverse((o) => { const l = o as THREE.DirectionalLight; if (l.isLight && l.shadow) { hold(l.shadow); for (const n of (l.shadow as any).shadowNode?._shadowNodes ?? []) hold(n.shadow); } });
-    const sides = this.ready ? 2 : 6; this.ready = true;
+    const sides = !this.ready ? 6 : this.rest ? 1 : 2; this.ready = true;
     for (let i = 0; i < sides; i++) {
       this.face = (this.face + 1) % 6;
       renderer.setRenderTarget(target, this.face); renderer.render(scene, this.cube.children[this.face] as THREE.PerspectiveCamera);

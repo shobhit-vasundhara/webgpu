@@ -1,5 +1,5 @@
 import RAPIER from '@dimforge/rapier3d-compat';
-import { BODY, getCar, STOCK, tune, type TunedSpec, type Upgrades } from './cars';
+import { BODY, getCar, STOCK, tune, type CarSpec, type TunedSpec, type Upgrades } from './cars';
 import { CHECKPOINTS, DT, GRAVITY } from './constants';
 import { F_RECOVER, NEUTRAL, type DriverInput } from './input';
 import { CANISTER, SURGE_TIME } from './items';
@@ -8,7 +8,6 @@ import { newSurface, type Track } from './track';
 import { inertia, newTelemetry, newVehicleState, OUT_TIME, SPIN_TIME, stepVehicle, type Telemetry, type VehicleState } from './vehicle';
 
 const here = newSurface();
-const COAST: DriverInput = Object.freeze({ throttle: 0, brake: 0.25, steer: 0, flags: 0 });
 let ready: Promise<void> | undefined;
 export const initPhysics = () => (ready ??= RAPIER.init());
 
@@ -31,9 +30,9 @@ export class SimCar {
   bonus = { kind: 0, tick: -1 };
   /** Last time a rival's spin knocked this car out: whose, and on which tick, for callouts. Not simulation state. */
   knocked = { by: -1, tick: -1 };
-  /** Out of contact with other cars, while spinning. Follows the state, so a rewind puts it right. */
+  /** Out of contact with other cars, while spinning or once finished online. Follows the state, so a rewind puts it right. */
   ghost = false;
-  constructor(readonly id: number, readonly body: RAPIER.RigidBody, specId: string, up: Upgrades) { this.spec = tune(getCar(specId), up); }
+  constructor(readonly id: number, readonly body: RAPIER.RigidBody, specId: string, readonly up: Upgrades) { this.spec = tune(getCar(specId), up); }
 }
 /** Full per-car state as a flat array, used by snapshots and rollback. */
 export const STATE_FLOATS = 36;
@@ -57,8 +56,8 @@ export class RaceSim {
   readonly cars: SimCar[] = [];
   tick = 0;
   startTick = Infinity;
-  /** Online: cars roll to a stop after finishing, on server and client alike. */
-  autoStop = false;
+  /** Online: whoever has finished drives on, but passes through the others, so nobody's race is spoiled. Server and client alike. */
+  finishedGhosts = false;
 
   constructor(readonly track: Track, readonly laps: number, readonly rules: Readonly<Rules> = DEFAULT_RULES) {
     this.world = new RAPIER.World(vec(0, -GRAVITY, 0));
@@ -80,6 +79,12 @@ export class RaceSim {
     this.place(car, slot);
     this.cars.push(car);
     return car;
+  }
+
+  /** Changes how a car drives, mid-race if need be. Solo only: a room's server would not know. */
+  retune(car: SimCar, spec: CarSpec) {
+    car.spec = tune(spec, car.up);
+    car.body.setAdditionalMassProperties(spec.mass, vec(), inertia(spec.mass), { x: 0, y: 0, z: 0, w: 1 }, true);
   }
 
   place(car: SimCar, slot: number) {
@@ -111,8 +116,7 @@ export class RaceSim {
       const pr = c.progress;
       pr.cooldown = Math.max(0, pr.cooldown - DT);
       if (c.input.flags & F_RECOVER && !pr.cooldown && !locked) this.recover(c);
-      const input = this.autoStop && pr.finish ? COAST : c.input;
-      stepVehicle(c.body, c.state, c.spec, input, this.track, c.tel, locked);
+      stepVehicle(c.body, c.state, c.spec, c.input, this.track, c.tel, locked);
       if (c.tel.bonus) c.bonus = { kind: c.tel.bonus, tick: this.tick };
     }
     if (this.rules.contact) this.spins();
@@ -124,14 +128,15 @@ export class RaceSim {
   /** A car in a full-turn spin knocks out every rival its ends sweep over. The spinning cars themselves leave the contact
    *  solver: a tail coming round at 30 m/s would fling the other car into the air instead of across the road. */
   private spins() {
+    const out = (c: SimCar) => this.finishedGhosts && c.progress.finish > 0;
     for (const a of this.cars) {
-      const ghost = a.state.spin !== 0;
+      const ghost = a.state.spin !== 0 || out(a);
       if (ghost !== a.ghost) { a.ghost = ghost; a.body.collider(0).setCollisionGroups(ghost ? NO_CONTACT : CONTACT); }
       // The first instant of the spin is only the wind-up.
-      if (!ghost || !a.active || a.state.out || Math.abs(a.state.spin) > SPIN_TIME * 0.78) continue;
+      if (!a.state.spin || out(a) || !a.active || a.state.out || Math.abs(a.state.spin) > SPIN_TIME * 0.78) continue;
       const p = a.body.translation(), reach = Math.max(a.spec.hull.front, a.spec.hull.rear) + SPIN_REACH;
       for (const b of this.cars) {
-        if (a === b || !b.active) continue;
+        if (a === b || !b.active || out(b)) continue;
         const o = b.body.translation(), x = p.x - o.x, z = p.z - o.z;
         if (Math.abs(p.y - o.y) > 1.6 || x * x + z * z > 36) continue;
         // Distance from this car's centre to the nearest point of the rival's body.

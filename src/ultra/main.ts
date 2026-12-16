@@ -5,7 +5,7 @@ import { extras } from '../client/render/extras';
 import { ladder } from '../client/render/quality';
 import { ultra } from './extras';
 
-ladder.names = ['real-lite', 'real', 'real-max']; ladder.labels = ['Smooth', 'Real', 'Max'];
+ladder.names = ['real-low', 'real-lite', 'real', 'real-max']; ladder.labels = ['Light', 'Smooth', 'Real', 'Max'];
 save.suffix = ':ultra';
 extras.on = ultra;
 void import('../client/main');

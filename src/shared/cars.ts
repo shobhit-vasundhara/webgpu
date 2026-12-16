@@ -24,6 +24,12 @@ export interface CarSpec {
   /** How fast a key winds the steering in, against the usual (1). A light, high-grip car turns in faster than the
    *  driver expects at the same rate, so it gets a slower one. Keys only: a stick is metered by the hand. */
   steerResponse?: number;
+  /** How far full steering turns the car, against the usual (1). Below 1 it asks for less than the tyres could give. */
+  steerAngle?: number;
+  /** How fast the steering comes back to straight, against the usual (1). */
+  steerReturn?: number;
+  /** Braking force, against the usual (1). */
+  brakes?: number;
   /** Stars needed to unlock, for cars not listed in career.ts. */
   stars?: number;
   /** Attribution for the credits screen. */
@@ -34,6 +40,8 @@ export interface CarSpec {
   livery?: boolean;
   /** A motorcycle: one wheel per axle and a rider, leaning into turns. Only its looks differ; it is simulated like any car. */
   bike?: boolean;
+  /** Bikes, for show: lean per g of cornering, deepest lean (rad), how fast it tips (per second), wheelie height. */
+  lean?: number; leanMax?: number; leanSpeed?: number; wheelie?: number;
   /** Collision footprint in metres, measured from the model. */
   hull: { halfWidth: number; front: number; rear: number };
 }
@@ -125,7 +133,9 @@ export const CARS: CarSpec[] = [
     id: 'supersport', bike: true, paint: 'carmine', name: 'Ducati SuperSport S', tagline: 'Two wheels. Leans hard, lifts its nose, slips through any gap', kit: 'street', model: 'supersport', hull: { halfWidth: 0.5, front: 1.12, rear: 1 },
     // Heavier than the real machine with its rider, so that a brush with a car is a shove and not a launch.
     mass: 640, torque: 560, gears: [3.1, 2.35, 1.86, 1.52, 1.28, 1.1], finalDrive: 3.4,
-    drag: 0.42, downforce: 1.2, gripFront: 1.82, gripRear: 1.93, driveFront: 0, steerResponse: 0.85,
+    drag: 0.42, downforce: 1.2, gripFront: 1.82, gripRear: 1.93, driveFront: 0,
+    // A light bike darts about on a car's steering: it turns less for the same key, and winds in and out more gently.
+    steerAngle: 0.6, steerResponse: 0.6, steerReturn: 0.6,
     topSpeed: 248, nitroThrust: 8, driftAngle: 32 * deg, exhaust: [0.16, 0.36, -0.46, -1],
     stats: { speed: 0.93, acceleration: 0.98, handling: 0.92, drift: 0.5, nitro: 0.9 },
     credit: 'Motorcycle: "Motorcycle [Ducati Super Sports]" by Noah; rider: "Racer Girl" by Peter_D. Both from Sketchfab, CC BY 4.0, modified.',

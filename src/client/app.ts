@@ -6,6 +6,7 @@ import { initPhysics } from '../shared/sim';
 import { DEFAULT_TRACK, getTrack } from '../shared/tracks';
 import { GameAudio } from './audio/audio';
 import { brief, nextEvent, prize, starsFor, unlocked, type CareerEvent } from './game/career';
+import { Admin } from './game/admin';
 import { Style } from './game/style';
 import { InputSystem } from './game/input';
 import { RaceView } from './game/race-view';
@@ -17,7 +18,9 @@ import { NetSession } from './net/session';
 import { Assets } from './render/assets';
 import { Engine } from './render/engine';
 import { ladder } from './render/quality';
+import { AdminPanel } from './ui/admin';
 import { clock, h } from './ui/dom';
+import { finale } from './ui/finale';
 import { Coach } from './ui/coach';
 import { Hud, type Goal } from './ui/hud';
 import { touchPad } from './ui/touch';
@@ -48,11 +51,14 @@ function roomGoal(s: RoomState, session: Session, style: Style): Goal {
 
 export type Screen ='menu' | 'solo' | 'online' | 'garage' | 'profile' | 'settings' | 'lobby' | 'welcome' | 'career' | 'tracks';
 const SHOT: Record<Screen, Shot> = { menu: 'menu', solo: 'side', online: 'lobby', garage: 'garage', profile: 'side', settings: 'menu', lobby: 'lobby', welcome: 'garage', career: 'side', tracks: 'fly' };
-interface Race { session: Session; view: RaceView; hud: Hud; done: boolean; top: number; drift: number; hits: number; hitAt: number; style: Style; coach?: Coach; event?: CareerEvent; credits: number }
+/** How long the finale has the screen before the results open, seconds. */
+const FINALE = 4.6;
+interface Race { session: Session; view: RaceView; hud: Hud; done: boolean; top: number; drift: number; hits: number; hitAt: number; style: Style; coach?: Coach; event?: CareerEvent; credits: number; finale: number }
 
 /** Game flow: boot, menus, races. Subsystems never talk to each other directly; they meet here. */
 export class App {
   readonly settings = loadSettings(); readonly audio = new GameAudio(this.settings); readonly input = new InputSystem(this.settings); readonly lobby = new Lobby();
+  readonly admin = new Admin(); readonly adminPanel = new AdminPanel(this.admin, () => this.settings.car, () => !!this.lobby.room);
   /** A player's own .glb, swapped in locally for their own car only; never saved, never sent to other players. */
   customCar: File | null = null; customCarError = '';
   engine!: Engine; event?: CareerEvent; lan: string[] = []; track = DEFAULT_TRACK; rivals = 5; difficulty = 0.75;
@@ -64,7 +70,7 @@ export class App {
   constructor(private canvas: HTMLCanvasElement, private ui: HTMLElement) {}
 
   async boot() {
-    this.ui.append(this.page, this.toastEl, this.loading); this.showLoading('Starting engine', 0);
+    this.ui.append(this.page, this.adminPanel.el, this.toastEl, this.loading); this.showLoading('Starting engine', 0);
     const q = new URLSearchParams(location.search);
     // Chrome's WebGPU on Windows runs on Dawn/D3D12, which is well behind this game's WebGL2 path on
     // the same hardware; macOS's Metal backend has no such gap, so only Windows needs the fallback.
@@ -72,7 +78,7 @@ export class App {
     this.engine = new Engine(this.canvas, this.settings.quality === 'auto' ? ladder.names[Math.min(1, ladder.names.length - 1)] : this.settings.quality, q.has('webgl') || (windows && !q.has('webgpu')));
     await Promise.all([this.engine.init(), initPhysics(), document.fonts.load('800 20px "Saira Variable"').catch(() => null)]);
     const auto = this.settings.quality === 'auto', known = this.settings.tier?.gpu === this.gpuKey; if (!known) this.settings.tier = undefined;
-    if (auto) this.engine.setQuality(this.settings.tier?.name ?? this.engine.guess());
+    this.engine.auto = auto; this.engine.scale = this.settings.tier?.scale ?? 1; this.engine.setQuality(auto ? this.settings.tier?.name ?? this.engine.guess() : this.engine.quality.name);
     this.assets = new Assets(this.engine.renderer, () => this.engine.quality.anisotropy); this.assets.onProgress = (f) => { if (this.loading.classList.contains('on')) this.showLoading('Loading world', f * 0.8); }; // never opens the screen by itself
     this.perf = new Perf(this.engine); this.ui.append(this.perf.el); this.wire();
     await this.openWorld(this.track); if (auto && !known) await this.calibrate();
@@ -99,15 +105,30 @@ export class App {
     try { localStorage.setItem(key, g); } catch { /* private mode */ }
     setTimeout(() => this.toast(msg, true), 1500);
   }
-  private get gpuKey() { return `${this.engine.backend} ${this.engine.gpu}`; }
-  /** First visit on this hardware: time real frames and step down before the first race, not during it. */
+  /** The number changes when tiers or their measurement change, so that every machine is measured afresh. */
+  private get gpuKey() { return `2 ${this.engine.backend} ${this.engine.gpu}`; }
+  /** First visit on this hardware: time real frames and settle on a tier before the first race, not during it. */
   private async calibrate() {
-    const ms = await this.engine.measure(this.world!.scene), order = ladder.names, from = order.indexOf(this.engine.quality.name), to = Math.max(0, from - (ms > 40 ? 4 : ms > 22 ? 2 : ms > 11 ? 1 : 0));
-    this.settings.tier = { gpu: this.gpuKey, name: order[to] }; this.save();
-    if (to !== from) { this.engine.setQuality(order[to]); await this.openWorld(this.track); }
+    const order = ladder.names, top = order.indexOf(this.engine.guess()) + 1, time = () => this.engine.measure(this.world!.scene, 15, 400);
+    const use = async (i: number) => { this.settings.tier = { gpu: this.gpuKey, name: order[i] }; this.engine.setQuality(order[i]); await this.openWorld(this.track); return time(); };
+    let at = order.indexOf(this.engine.quality.name), ms = await time();
+    // A card this quick deserves the next tier, if it keeps the pace there.
+    if (ms < 5 && at < top && at < order.length - 2) { const more = await use(at + 1); if (more < 10) { at++; ms = more; } else ms = await use(at); }
+    for (let tries = 0; ms > 14.5 && at > 0 && tries < 3; tries++) ms = await use((at = Math.max(0, at - (ms > 30 ? 2 : 1))));
+    // Still slow on the lightest tier: fewer pixels, decided now so that no race changes resolution.
+    const scale = at === 0 && ms > 14.5 ? Math.max(0.7, Math.sqrt(13 / ms)) : 1;
+    this.settings.tier = { gpu: this.gpuKey, name: order[at], scale }; this.engine.scale = scale; this.engine.resize(); this.save();
   }
 
+  /** The player's own values on the car being driven and its camera. */
+  private retune() {
+    const r = this.race; if (!r) return;
+    r.view.camera.tweak = this.admin.camera;
+    if (!r.session.online) r.session.sim.retune(r.view.local.car, this.admin.spec(r.view.local.car.spec.id));
+  }
   private wire() {
+    this.admin.onChange = () => this.retune();
+    addEventListener('keydown', (e) => { if (e.code === 'KeyT' && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && !(e.target as HTMLElement).closest?.('input:not([type=range]),select') && !Object.values(this.settings.keys).some((k) => k.includes('KeyT'))) this.adminPanel.toggle(); });
     this.input.onAction = (a) => { if (!this.race) { if (a === 'pause' && this.screen !== 'menu' && this.screen !== 'lobby') this.page.querySelector<HTMLButtonElement>('.back')?.click(); return; } if (a === 'camera') this.race.view.camera.cycle(); else if (!this.race.done) this.setPaused(!this.paused); };
     this.input.onPad = (b) => {
       if (this.race && !this.paused && !this.race.done) return;
@@ -147,7 +168,9 @@ export class App {
   private openWorld(id: string) { const job = this.busy.then(() => this.loadWorld(id)); this.busy = job.catch(() => undefined); return job; }
   private async loadWorld(id: string) {
     this.track = id;
-    const want = this.settings.quality === 'auto' && this.settings.tier?.name; if (want && want !== this.engine.quality.name) { this.endRace(); this.engine.setQuality(want); }
+    const want = this.settings.quality === 'auto' && this.settings.tier?.name, scale = this.settings.tier?.scale ?? 1;
+    if (want && scale !== this.engine.scale) { this.engine.scale = scale; this.engine.resize(); }
+    if (want && want !== this.engine.quality.name) { this.endRace(); this.engine.setQuality(want); }
     if (this.world?.track.def.id !== id || this.worldQuality !== this.engine.quality.name) {
       this.showLoading('Loading world', 0.1); await new Promise((r) => setTimeout(r, 40));
       this.endRace(); this.stage?.dispose(); this.stage = undefined; this.world?.dispose();
@@ -159,9 +182,9 @@ export class App {
     }
   }
   async setTrack(id: string) { if (id === this.track && this.world?.track.def.id === id) return; await this.openWorld(id); this.hideLoading(); }
-  applyQuality() { const q = this.settings.quality; this.engine.auto = true; if (q === 'auto') this.settings.tier = undefined; this.engine.setQuality(q === 'auto' ? this.engine.guess() : q); }
+  applyQuality() { const q = this.settings.quality; this.engine.auto = q === 'auto'; this.engine.scale = 1; if (q === 'auto') this.settings.tier = undefined; this.engine.setQuality(q === 'auto' ? this.engine.guess() : q); }
   save() { saveSettings(this.settings); }
-  saveCar() { this.save(); void this.stage?.show(this.settings.car, this.settings.paint); this.lobby.room?.send('car', { car: this.settings.car, paint: this.settings.paint }); }
+  saveCar() { this.save(); this.adminPanel.follow(); void this.stage?.show(this.settings.car, this.settings.paint); this.lobby.room?.send('car', { car: this.settings.car, paint: this.settings.paint }); }
   /** Local-only: everyone else, and the server, still see the stock car for this slot. */
   async setCustomCar(file: File | null) {
     this.customCarError = '';
@@ -214,10 +237,10 @@ export class App {
     };
     hud.onBeep = (go) => this.audio.beep(go); hud.onLap = () => this.audio.lap();
     view.update(1 / 60, false); await this.engine.warm(this.world!.scene);
-    this.race = { session, view, hud, done: false, top: 0, drift: 0, hits: 0, hitAt: 0, style, coach, event, credits: 0 }; this.paused = false; this.input.enabled = true; this.last = performance.now();
+    this.race = { session, view, hud, done: false, top: 0, drift: 0, hits: 0, hitAt: 0, style, coach, event, credits: 0, finale: 0 }; this.paused = false; this.input.enabled = true; this.last = performance.now(); this.retune();
     this.audio.startRace(view.local, view.views); this.page.replaceChildren(hud.el); (document.activeElement as HTMLElement)?.blur?.(); this.hideLoading();
   }
-  private endRace() { if (!this.race) return; this.audio.stopRace(); this.race.view.dispose(true); this.race.session.dispose(); this.race = undefined; this.paused = false; this.world?.items.setPickups(true); }
+  private endRace() { if (!this.race) return; this.page.classList.remove('over'); this.ui.querySelector('.finale')?.remove(); this.audio.stopRace(); this.race.view.dispose(true); this.race.session.dispose(); this.race = undefined; this.paused = false; this.world?.items.setPickups(true); }
   private async toMenu(s: Screen) { this.endRace(); await this.openWorld(this.track); this.hideLoading(); this.go(s); }
 
   private setPaused(p: boolean) {
@@ -225,6 +248,7 @@ export class App {
     if (!p) { this.page.replaceChildren(r.hud.el); (document.activeElement as HTMLElement)?.blur?.(); return; }
     const online = r.session.online, b = (t: string, f: () => void, c = 'ghost') => h('button.' + c, { onclick: f }, t);
     this.page.replaceChildren(r.hud.el, h('section.panel.paused', {}, h('header', {}, h('h1', {}, 'Paused'), online && h('p', {}, 'The race goes on without you.')), b('Resume', () => this.setPaused(false), 'primary'), h('div.pause-gear', {}, ...screens.gearbox(this)),
+      b('Admin: tune handling (T)', () => { if (this.adminPanel.el.hidden) this.adminPanel.toggle(); this.setPaused(false); }),
       !online && b('Restart', () => void this.startSolo()), b('Settings', () => this.page.replaceChildren(r.hud.el, screens.settings(this, () => this.setPaused(true)))), b(online ? 'Leave race' : 'Quit to menu', () => { if (online) this.leaveRoom(); else void this.toMenu('menu'); })));
   }
 
@@ -234,7 +258,17 @@ export class App {
     const classified = (x?: screens.ResultRow) => !!(x?.time || x?.score);
     if (first) { s.races++; s.onboarded = true; if (rows[0]?.me && classified(rows[0]) && rows.length > 1) s.wins++; const b = r.hud.bestLap, id = this.track; if (b && (!s.best[id] || b < s.best[id])) s.best[id] = b; const me = rows.findIndex((x) => x.me); r.credits = classified(rows[me]) ? prize(rows.length > 1 ? me + 1 : 0, newStars, r.style.total) : 0; s.credits += r.credits; this.save(); }
     const stats: [string, string][] = [['Best lap', r.hud.bestLap ? clock(r.hud.bestLap) : 'None'], ['Top speed', `${Math.round(r.top * k)} ${s.units === 'kmh' ? 'km/h' : 'mph'}`], ['Time drifting', r.drift.toFixed(1) + ' s'], ['Style points', r.style.total.toLocaleString('en')], ['Contacts', String(r.hits)], ['Credits earned', `+${r.credits}`]];
-    this.page.replaceChildren(screens.results(rows, stats, buttons, award, table)); if (this.input.padName) buttons[0]?.focus();
+    // No button takes the focus: the drift key and pad button would press it while the player drives on.
+    (document.activeElement as HTMLElement)?.blur?.(); this.page.classList.add('over');
+    this.page.replaceChildren(r.hud.el, screens.results(rows, stats, buttons, award, table, true));
+  }
+  /** The local car has just crossed the line. */
+  private celebrate(r: Race) {
+    const { sim } = r.session, me = r.view.local.car, room = r.session.online ? this.lobby.room?.state : undefined;
+    const ranked = sim.cars.length > 1 && (r.event ? r.event.mode === 'race' : room ? room.mode !== 'drift' : this.mode === 'race'); // a drift battle is settled by its score
+    const place = ranked ? sim.ranking().indexOf(me) + 1 : 0;
+    r.finale = performance.now() + FINALE * 1000; if (this.paused) this.setPaused(false);
+    this.ui.append(finale(place, FINALE)); this.audio.finale(place > 3);
   }
   private finishSolo(r: Race) {
     r.style.update(0);
@@ -273,6 +307,8 @@ export class App {
         } else if (s.phase === 'loading' && this.race) { this.showWaiting(room);
         } else if (s.phase === 'race' && this.waiting.isConnected) { this.waiting.remove();
         } else if (s.phase === 'results' && phase !== 'results' && this.race) {
+          // Last one over the line: the finale plays out first.
+          const wait = this.race.finale - performance.now(); if (wait > 0) await new Promise((r) => setTimeout(r, wait)); if (s.phase !== 'results' || !this.race) return;
           phase = 'results'; const host = s.host === room.sessionId, drift = s.mode === 'drift', series = s.rounds > 1, more = s.round < s.rounds;
           const list = ([...s.players.entries()] as [string, PlayerState][]).sort((a, b) => a[1].place - b[1].place);
           const rows = list.map(([id, p]) => ({ name: p.name, car: getCar(p.car).name, time: p.time, score: drift ? p.style : undefined, me: id === room.sessionId }));
@@ -342,7 +378,7 @@ export class App {
         const me = r.view.local, i = Math.max(0, me.car.state.hint), tick = me.car;
         if (!tick.progress.finish) { r.top = Math.max(r.top, tick.tel.speed); if (tick.state.drift) r.drift += dt; }
         this.audio.update(me, this.engine.camera, this.world!.sky[i], dt, false); r.style.update(dt); this.world!.items.update(dt); r.coach?.update(dt, me.car, r.session.sim.tick > r.session.sim.startTick); r.view.update(dt, this.input.lookBack); this.lights(r); r.hud.update(dt, this.lobby.rtt, this.connected);
-        if (tick.progress.finish && !r.done && !r.session.online && (r.session.sim.tick - r.session.sim.startTick - tick.progress.finish) * DT > 2) this.finishSolo(r);
+        if (tick.progress.finish && !r.done) { if (!r.finale) this.celebrate(r); else if (!r.session.online && now > r.finale) this.finishSolo(r); }
       } else this.audio.update(r.view.local, this.engine.camera, 1, dt, true);
     } else this.stage?.update(dt);
     if (this.world) this.engine.render(this.world.scene);
@@ -352,7 +388,7 @@ export class App {
     if (r && !this.paused && this.settings.quality === 'auto' && this.engine.struggling(ms, target)) {
       // Switching now would recompile every shader mid-corner, so the lighter tier waits for the next race.
       const order = ladder.names, n = order.indexOf(this.engine.quality.name);
-      if (n > 0) { this.settings.tier = { gpu: this.gpuKey, name: order[n - 1] }; this.save(); this.toast('Graphics will be lighter from the next race'); }
+      if (n > 0 || this.engine.scale > 0.71) { this.settings.tier = n > 0 ? { gpu: this.gpuKey, name: order[n - 1] } : { gpu: this.gpuKey, name: order[0], scale: Math.max(0.7, this.engine.scale * 0.85) }; this.save(); this.toast('Graphics will be lighter from the next race'); }
     }
   }
 }

@@ -12,6 +12,8 @@ const F = new THREE.Vector3(), P = new THREE.Vector3(), U = new THREE.Vector3(),
 export class ChaseCamera {
   mode: CameraMode = 'chase';
   shakeScale = 1;
+  /** Admin settings: distance, height and follow speed as multiples, field of view in extra degrees. */
+  tweak: { distance?: number; height?: number; fov?: number; follow?: number } = {};
   private yaw = 0; private pitch = 0; private dist = 5; private fov = 62; private roll = 0; private lagX = 0;
   private kick = 0; private prevSpeed = 0; private accel = 0; private y = 0; private t = 0; private ready = false;
   private lift = 0;
@@ -31,7 +33,7 @@ export class ChaseCamera {
     const off = clamp(wrap(travel - heading), -0.8, 0.8), target = tel.spin ? travel : heading + off * 0.58; // a spin turns the car, not the view
     const pitch = Math.asin(clamp(tel.spin ? vel.y / Math.max(speed, 6) : f.y, -1, 1));
     if (!this.ready) { this.yaw = target; this.pitch = pitch; this.y = pos.y; this.prevSpeed = speed; this.accel = 0; this.ready = true; }
-    this.yaw += wrap(target - this.yaw) * (1 - Math.exp(-dt * lerp(7, 11, k)));
+    this.yaw += wrap(target - this.yaw) * (1 - Math.exp(-dt * lerp(7, 11, k) * (this.tweak.follow ?? 1)));
     this.pitch = damp(this.pitch, pitch, 5, dt);
     this.y = damp(this.y, pos.y, 26, dt);
     const a = clamp((speed - this.prevSpeed) / Math.max(dt, 1e-3), -40, 30); this.prevSpeed = speed;
@@ -41,9 +43,9 @@ export class ChaseCamera {
     this.t += dt;
 
     const far = this.mode === 'far';
-    const wantDist = (far ? 7.6 : 5.75) + k * 0.55 + this.accel * 0.028 + boost * 0.55 + punch * 1.5; // the car leaps ahead as the nitro lights, then the view catches up
+    const wantDist = (far ? 7.6 : 5.75) * (this.tweak.distance ?? 1) + k * 0.55 + this.accel * 0.028 + boost * 0.55 + punch * 1.5; // the car leaps ahead as the nitro lights, then the view catches up
     this.dist = damp(this.dist, wantDist, 5, dt);
-    this.fov = damp(this.fov, 60 + 15 * k * k + boost * 8 + punch * 7, 4.5 + punch * 4, dt);
+    this.fov = damp(this.fov, 60 + (this.tweak.fov ?? 0) + 15 * k * k + boost * 8 + punch * 7, 4.5 + punch * 4, dt);
     const buzz = (0.0022 * k * k + boost * 0.0035 + punch * 0.008 + tel.rough * 0.006 + this.kick * 0.03) * this.shakeScale;
     const n = (s: number) => Math.sin(this.t * s) * 0.6 + Math.sin(this.t * s * 1.73 + 1.3) * 0.4;
 
@@ -64,7 +66,7 @@ export class ChaseCamera {
     }
     const slope = lookBack ? -Math.sin(this.pitch) : Math.sin(this.pitch);
     this.lagX = damp(this.lagX, -tel.slipAngle * 0.5, 4, dt);
-    const h = far ? 2.3 : 1.72;
+    const h = (far ? 2.3 : 1.72) * (this.tweak.height ?? 1);
     cam.position.set(pos.x - dx * this.dist + dz * this.lagX, this.y + h - slope * this.dist, pos.z - dz * this.dist - dx * this.lagX);
     cam.position.x += n(41) * buzz * 5; cam.position.y += n(47) * buzz * 5;
     this.look.set(pos.x + dx * 7, this.y + 0.82 + slope * 7, pos.z + dz * 7);

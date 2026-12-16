@@ -89,7 +89,7 @@ export class Hud {
       this.lapNo = pr.lap; this.lapStart = race;
     }
     const i = Math.max(0, st.hint), v = me.body.linvel(), along = v.x * sim.track.tx[i] + v.z * sim.track.tz[i];
-    this.wrong = along < -5 && st.gear > 0 ? this.wrong + dt : 0; this.flash = Math.max(0, this.flash - dt);
+    this.wrong = along < -5 && st.gear > 0 && !pr.finish ? this.wrong + dt : 0; this.flash = Math.max(0, this.flash - dt);
     this.set(this.msg, !connected ? 'Connection lost. Reconnecting' : this.wrong > 0.8 ? 'Wrong way' : this.flash > 0 ? this.cache.get(this.msg) ?? '' : ''); this.msg.classList.toggle('bad', !connected || this.wrong > 0.8);
     const live = Math.round(this.style.live); if (live > 15) this.set(this.drift, `Drift ${live}`); this.drift.classList.toggle('on', live > 15);
     this.set(this.score, (this.style.total + live).toLocaleString('en')); this.set(this.goalEl, race > 0 ? this.goal.live?.() ?? '' : ''); this.brief.classList.toggle('off', race > -3.1);

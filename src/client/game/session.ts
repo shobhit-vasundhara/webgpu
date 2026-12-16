@@ -53,7 +53,7 @@ export class LocalSession implements Session {
     while (this.acc >= DT) {
       this.acc -= DT;
       const me = this.sim.cars[0], t = performance.now(), pace = this.sim.distance(me);
-      me.input = this.driveSelf || me.progress.finish ? this.autopilot!.drive(this.sim, pace) : sample();
+      me.input = this.driveSelf ? this.autopilot!.drive(this.sim, pace) : sample();
       // Hold the grid during the countdown: steering toward the racing line this early is what
       // was sliding every rival off its staggered box and into one lane before lights out.
       const locked = this.sim.tick < this.sim.startTick;
