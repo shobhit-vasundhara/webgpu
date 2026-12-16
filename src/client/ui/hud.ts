@@ -26,7 +26,7 @@ export class Hud {
   private nitro = h('i'); private nitroBox = h('div.nitro', {}, this.nitro); private gates = h('i'); private count = h('div.count'); private msg = h('div.msg'); private net = h('div.net'); private board = h('ol.board'); private drift = h('div.drift');
   private goal: Goal; private brief = h('div.brief'); private pops = h('div.pops'); private turn = h('div.turn'); private goalEl = h('div.goal'); private score = h('b', {}, '0');
   private cuts: Element[] = []; private tags: NameTags;
-  private lastCount = 99; private lapNo = 0; private lapStart = 0; private lapBest = 0; private wrong = 0; private flash = 0; private boardAt = 0;
+  private lastCount = 99; private lapNo = 0; private lapStart = 0; private lapBest = 0; private wrong = 0; private flash = 0; private boardAt = 0; private over = false;
 
   constructor(private view: RaceView, private settings: Settings, private style: Style, goal: Goal, onPause: () => void) {
     const { session } = view, t = session.sim.track, sim0 = session.sim; this.map = outline(t.px, t.pz);
@@ -88,6 +88,8 @@ export class Hud {
       const t = race - this.lapStart; if (this.lapNo > 0) { this.lapBest = this.lapBest ? Math.min(this.lapBest, t) : t; this.set(this.best, `Best lap ${clock(this.lapBest)}`); this.say(pr.lap === sim.laps ? 'Final lap' : `Lap ${clock(t)}`); this.onLap?.(); }
       this.lapNo = pr.lap; this.lapStart = race;
     }
+    // The last lap ends at the line, not at the start of another one.
+    if (pr.finish && !this.over) { this.over = true; const t = pr.finish * DT - this.lapStart; if (!this.lapBest || t < this.lapBest) { this.lapBest = t; this.set(this.best, `Best lap ${clock(t)}`); } }
     const i = Math.max(0, st.hint), v = me.body.linvel(), along = v.x * sim.track.tx[i] + v.z * sim.track.tz[i];
     this.wrong = along < -5 && st.gear > 0 && !pr.finish ? this.wrong + dt : 0; this.flash = Math.max(0, this.flash - dt);
     this.set(this.msg, !connected ? 'Connection lost. Reconnecting' : this.wrong > 0.8 ? 'Wrong way' : this.flash > 0 ? this.cache.get(this.msg) ?? '' : ''); this.msg.classList.toggle('bad', !connected || this.wrong > 0.8);
@@ -100,5 +102,5 @@ export class Hud {
   }
   pop(text: string, pts: number, kind: string) { const e = h('div.' + kind, {}, text, pts ? h('b', {}, `+${pts}`) : null); this.pops.append(e); while (this.pops.children.length > 3) this.pops.firstChild!.remove(); setTimeout(() => e.remove(), 1700); }
   say(t: string) { this.cache.set(this.msg, t); this.msg.textContent = t; this.flash = 2.4; }
-  get bestLap() { return this.lapBest || (this.view.local.car.progress.finish ? this.view.local.car.progress.finish * DT - this.lapStart : 0); }
+  get bestLap() { return this.lapBest; }
 }

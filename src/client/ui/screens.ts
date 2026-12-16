@@ -53,7 +53,7 @@ export function solo(app: App) {
     el.replaceChildren(h('div.scroll', {}, back(app, () => app.go('menu')), head('Quick race'), track,
       h('div.row', {}, 'Mode', segmented([['race', 'Race'], ['drift', 'Drift']], app.mode, (v) => { app.mode = v; draw(); })),
       // A drift run is a free-form practice session, not a race: rivals and difficulty are meaningless here.
-      drift ? h('p.hint', {}, 'Chain slides for style points, no rivals, no finish line. Steer and hold the drift button to slide. Steer in for a tight line, let go of the steering for a wide one, and release the button to straighten up. To link slides, keep the button down and steer the other way.')
+      drift ? h('p.hint', {}, 'Chain slides for style points, no rivals, no clock to beat. Steer and hold the drift button to slide. Steer in for a tight line, let go of the steering for a wide one, and release the button to straighten up. To link slides, keep the button down and steer the other way.')
         : [h('div.row', {}, 'Rivals', segmented([[0, 'None'], [3, '3'], [5, '5'], [7, '7']], app.rivals, (v) => { app.rivals = v; })),
           h('div.row', {}, 'Difficulty', segmented([[0.35, 'Relaxed'], [0.75, 'Skilled'], [1.05, 'Expert']], app.difficulty, (v) => { app.difficulty = v; }))],
       ...gearbox(app)),
@@ -296,7 +296,7 @@ export interface ResultRow { name: string; car: string; time: number; score?: nu
 export function results(rows: ResultRow[], stats: [string, string][], buttons: HTMLElement[], award?: HTMLElement, table?: HTMLElement, live = false) {
   const place = rows.findIndex((r) => r.me) + 1, mine = rows[place - 1], lead = rows[0]?.time, drift = mine?.score !== undefined;
   const pts = (n = 0) => `${n.toLocaleString('en')} pts`;
-  return h(live ? 'section.panel.results.driving' : 'section.panel.results', {}, h('header', {}, h('h1', {}, mine?.time || mine?.score ? (place === 1 ? 'Victory' : `${ordinal(place)} place`) : 'Not classified'), h('p', {}, drift ? `${(mine.score ?? 0).toLocaleString('en')} style points` : clock(mine?.time ?? 0))), award,
+  return h(live ? 'section.panel.results.driving' : 'section.panel.results', {}, h('header', {}, h('h1', {}, mine?.time || mine?.score ? (rows.length === 1 ? 'Finished' : place === 1 ? 'Victory' : `${ordinal(place)} place`) : 'Not classified'), h('p', {}, drift ? `${(mine.score ?? 0).toLocaleString('en')} style points` : clock(mine?.time ?? 0))), award,
     h('ol', {}, rows.map((r, i) => h(r.me ? 'li.me' : 'li', { style: `animation-delay:${i * 60}ms` }, h('b', {}, String(i + 1)), h('span', {}, r.name), h('span', {}, r.car), h('em', {}, drift ? pts(r.score) : r.time ? (i ? `+${(r.time - lead).toFixed(3)}` : clock(r.time)) : 'DNF')))),
     table, h('dl', {}, stats.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])), h('div.actions', {}, buttons));
 }

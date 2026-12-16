@@ -66,7 +66,7 @@ export class RaceView {
   dispose(keepWorld = false) {
     for (const v of this.views) v.model.dispose();
     this.lamp?.target.removeFromParent(); this.lamp?.removeFromParent(); this.lamp?.dispose();
-    this.fx.group.removeFromParent(); this.skids.mesh.removeFromParent(); this.wind.dispose();
+    this.fx.dispose(); this.skids.dispose(); this.wind.dispose();
     if (!keepWorld) this.world.dispose();
   }
 }

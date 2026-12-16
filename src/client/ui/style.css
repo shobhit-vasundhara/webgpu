@@ -235,17 +235,16 @@ circle.pad{fill:var(--hot)!important}circle.ramp{fill:#ffc23d!important}circle.n
 .finale{position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:3;display:grid;place-items:center;transition:opacity .45s;--tint:#ffc23d}
 .finale.p2{--tint:#dfe6ee}.finale.p3{--tint:#e39a5f}.finale.p0{--tint:var(--paper)}.finale.off{opacity:0}
 .finale .flash{position:absolute;inset:0;background:var(--tint);opacity:0;animation:fin-flash .7s ease-out}@keyframes fin-flash{from{opacity:.75}}
-.finale .rays{position:absolute;left:50%;top:27%;width:150vmax;height:150vmax;margin:-75vmax;background:repeating-conic-gradient(var(--tint) 0 7deg,transparent 7deg 20deg);opacity:.13;-webkit-mask:radial-gradient(closest-side,#000 8%,transparent 62%);mask:radial-gradient(closest-side,#000 8%,transparent 62%);animation:fin-turn 26s linear infinite}@keyframes fin-turn{to{transform:rotate(1turn)}}
+.finale .rays{position:absolute;left:50%;top:27%;width:100vmax;height:100vmax;margin:-50vmax;background:repeating-conic-gradient(var(--tint) 0 7deg,transparent 7deg 20deg);opacity:.13;-webkit-mask:radial-gradient(closest-side,#000 8%,transparent 62%);mask:radial-gradient(closest-side,#000 8%,transparent 62%);animation:fin-turn 26s linear infinite}@keyframes fin-turn{to{transform:rotate(1turn)}}
 .finale .words{position:relative;text-align:center;margin-bottom:46vh;text-shadow:0 4px 30px rgb(0 0 0/.6)}
 .finale small{display:block;font-size:clamp(20px,3vw,38px);font-weight:750;font-stretch:88%;animation:fin-up .5s .35s both}
 .finale b{display:flex;justify-content:center;font-size:clamp(72px,min(16vw,27vh),280px);line-height:.86;font-weight:900;font-stretch:76%;color:var(--tint);letter-spacing:-.02em;text-transform:uppercase}
 .finale b i{font-style:normal;display:block;animation:fin-slam .55s calc(var(--i)*.06s) cubic-bezier(.2,1.5,.4,1) both}@keyframes fin-slam{from{opacity:0;transform:scale(3.2)}60%{opacity:1}}
 .finale p{margin:12px 0 0;font-size:clamp(19px,2.4vw,34px);font-weight:700;font-stretch:90%;animation:fin-up .5s .75s both}@keyframes fin-up{from{opacity:0;transform:translateY(26px)}}
-.finale>span{position:absolute;bottom:8%;animation:fin-x var(--t) var(--d) cubic-bezier(.1,.7,.4,1) both}@keyframes fin-x{to{transform:translateX(var(--x))}}
-.finale>span i{display:block;width:11px;height:19px;background:hsl(calc(var(--c)*72 + 16) 95% 60%);animation:fin-y var(--t) var(--d) both}
+.finale>span{position:absolute;bottom:8%;width:11px;height:19px;background:hsl(calc(var(--c)*72 + 16) 95% 60%);animation:fin-x var(--t) var(--d) cubic-bezier(.1,.7,.4,1) both,fin-y var(--t) var(--d) both}@keyframes fin-x{to{translate:var(--x) 0}}
 @keyframes fin-y{0%{transform:none;animation-timing-function:cubic-bezier(.15,.8,.4,1)}42%{transform:translateY(var(--y)) rotate3d(1,.6,.3,calc(var(--r)*.5));animation-timing-function:cubic-bezier(.5,0,.8,.6)}to{transform:translateY(30vh) rotate3d(1,.6,.3,var(--r))}}
 /* Off the podium: the letters drop in like bricks, then the last one tips over */
-.finale.lost{--tint:#ff3b2f;background:radial-gradient(ellipse at 50% 42%,rgb(8 8 10/.28),rgb(8 8 10/.72));backdrop-filter:grayscale(.85);-webkit-backdrop-filter:grayscale(.85)}
+.finale.lost{--tint:#ff3b2f;background:radial-gradient(ellipse at 50% 42%,rgb(8 8 10/.28),rgb(8 8 10/.72))}
 .finale.lost .flash{animation:none}.finale.lost b i{animation:fin-drop .75s calc(.15s + var(--i)*.13s) both}
 @keyframes fin-drop{0%{transform:translateY(-110vh) rotate(-18deg);animation-timing-function:cubic-bezier(.6,0,1,.7)}52%{transform:none;animation-timing-function:ease-out}68%{transform:translateY(-9%) rotate(3deg);animation-timing-function:ease-in}84%{transform:none}92%{transform:translateY(-2%)}to{transform:none}}
 .finale.lost b i:last-child{transform-origin:90% 96%;animation:fin-drop .75s .67s both,fin-hinge 1.5s 1.75s cubic-bezier(.3,0,.4,1) forwards}
@@ -253,5 +252,10 @@ circle.pad{fill:var(--hot)!important}circle.ramp{fill:#ffc23d!important}circle.n
 .finale.lost b{font-size:clamp(80px,min(21vw,32vh),340px)}.finale.lost p{animation-delay:1.45s}
 
 /* Results while the car is still driven: narrower, so the road stays in view */
-.results.driving{width:min(520px,46vw);padding:22px clamp(18px,2.4vw,36px);gap:16px;justify-content:safe center;z-index:2}.results.driving h1{font-size:clamp(44px,5.6vw,76px)}.results.driving li{grid-template-columns:26px 1.2fr 1fr auto}.results.driving .actions{flex-wrap:wrap}.results.driving .actions button{padding:11px 18px;font-size:15px}
+/* No blur behind it: over a moving picture the browser would redo it every frame, while the player is driving. */
+.results.driving{backdrop-filter:none;-webkit-backdrop-filter:none;width:min(520px,46vw);padding:22px clamp(18px,2.4vw,36px);gap:16px;justify-content:safe center;z-index:2}.results.driving h1{font-size:clamp(44px,5.6vw,76px)}.results.driving li{grid-template-columns:26px 1.2fr 1fr auto}.results.driving .actions{flex-wrap:wrap}.results.driving .actions button{padding:11px 18px;font-size:15px}
+/* Phones: an upright one gets the results across the top, and the steering buttons stay clear of them. */
+@media(max-width:700px){.results.driving{width:100%;bottom:auto;max-height:58vh}}
+@media(pointer:coarse){.results.driving{bottom:112px}}@media(pointer:coarse) and (max-width:700px){.results.driving{bottom:auto}.hud .br{right:auto;left:20px;bottom:112px}}
+.page:has(.paused)~.finale{display:none}
 .page.over .hud .tl,.page.over .hud .bl,.page.over .pause{visibility:hidden}

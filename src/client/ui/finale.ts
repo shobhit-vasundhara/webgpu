@@ -20,10 +20,10 @@ export function finale(place: number, seconds: number) {
   const el = h(`div.finale.${lost ? 'lost' : `p${place}`}`, { role: 'status', ariaLabel: `${word}. ${line}` },
     h('div.flash'), !lost && h('div.rays'),
     h('div.words', {}, place > 0 && h('small', {}, `${ordinal(place)} place`), h('b', {}, letters(word)), h('p', {}, line)));
-  // Confetti moves by transform alone, which the browser animates off the main thread.
-  if (!lost) for (let i = 0, n = podium ? 90 - place * 15 : 30; i < n; i++) {
+  // Confetti moves by translate and transform alone, which the browser animates off the main thread. One element each: every one is a layer.
+  if (!lost) for (let i = 0, n = podium ? 56 - place * 8 : 24; i < n; i++) {
     const r = Math.random, side = i % 2 ? 1 : -1;
-    el.append(h('span', { style: `left:${side > 0 ? -2 : 102}%;--x:${(side * (8 + r() * 78)).toFixed(0)}vw;--y:${(-25 - r() * 60).toFixed(0)}vh;--r:${(r() * 1400 - 700).toFixed(0)}deg;--d:${(r() * 0.5).toFixed(2)}s;--t:${(2.4 + r() * 1.4).toFixed(2)}s;--c:${i % 5}` }, h('i')));
+    el.append(h('span', { style: `left:${side > 0 ? -2 : 102}%;--x:${(side * (8 + r() * 78)).toFixed(0)}vw;--y:${(-25 - r() * 60).toFixed(0)}vh;--r:${(r() * 1400 - 700).toFixed(0)}deg;--d:${(r() * 0.5).toFixed(2)}s;--t:${(2.4 + r() * 1.4).toFixed(2)}s;--c:${i % 5}` }));
   }
   setTimeout(() => el.classList.add('off'), seconds * 1000 - 450); setTimeout(() => el.remove(), seconds * 1000);
   return el;

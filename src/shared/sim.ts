@@ -222,6 +222,7 @@ export class RaceSim {
   /** Total metres raced; the basis for positions. Cars still behind the first line count as negative. */
   distance(c: SimCar) {
     const L = this.track.length, pr = c.progress;
+    if (pr.finish) return this.laps * L; // driving on after the line adds nothing
     if (pr.lap === 0) return pr.s - L;
     // After the last gate but before the line, s is near L; just after a line crossing backwards it wraps as well.
     const s = pr.next === 1 && pr.s > L / 2 ? pr.s - L : pr.s;

@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { pass, uniform, vec2, vec3, vec4, float, screenUV, smoothstep, mix, Loop, Fn, interleavedGradientNoise, screenCoordinate, renderOutput, screenSize } from 'three/tsl';
+import { pass, uniform, vec2, vec3, vec4, float, screenUV, smoothstep, mix, min, max, rtt, Loop, Fn, interleavedGradientNoise, screenCoordinate, renderOutput, screenSize } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { gaussianBlur } from 'three/addons/tsl/display/GaussianBlurNode.js';
 import { fxaa } from 'three/addons/tsl/display/FXAANode.js';
@@ -20,7 +20,7 @@ export class Engine {
   /** Share of the tier's resolution that Auto settled on, for hardware too slow for the lightest tier. Set between races only. */
   scale = 1;
   /** Screen effects driven by the game each frame. */
-  readonly fx = { speedBlur: uniform(0), nitro: uniform(0), vignette: uniform(0.22), fade: uniform(0), flash: uniform(0) };
+  readonly fx = { speedBlur: uniform(0), nitro: uniform(0), vignette: uniform(0.22), fade: uniform(0), flash: uniform(0), grey: uniform(0) };
   private pipeline?: THREE.RenderPipeline;
   private built?: THREE.Scene;
   private main?: ReturnType<typeof pass>;
@@ -107,7 +107,10 @@ export class Engine {
     }
     if (q.bloom === 'simple') {
       const bright = tex.rgb.mul(smoothstep(1.6, 2.6, tex.rgb.dot(vec3(0.2126, 0.7152, 0.0722)))).min(vec3(12));
-      const glow: any = gaussianBlur(vec4(bright, 1) as any, null as any, 6, { resolutionScale: 0.25 }); this.nodes.push(glow);
+      // Drawn at half size, which averages the picture evenly, then blurred at a quarter. Given the bare colour, the blur
+      // would make a full-size picture of its own and never free it: tens of megabytes with every track change.
+      const source = rtt(vec4(bright, 1), null, null, { resolutionScale: 0.5, depthBuffer: false } as any);
+      const glow: any = gaussianBlur(source as any, null as any, 6, { resolutionScale: 0.5 }); this.nodes.push(source, glow);
       color = color.add(glow.rgb.mul(0.16));
     } else if (q.bloom) {
       const b = bloom(tex, 0.14, 0.4, 2);
@@ -117,13 +120,20 @@ export class Engine {
     color = color.rgb.mul(float(1).sub(smoothstep(0.35, 0.95, r).mul(vignette.add(nitro.mul(0.12)))));
     color = color.add(vec3(0.05, 0.16, 0.5).mul(nitro).mul(smoothstep(0.5, 0.95, r)).mul(0.16));
     color = mix(color, vec3(1.0), flash.mul(0.6)).mul(float(1).sub(fade));
-    // Gentle film grade after tone mapping: warm highlights, cool shadows, a little contrast.
+    // Gentle film grade after tone mapping: warm highlights, cool shadows, a little contrast. Colour is held back like a
+    // photograph's, most of all where it is strongest: full-strength greens, blues and reds are what reads as a cartoon.
     const out: any = renderOutput(vec4(color, 1));
-    const lum = out.rgb.dot(vec3(0.2126, 0.7152, 0.0722));
-    const sat = mix(vec3(lum), out.rgb, 1.1);
+    const film = out.rgb.clamp(0, 1), curved: any = mix(film, film.mul(film).mul(film.mul(-2).add(3)), 0.06).toVar();
+    const lum = curved.dot(vec3(0.2126, 0.7152, 0.0722));
+    const vivid = max(curved.r, max(curved.g, curved.b)).sub(min(curved.r, min(curved.g, curved.b)));
+    const sat = mix(vec3(lum), curved, mix(float(1), float(0.74), vivid));
     const toned = mix(sat.mul(vec3(0.97, 1.0, 1.05)), sat.mul(vec3(1.035, 1.0, 0.955)), smoothstep(0.15, 0.75, lum));
     const final: any = extras.on ? extras.on.grade(out.rgb) : toned;
-    this.pipeline = new THREE.RenderPipeline(this.renderer, q.samples ? vec4(final, 1) : (fxaa(vec4(final, 1)) as any));
+    const shown = mix(final, vec3(final.dot(vec3(0.2126, 0.7152, 0.0722))), this.fx.grey);
+    let last: any = vec4(shown, 1);
+    // Edge smoothing reads the finished picture. Eight bits are what the screen gets anyway, at half the memory traffic.
+    if (!q.samples) { const flat = rtt(last, null, null, { type: THREE.UnsignedByteType, depthBuffer: false }), smooth: any = fxaa(flat as any); this.nodes.push(flat, smooth); last = smooth; }
+    this.pipeline = new THREE.RenderPipeline(this.renderer, last);
     this.pipeline.outputColorTransform = false;
     this.built = scene;
   }

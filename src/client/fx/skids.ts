@@ -18,6 +18,7 @@ export class Skids {
     m.opacityNode = (attribute('dark', 'float') as any).mul(smoothstep(1, 0.7, e)).mul(grain(positionWorld.mul(9)).mul(0.25).add(0.75));
     this.mesh = new THREE.Mesh(g, m); this.mesh.frustumCulled = false; this.mesh.renderOrder = 1;
   }
+  dispose() { this.mesh.removeFromParent(); this.mesh.geometry.dispose(); (this.mesh.material as THREE.Material).dispose(); }
   lay(id: number, x: number, y: number, z: number, lx: number, ly: number, lz: number, k: number) {
     const prev = this.last.get(id);
     if (k < 0.12) { this.last.delete(id); return; }

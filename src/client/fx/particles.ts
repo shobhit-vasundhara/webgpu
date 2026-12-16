@@ -48,6 +48,7 @@ class Pool {
 export class Particles {
   readonly group = new THREE.Group();
   private smoke: Pool; private sparks: Pool;
+  dispose() { this.group.removeFromParent(); for (const { mesh } of [this.smoke, this.sparks]) { mesh.geometry.dispose(); (mesh.material as THREE.Material).dispose(); } }
   constructor(max: number, private ambient: number) {
     this.smoke = new Pool(max, true); this.sparks = new Pool(Math.ceil(max / 2), false);
     this.group.add(this.smoke.mesh, this.sparks.mesh);
