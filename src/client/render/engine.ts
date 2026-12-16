@@ -4,7 +4,8 @@ import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { gaussianBlur } from 'three/addons/tsl/display/GaussianBlurNode.js';
 import { fxaa } from 'three/addons/tsl/display/FXAANode.js';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
-import { detail, QUALITY, type Quality, type QualityName } from './quality';
+import { extras } from './extras';
+import { detail, ladder, QUALITY, type Quality, type QualityName } from './quality';
 
 /** Owns the renderer, and the post-processing chain. Knows nothing about the game. */
 export class Engine {
@@ -32,11 +33,12 @@ export class Engine {
     const b = this.renderer.backend as unknown as { isWebGPUBackend?: boolean };
     this.backend = b.isWebGPUBackend ? 'WebGPU' : 'WebGL 2';
     this.gpu = this.identify();
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMapping = extras.on?.tone ?? THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.info.autoReset = false;
+    for (const l of extras.on?.layers ?? []) this.camera.layers.enable(l);
     this.resize();
     addEventListener('resize', () => this.resize());
   }
@@ -50,7 +52,7 @@ export class Engine {
   resize() {
     const w = innerWidth, h = innerHeight;
     // WebGL pays about twice as much per pixel, so it keeps a lower cap below Ultra.
-    const cap = this.quality.name !== 'ultra' && !(this.renderer.backend as any).isWebGPUBackend ? Math.min(1.25, this.quality.pixelRatio) : this.quality.pixelRatio;
+    const cap = this.quality.name !== 'ultra' && this.quality.name !== 'real-max' && !(this.renderer.backend as any).isWebGPUBackend ? Math.min(1.25, this.quality.pixelRatio) : this.quality.pixelRatio;
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, cap));
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
@@ -82,7 +84,7 @@ export class Engine {
     }
     if (q.ao) {
       // A half-resolution depth pass keeps ambient occlusion independent of MSAA.
-      const depth = pass(scene, this.camera, { samples: 0 }); depth.setResolutionScale(0.5);
+      const depth = pass(scene, this.camera, { samples: 0 }); depth.setResolutionScale(0.5); if (extras.on) depth.setLayers(new THREE.Layers());
       const occlusion = ao(depth.getTextureNode('depth'), null as any, this.camera); occlusion.radius.value = 0.9; occlusion.resolutionScale = 1; this.nodes.push(depth, occlusion);
       const near = smoothstep(90, 30, depth.getViewZNode().negate());
       // The raw result is grainy. Average 5 x 5 neighbours on the same surface; 1 - depth is proportional to 1 / distance.
@@ -115,7 +117,8 @@ export class Engine {
     const lum = out.rgb.dot(vec3(0.2126, 0.7152, 0.0722));
     const sat = mix(vec3(lum), out.rgb, 1.1);
     const toned = mix(sat.mul(vec3(0.97, 1.0, 1.05)), sat.mul(vec3(1.035, 1.0, 0.955)), smoothstep(0.15, 0.75, lum));
-    this.pipeline = new THREE.RenderPipeline(this.renderer, q.samples ? vec4(toned, 1) : (fxaa(vec4(toned, 1)) as any));
+    const final: any = extras.on ? extras.on.grade(out.rgb) : toned;
+    this.pipeline = new THREE.RenderPipeline(this.renderer, q.samples ? vec4(final, 1) : (fxaa(vec4(final, 1)) as any));
     this.pipeline.outputColorTransform = false;
     this.built = scene;
   }
@@ -126,6 +129,7 @@ export class Engine {
   private draw(scene: THREE.Scene) {
     if (this.built !== scene) this.build(scene);
     this.renderer.info.reset();
+    extras.on?.before(this.renderer, scene);
     this.pipeline!.render();
   }
 
@@ -179,6 +183,10 @@ export class Engine {
   get software() { return /swiftshader|llvmpipe|basic render|software/.test(this.gpu); }
   /** Starting tier from the hardware name. A measurement then corrects it downward. */
   guess(): QualityName {
+    const t = this.rate();
+    return ladder.names.includes(t) ? t : ladder.names[t === 'high' ? 1 : 0];
+  }
+  private rate(): QualityName {
     const g = this.gpu, gpu = this.backend === 'WebGPU';
     if (/swiftshader|llvmpipe|basic render|software/.test(g)) return 'lite';
     if (/intel/.test(g)) return /\barc\b|xe-hpg|xe-2|xe-3/.test(g) ? 'medium' : /iris.*xe|gen-12/.test(g) && navigator.hardwareConcurrency > 4 ? 'low' : 'lite';

@@ -4,6 +4,7 @@ import { grain } from '../render/noise';
 import { detail } from '../render/quality';
 import type { Track } from '../../shared/track';
 import type { PbrSet } from '../render/assets';
+import { extras } from '../render/extras';
 import { chunks, sweep } from './sweep';
 
 /** 1 outdoors, dropping to a floor value deep inside tunnels. Drives ambient light on everything near the road. */
@@ -119,7 +120,7 @@ function pathMaterial(set: PbrSet, tint: number, dirt: boolean, hw: number, city
   if (!detail.lite) m.normalNode = normalMap(texture(set.nor, uvw));
   m.aoNode = sky;
   if (city) m.emissiveNode = c.mul(vec3(1.0, 0.8, 0.6)).mul(0.35);
-  return m;
+  extras.on?.material('path', m, { set, uv: uvw }); return m;
 }
 
 const tunnelLight = (s: any, sky: any): any => {
@@ -220,6 +221,7 @@ function asphaltMaterial(track: Track, o: RoadOptions) {
     glow = glow.add(mirror.mul(grazing).mul(w).mul(night ? 1.15 : 1));
   }
   m.emissiveNode = glow;
+  extras.on?.material('asphalt', m, { set: o.asphalt, uv: uvw, s, lat, wet: w, far, lines, kerb: overEdge.mul(hasKerb), circuit: !!o.circuit, night, halfWidth: hw });
   return m;
 }
 
@@ -234,7 +236,7 @@ function shoulderMaterial(o: RoadOptions, track: Track) {
   m.aoNode = sky;
   m.emissiveNode = ground.mul(vec3(1.0, 0.72, 0.42)).mul(tunnelLight(r.x, sky)).mul(2);
   if (o.night) m.emissiveNode = (m.emissiveNode as any).add(ground.mul(vec3(1.0, 0.87, 0.72)).mul(streetLight(track, r.x, r.y, true).mul(1.6).add(0.5)).mul(smoothstep(0.1, 0.4, sky)));
-  return m;
+  extras.on?.material('shoulder', m, { set: o.shoulder, uv: uvw }); return m;
 }
 
 /** Grand prix run-off: a strip of green paint behind the kerb, then mown grass, gravel or sealed asphalt out to the
@@ -265,5 +267,5 @@ function runOffMaterial(o: RoadOptions) {
   m.roughnessNode = float(0.92).sub(strip.mul(0.2));
   if (!detail.lite) m.normalNode = normalMap(bump, vec2(0.7));
   m.aoNode = sky;
-  return m;
+  extras.on?.material('runoff', m, { set: o.shoulder, uv: uvw }); return m;
 }

@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu';
 import { attribute, texture, vec2, vec3, vec4, float, mix, floor, fract, cameraPosition, uv, positionGeometry, varying, atan, cameraViewMatrix, time, sin, mod, normalize, smoothstep, fwidth } from 'three/tsl';
 import { detail } from '../render/quality';
 import type { Assets, PlantMeta } from '../render/assets';
+import { extras } from '../render/extras';
 
 /** Metres across one patch, trees and bushes. Smaller skips more, larger means fewer draw calls. Bushes are drawn only
  *  nearby (metres to the nearest edge of the patch), where they can be made out. */
@@ -70,5 +71,6 @@ export async function plantMesh(assets: Assets, name: string, spots: PlantSpot[]
   m.emissiveNode = c.rgb.mul(vec3(1.0, 1.05, 0.55)).mul(behind.mul(0.3).add(0.07)).mul(uv().y.mul(0.7).add(0.3));
   const group = new THREE.Group(); if (bush) group.userData.reach = BUSH_REACH;
   for (const list of cells.values()) { const mesh = new THREE.Mesh(patch(list), m); mesh.castShadow = true; mesh.receiveShadow = false; mesh.matrixAutoUpdate = false; group.add(mesh); }
+  await extras.on?.plants({ name, spots, assets, group, material: m, height: meta.height, tint, lush, sun });
   return group;
 }

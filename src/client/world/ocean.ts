@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { positionWorld, cameraPosition, vec2, vec3, vec4, float, mix, smoothstep, time, pow, max, dot, cameraViewMatrix, texture, reflect, normalize, sin } from 'three/tsl';
+import { extras } from '../render/extras';
 import { grain } from '../render/noise';
 import type { Heightfield } from './heightfield';
 
@@ -33,6 +34,7 @@ export function buildOcean(hf: Heightfield, sunDir: THREE.Vector3, sunColor: THR
   m.normalNode = cameraViewMatrix.mul(vec4(n, 0)).xyz.normalize();
   const spec = pow(max(dot(reflect(V.negate(), n), vec3(sunDir.x, sunDir.y, sunDir.z)), 0), 260);
   m.emissiveNode = vec3(sunColor.r, sunColor.g, sunColor.b).mul(spec).mul(1.2).mul(float(1).sub(foam));
+  extras.on?.material('ocean', m, { foam, sunDir, sunColor });
   const mesh = new THREE.Mesh(new THREE.CircleGeometry(5200, 64).rotateX(-Math.PI / 2), m);
   mesh.receiveShadow = false; mesh.renderOrder = -1;
   return mesh;

@@ -32,6 +32,8 @@ function carsInbox(): Plugin {
 export default defineConfig(({ isSsrBuild }) => ({
   plugins: [carsInbox()],
   server: { host: true, port: 5173, watch: { ignored: ['**/assets-src/**', '**/dist/**'] }, proxy: { '/matchmake': 'http://localhost:2567', '/health': 'http://localhost:2567' } },
-  build: { copyPublicDir: !isSsrBuild, target: 'es2022', outDir: 'dist/client', chunkSizeWarningLimit: 6000 },
-  optimizeDeps: { entries: ['index.html'] },
+  build: { copyPublicDir: !isSsrBuild, target: 'es2022', outDir: 'dist/client', chunkSizeWarningLimit: 6000,
+    // Two pages from one code base: the game at /, and the same game with the src/ultra renderer at /ultra.
+    ...(!isSsrBuild && { rollupOptions: { input: { index: resolve('index.html'), ultra: resolve('ultra.html') } } }) },
+  optimizeDeps: { entries: ['index.html', 'ultra.html'] },
 }));

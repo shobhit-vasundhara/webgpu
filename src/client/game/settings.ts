@@ -1,5 +1,5 @@
 import { CARS, PAINTS, STOCK, type Upgrades } from '../../shared/cars';
-import type { QualityName } from '../render/quality';
+import { ladder, type QualityName } from '../render/quality';
 
 export type Action = 'throttle' | 'brake' | 'left' | 'right' | 'handbrake' | 'nitro' | 'shiftUp' | 'shiftDown' | 'recover' | 'camera' | 'lookBack';
 export const DEFAULT_KEYS: Record<Action, string[]> = {
@@ -31,6 +31,8 @@ export interface Settings {
   version: number;
 }
 const KEY = 'apex-horizon:settings';
+/** A page with its own save sets a suffix before the game starts. It begins as a copy of the main save, then goes its own way. */
+export const save = { suffix: '' };
 const defaults = (): Settings => ({
   name: `Driver ${Math.floor(100 + Math.random() * 900)}`, car: CARS[0].id, paint: PAINTS[0].id,
   quality: 'auto', units: 'kmh', master: 0.8, engine: 0.8, effects: 0.9, shake: 0.7, speedBlur: true,
@@ -39,13 +41,15 @@ const defaults = (): Settings => ({
 export function loadSettings(): Settings {
   const d = defaults();
   try {
-    const s = JSON.parse(localStorage.getItem(KEY) ?? '{}');
+    const s = JSON.parse(localStorage.getItem(KEY + save.suffix) ?? localStorage.getItem(KEY) ?? '{}');
     if ((s.version ?? 1) < 3) { s.version = 3; s.car = CARS[0].id; } // show the new cars first
     if (s.version < 5) { s.version = 5; delete s.assist; } // driving help was removed: the player does all the steering and braking
     if (s.version < 6) { s.version = 6; if (s.fpsCap === 60) s.fpsCap = 0; }
     if (s.version < 7) { s.version = 7; if (s.fpsCap < 0) s.fpsCap = 0; } // Auto is gone: it dropped to 60 in the middle of a race
+    if (s.quality !== 'auto' && !ladder.names.includes(s.quality)) { s.quality = 'auto'; delete s.tier; }
+    if (s.tier && !ladder.names.includes(s.tier.name)) delete s.tier;
     if (s.car && !CARS.some((c) => c.id === s.car)) s.car = CARS[0].id; // the saved car was removed
     return { ...d, ...s, upgrades: { ...d.upgrades, ...s.upgrades }, keys: { ...d.keys, ...s.keys } };
   } catch { return d; }
 }
-export function saveSettings(s: Settings) { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* private mode */ } }
+export function saveSettings(s: Settings) { try { localStorage.setItem(KEY + save.suffix, JSON.stringify(s)); } catch { /* private mode */ } }

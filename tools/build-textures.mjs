@@ -1,12 +1,14 @@
 // Encodes tiling PBR textures to KTX2 and packs HDR skies into a compact 8-bit format.
+// build-textures.mjs [tex|sky] [ultra]: `ultra` builds the sharper set for the /ultra page from tools/fetch-ultra.mjs.
 import { mkdir, readFile, writeFile, readdir } from 'node:fs/promises';
 import sharp from 'sharp';
 import { encodeToKTX2 } from 'ktx2-encoder';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import { FloatType } from 'three';
 
-const RAW = new URL('../assets-src/raw/', import.meta.url).pathname;
-const OUT = new URL('../public/assets/', import.meta.url).pathname;
+const ULTRA = process.argv.includes('ultra');
+const RAW = new URL(ULTRA ? '../assets-src/ultra/raw/' : '../assets-src/raw/', import.meta.url).pathname;
+const OUT = new URL(ULTRA ? '../public/assets/ultra/' : '../public/assets/', import.meta.url).pathname;
 await mkdir(OUT + 'tex', { recursive: true });
 await mkdir(OUT + 'sky', { recursive: true });
 
@@ -14,13 +16,13 @@ const imageDecoder = async (buf) => {
   const { data, info } = await sharp(buf).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   return { data: new Uint8Array(data), width: info.width, height: info.height };
 };
-const mode = process.argv[2];
+const mode = process.argv[2] === 'ultra' ? undefined : process.argv[2];
 
 if (!mode || mode === 'tex') for (const id of await readdir(RAW + 'tex')) {
   if (id.startsWith('.')) continue;
-  for (const kind of ['diff', 'nor', 'arm']) {
+  for (const kind of ULTRA ? ['diff', 'nor'] : ['diff', 'nor', 'arm']) {
     const src = sharp(await readFile(`${RAW}tex/${id}/${kind}.jpg`));
-    const size = kind === 'diff' ? Math.min(2048, (await src.metadata()).width) : 1024;
+    const size = kind === 'diff' ? Math.min(2048, (await src.metadata()).width) : ULTRA ? 2048 : 1024;
     const png = await src.resize(size, size).png().toBuffer();
     const normal = kind === 'nor';
     const ktx = await encodeToKTX2(new Uint8Array(png), {

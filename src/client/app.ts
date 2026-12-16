@@ -16,7 +16,7 @@ import { joinError, Lobby, type RaceRoomClient } from './net/client';
 import { NetSession } from './net/session';
 import { Assets } from './render/assets';
 import { Engine } from './render/engine';
-import { QUALITY, type QualityName } from './render/quality';
+import { ladder } from './render/quality';
 import { clock, h } from './ui/dom';
 import { Coach } from './ui/coach';
 import { Hud, type Goal } from './ui/hud';
@@ -69,7 +69,7 @@ export class App {
     // Chrome's WebGPU on Windows runs on Dawn/D3D12, which is well behind this game's WebGL2 path on
     // the same hardware; macOS's Metal backend has no such gap, so only Windows needs the fallback.
     const windows = /win/i.test((navigator as any).userAgentData?.platform ?? navigator.platform ?? navigator.userAgent);
-    this.engine = new Engine(this.canvas, this.settings.quality === 'auto' ? 'low' : this.settings.quality, q.has('webgl') || (windows && !q.has('webgpu')));
+    this.engine = new Engine(this.canvas, this.settings.quality === 'auto' ? ladder.names[Math.min(1, ladder.names.length - 1)] : this.settings.quality, q.has('webgl') || (windows && !q.has('webgpu')));
     await Promise.all([this.engine.init(), initPhysics(), document.fonts.load('800 20px "Saira Variable"').catch(() => null)]);
     const auto = this.settings.quality === 'auto', known = this.settings.tier?.gpu === this.gpuKey; if (!known) this.settings.tier = undefined;
     if (auto) this.engine.setQuality(this.settings.tier?.name ?? this.engine.guess());
@@ -102,7 +102,7 @@ export class App {
   private get gpuKey() { return `${this.engine.backend} ${this.engine.gpu}`; }
   /** First visit on this hardware: time real frames and step down before the first race, not during it. */
   private async calibrate() {
-    const ms = await this.engine.measure(this.world!.scene), order = Object.keys(QUALITY) as QualityName[], from = order.indexOf(this.engine.quality.name), to = Math.max(0, from - (ms > 40 ? 4 : ms > 22 ? 2 : ms > 11 ? 1 : 0));
+    const ms = await this.engine.measure(this.world!.scene), order = ladder.names, from = order.indexOf(this.engine.quality.name), to = Math.max(0, from - (ms > 40 ? 4 : ms > 22 ? 2 : ms > 11 ? 1 : 0));
     this.settings.tier = { gpu: this.gpuKey, name: order[to] }; this.save();
     if (to !== from) { this.engine.setQuality(order[to]); await this.openWorld(this.track); }
   }
@@ -351,7 +351,7 @@ export class App {
     const cap = this.settings.fpsCap, target = cap ? Math.max(1000 / 60, 1000 / cap) : 1000 / 60;
     if (r && !this.paused && this.settings.quality === 'auto' && this.engine.struggling(ms, target)) {
       // Switching now would recompile every shader mid-corner, so the lighter tier waits for the next race.
-      const order = Object.keys(QUALITY) as QualityName[], n = order.indexOf(this.engine.quality.name);
+      const order = ladder.names, n = order.indexOf(this.engine.quality.name);
       if (n > 0) { this.settings.tier = { gpu: this.gpuKey, name: order[n - 1] }; this.save(); this.toast('Graphics will be lighter from the next race'); }
     }
   }

@@ -2,11 +2,13 @@ import * as THREE from 'three/webgpu';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { extras } from './extras';
 
 export interface PbrSet { diff: THREE.Texture; nor: THREE.Texture; arm: THREE.Texture }
 export interface SkyMeta { rows: number; sunU: number; sunElevation: number; horizon: number[] }
 export interface PlantMeta { radius: number; height: number; cols: number; rows: number; views: number }
 
+const file = (url: string) => extras.on?.asset(url) ?? url;
 /** Cached loading with one retry. Failures surface as a readable error instead of a half-loaded scene. */
 export class Assets {
   private cache = new Map<string, Promise<unknown>>();
@@ -29,12 +31,12 @@ export class Assets {
     return p;
   }
   json<T>(url: string) {
-    return this.once<T>(url, () => fetch(url).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.json(); }));
+    return this.once<T>(url, () => fetch(file(url)).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.json(); }));
   }
   model(url: string) { return this.once(url, () => this.gltf.loadAsync(url)); }
   image(url: string, srgb: boolean, flipY = true) {
     return this.once(url, async () => {
-      const t = await this.tex.loadAsync(url);
+      const t = await this.tex.loadAsync(file(url));
       t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
       t.flipY = flipY; t.anisotropy = this.anisotropy();
       return t;
@@ -42,7 +44,7 @@ export class Assets {
   }
   async pbr(id: string): Promise<PbrSet> {
     const one = (k: string) => this.once(`/assets/tex/${id}_${k}.ktx2`, async () => {
-      const t = await this.ktx.loadAsync(`/assets/tex/${id}_${k}.ktx2`);
+      const t = await this.ktx.loadAsync(file(`/assets/tex/${id}_${k}.ktx2`));
       t.wrapS = t.wrapT = THREE.RepeatWrapping;
       t.colorSpace = k === 'diff' ? THREE.SRGBColorSpace : THREE.NoColorSpace;
       t.anisotropy = this.anisotropy(); t.needsUpdate = true;

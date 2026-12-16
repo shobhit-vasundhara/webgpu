@@ -4,6 +4,7 @@ import { reflector } from 'three/tsl';
 import { rng } from '../../shared/math';
 import type { Track, TrackTheme } from '../../shared/track';
 import type { Assets } from '../render/assets';
+import { extras } from '../render/extras';
 import type { Quality } from '../render/quality';
 import { createSky, type SkyOptions } from '../render/sky';
 import { Heightfield } from './heightfield';
@@ -70,7 +71,7 @@ export const REFLECT_LAYER = 3;
 export const reflected = (o: THREE.Object3D) => o.traverse((x) => { if (!x.userData.unmirrored && ((x as THREE.Mesh).isMesh || (x as THREE.Light).isLight)) x.layers.enable(REFLECT_LAYER); });
 
 /** startLights: the grand prix start lights, 0 to 5 lit; a no-op on tracks without them. */
-export interface World { startLights(n: number): void; reflects: boolean; scene: THREE.Scene; track: Track; hf: Heightfield; look: Look; sky: Float32Array; items: ItemsView; sun: THREE.DirectionalLight; update(camera: THREE.Camera): void; dispose(): void }
+export interface World { startLights(n: number): void; reflects: boolean; scene: THREE.Scene; track: Track; hf: Heightfield; look: Look; sky: Float32Array; items: ItemsView; sun: THREE.DirectionalLight; /** `focus` is the car being looked at. */ update(camera: THREE.Camera, focus?: THREE.Vector3): void; dispose(): void }
 
 const breathe = () => new Promise<void>((r) => setTimeout(r));
 
@@ -136,13 +137,16 @@ export async function buildWorld(track: Track, renderer: THREE.WebGPURenderer, a
   scene.updateMatrixWorld(true);
   for (const g of scene.children) if (g !== items.group && g !== sun && g !== sun.target && g !== reflection?.target) g.traverse((o) => { o.matrixAutoUpdate = false; o.matrixWorldAutoUpdate = false; });
   const reach = new Reach(scene, q.view);
+  const keep = extras.on && (circuit ? circuitKeepOut(track, hf) : villageKeepOut(track, village));
+  const extra = extras.on?.scene({ scene, track, hf, quality: q, night: look.night, city: track.def.theme === 'city', sunDir: dir, sunColor: look.sun, fog: look.fog, fogDensity: look.fogDensity, mirrored: !!reflection,
+    ground, groundTint: look.groundTint, lowLine: look.lowLine, lowBlend: look.lowBlend, snow: track.def.theme === 'mountain', taken: (x, z) => !!keep?.(x, z, hf.roadDistance(x, z)) });
 
   let shadowFrame = 0;
   return {
     reflects: !!reflection, scene, track, hf, look, sky: vis, items, sun,
     startLights(k) { if (structures.userData.lights) structures.userData.lights.value = k; },
-    update(camera) {
-      reach.update(camera.position, 1);
+    update(camera, focus) {
+      reach.update(camera.position, 1); extra?.update(camera, focus);
       if (csm) {
         // Every shadow map is another pass over the scenery. The nearest one, with the player's car, is drawn every
         // frame; the farther ones take turns, which nobody can see at that distance.
@@ -156,7 +160,7 @@ export async function buildWorld(track: Track, renderer: THREE.WebGPURenderer, a
       sun.target.position.copy(f); sun.position.copy(f).addScaledVector(dir, 300);
     },
     dispose() {
-      sky.dispose(); reflection?.dispose();
+      extra?.dispose(); sky.dispose(); reflection?.dispose();
       // CSM keeps one shadow node and map per cascade and does not free them itself.
       for (const n of (csm as any)?._shadowNodes ?? []) { n.shadow?.dispose(); n.dispose(); }
       csm?.dispose(); sun.dispose();

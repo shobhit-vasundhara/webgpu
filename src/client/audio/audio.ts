@@ -1,4 +1,5 @@
 import type * as THREE from 'three/webgpu';
+import { getCar } from '../../shared/cars';
 import { clamp01, damp, lerp } from '../../shared/math';
 import type { CarView } from '../car/view';
 import type { Settings } from '../game/settings';
@@ -59,7 +60,8 @@ export class GameAudio {
   private pending?: { me: CarView; all: CarView[] };
   private engine(id: string) {
     let l = this.loops.get(id);
-    if (!l) this.loops.set(id, (l = renderEngine(this.ctx!, id === 'm4' || id === 'r35' || id.startsWith('p9') || id === 'e36' || id === 'jzx100' || id === 'amr23' ? 6 : 8, id.length * 7 + id.charCodeAt(0))));
+    if (!l && getCar(id).bike) this.loops.set(id, (l = renderEngine(this.ctx!, 10, 5))); // revs far higher than the cars: more firings per turn gives the pitch
+    if (!l) this.loops.set(id, (l = renderEngine(this.ctx!, /^(m4|e36|gt3rs|rx7|rs5|mcl35|r35|p9\d+|jzx100|amr23)$/.test(id) ? 6 : 8, id.length * 7 + id.charCodeAt(0))));
     return l;
   }
   startRace(me: CarView, all: CarView[]) {

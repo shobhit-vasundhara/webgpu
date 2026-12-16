@@ -21,7 +21,7 @@ app.get('/health', (q, r) => {
 const client = fileURLToPath(new URL('../client', import.meta.url));
 if (existsSync(client)) {
   app.use('/assets', express.static(client + '/assets', { maxAge: '1h' }));
-  app.use(express.static(client, { maxAge: 0 }));
+  app.use(express.static(client, { maxAge: 0, extensions: ['html'] }));
 }
 const http = createServer(app);
 const server = new Server({ transport: new WebSocketTransport({ server: http, pingInterval: 4000, pingMaxRetries: 3, maxPayload: 4096, perMessageDeflate: false }), greet: false });

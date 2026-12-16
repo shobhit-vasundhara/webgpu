@@ -4,6 +4,7 @@ import { getCar } from '../../shared/cars';
 import { CarModel } from '../car/model';
 import type { Assets } from '../render/assets';
 import type { Engine } from '../render/engine';
+import { extras } from '../render/extras';
 import type { World } from '../world';
 
 export type Shot = 'menu' | 'garage' | 'lobby' | 'side' | 'fly';
@@ -16,7 +17,7 @@ const SHOTS: Record<Shot, { yaw: number; pitch: number; dist: number; fov: numbe
 export class Stage {
   private model?: CarModel; private key = ''; private custom: File | null = null; private yaw = 0.2; private pitch = 0.12; private dist = 9; private fov = 40; private shift = 0; private drag = 0; private lift = 0; private t = 0; private token = 0;
   shot: Shot = 'menu'; private fly = 0; private dip = 0; private aim?: THREE.Vector3; get flown() { return (this.fly / this.world.track.length) % 1; } private key1?: THREE.SpotLight; private key2?: THREE.SpotLight;
-  constructor(private engine: Engine, private assets: Assets, readonly world: World, private at: number) { engine.renderer.toneMappingExposure = world.look.exposure;
+  constructor(private engine: Engine, private assets: Assets, readonly world: World, private at: number) { engine.renderer.toneMappingExposure = extras.on?.exposure(world.look.exposure, world.look.night) ?? world.look.exposure;
     if (!world.look.night) return;
     // Night streets leave paint black, so the parked car gets a warm key and a cool rim.
     const { pos } = world.track.pose(at * world.track.length, -2.2), lamp = (c: number, i: number, x: number, y: number, z: number) => { const l = new THREE.SpotLight(c, i, 30, 0.6, 0.9, 1.6); const p = world.track.pose(at * world.track.length + z, x - 2.2, y).pos; l.position.set(p.x, p.y, p.z); l.target.position.set(pos.x, pos.y + 0.5, pos.z); world.scene.add(l, l.target); return l; };
@@ -59,7 +60,7 @@ export class Stage {
     const p = this.model.root.position, q = this.model.root.quaternion, d = new THREE.Vector3(Math.sin(this.yaw) * Math.cos(this.pitch), Math.sin(this.pitch), Math.cos(this.yaw) * Math.cos(this.pitch)).multiplyScalar(this.dist).applyQuaternion(q);
     cam.up.set(0, 1, 0); cam.position.copy(p).add(d); cam.position.y += 0.55; cam.lookAt(p.x, p.y + 0.62, p.z); cam.fov = this.fov;
     cam.setViewOffset(innerWidth, innerHeight, this.shift * innerWidth, 0, innerWidth, innerHeight);
-    const { fx } = this.engine; fx.speedBlur.value = 0; fx.nitro.value = 0; this.world.update(cam);
+    const { fx } = this.engine; fx.speedBlur.value = 0; fx.nitro.value = 0; this.world.update(cam, p);
   }
   dispose() { for (const l of [this.key1, this.key2]) if (l) { l.target.removeFromParent(); l.removeFromParent(); l.dispose(); }
     this.token++; this.model?.dispose(); this.model = undefined; this.key = ''; this.engine.camera.clearViewOffset(); }

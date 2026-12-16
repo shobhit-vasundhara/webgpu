@@ -7,6 +7,7 @@ import { Wind } from '../fx/wind';
 import { Skids } from '../fx/skids';
 import type { Assets } from '../render/assets';
 import type { Engine } from '../render/engine';
+import { extras } from '../render/extras';
 import { buildWorld, reflected, type World } from '../world';
 import { ChaseCamera } from './camera';
 import type { Session } from './session';
@@ -38,7 +39,7 @@ export class RaceView {
     this.fx = new Particles(engine.quality.particles, world.look.night ? 0.28 : 0.85);
     world.scene.add(this.fx.group, this.skids.mesh, this.wind.mesh);
     if (world.look.night) { this.lamp = new SpotLight(0xe8efff, 1250, 130, 0.56, 0.8, 1.65); world.scene.add(this.lamp, this.lamp.target); if (world.reflects) reflected(this.lamp); }
-    engine.renderer.toneMappingExposure = world.look.exposure;
+    engine.renderer.toneMappingExposure = extras.on?.exposure(world.look.exposure, world.look.night) ?? world.look.exposure;
   }
   get local() { return this.views.find((v) => v.car.id === this.session.localId)!; }
 
@@ -59,7 +60,7 @@ export class RaceView {
     this.wind.update(dt, this.settings.speedBlur && !lookBack ? me.boost * Math.min(1, me.car.tel.speed / 40) : 0, Math.max(0, me.car.tel.speed));
     fx.speedBlur.value = this.settings.speedBlur ? me.boost * 0.3 + me.punch * 0.3 : 0; // only on nitro: blur at plain speed made the race look worse than the menu
     fx.nitro.value = me.boost + me.punch * 0.8;
-    this.world.update(cam);
+    this.world.update(cam, me.pos);
     for (const v of this.views) v.car.tel.impact = 0;
   }
   dispose(keepWorld = false) {

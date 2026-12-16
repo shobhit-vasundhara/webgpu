@@ -101,6 +101,89 @@ const CARS = {
     if (mat === 'windows' || mat === 'Int_glass') return ['body', 'Glass Dark'];
     return ['body', { Main_Decal: 'Livery', Second_Decal: 'Livery', Light_glass: 'Lens', red_glas: 'Brakelight Side', orange_glass: 'Lens', NFSphong7SG1: 'Exhaust', NFSphong6SG1: 'Exhaust' }[mat]];
   } },
+  // M3 GTR: the printed blue and silver race livery is the body texture.
+  m3gtr: { scale: 1, x: 0, y: 0.08, part: (node, mat) => {
+    if (/^(interior_2|palanca|volante|tapa_lat)$/.test(mat)) return null;
+    if (mat === 'Material.006') return ['spin', 'Tire'];
+    if (mat === 'Material.008') return ['spin', 'Wheel Rim'];
+    if (mat === 'frenos') return ['spin', 'Disc'];
+    if (/^1_car_paint|^Material$/.test(mat)) return ['caliper', 'Brake'];
+    if (mat === 'GL_basic_glass') return ['body', /LIGHT/.test(node) ? 'Lens' : 'Glass Dark'];
+    return ['body', { 'Material.016': 'Livery', BRAKELIGHT_BRAKELIGHT_LEFT: 'Tail', HEADLIGHTREFLECTOR_HEADLIGHT_LEFT: 'Lamp' }[mat]];
+  } },
+  svj: { scale: 1, x: 0, y: 0, part: (node, mat) => {
+    if (/^int/.test(mat)) return null;
+    if (mat === 'WheelTireBump') return ['spin', 'Tire'];
+    if (mat === 'WheelMetalBlack' || mat === 'Material.006') return ['spin', 'Wheel Dark'];
+    if (mat === 'Material.005' || mat === 'material_0') return ['spin', 'Disc'];
+    if (mat === 'Material.004' || mat === 'MetalRedEngine') return ['caliper', 'Brake'];
+    return ['body', { CARROSSERIE: 'Paint 1', CARBONE: 'Paint 2 Gloss', GLASS: 'Glass Dark', GlassLights: 'Lens', GlassRedLights: 'Brakelight', LightEmissiveWhite: 'Headlight', HdLightsLens: 'Headlight', MetalExhaustTextured: 'Exhaust' }[mat]];
+  } },
+  sian: { everted: true, scale: 1, x: 0, y: 0, tri: true, palette: true, part: (node, mat, { c, rgb }) => {
+    if (/^(Interior|Misc$|Digital_Dials)/.test(mat) || /Console|Seat|Dashboard|Steering/.test(node)) return null;
+    if (/Brake Disc/.test(node)) return ['spin', 'Disc'];
+    if (/Wheel/.test(node)) return ['spin', rgb[0] < rgb[2] * 1.5 && Math.hypot(c[1] - (c[2] > 0 ? 0.3 : 0.32), c[2] - (c[2] > 0 ? 1.235 : -1.17)) > 0.2 ? 'Tire' : 'Wheel Rim']; // the rim is the only copper part
+    if (/Caliper/.test(node)) return ['caliper', 'Brake'];
+    if (mat === 'Glass') return ['body', c[1] > 0.6 && c[2] < 1.4 && c[2] > -1.6 ? 'Glass Dark' : 'Lens'];
+    return ['body', { Body_Color: 'Paint 1', Carbon_Fiber: 'Paint 2 Gloss', Dark_Glasses: 'Glass Dark', Red_Glasses: 'Brakelight Side', Left_Taillights: 'Brakelight', Right_Taillights: 'Brakelight', Headlights: 'Headlight', Day_Lights: 'Headlight' }[mat]];
+  } },
+  agera: { texture: 512, scale: 0.0103, x: 0, y: 0.0024, part: (node, mat) => {
+    if (/Tire$/.test(mat)) return ['spin', 'Tire'];
+    if (/Rim$/.test(mat)) return ['spin', 'Wheel Rim'];
+    if (/Diff$/.test(mat)) return ['spin', 'Disc'];
+    if (/Brake(Caliper|Pad)$/.test(mat)) return /Pad/.test(mat) ? ['spin', 'Disc'] : ['caliper', 'Brake'];
+    if (mat === 'Mat_HeadlightCover') return ['body', 'Lens'];
+    if (mat === 'Mat_RearLight') return ['body', 'Brakelight'];
+    if (mat === 'Mat_TaillightDetail') return ['body', 'Tail'];
+    return ['body', /Headlight|Vent|Wiper|wiper|Bottom/.test(mat) ? undefined : 'Livery'];
+  } },
+  gt3rs: { scale: 1, x: 0, y: 0.01, part: (node, mat) => {
+    if (/^INT_/.test(mat)) return null;
+    if (/^EXT_Tyre/.test(mat)) return ['spin', 'Tire'];
+    if (/^EXT_Rim/.test(mat)) return ['spin', 'Wheel Rim'];
+    if (/^EXT_Disc/.test(mat)) return ['spin', 'Disc'];
+    if (/^Brake_Caliper/.test(mat)) return ['caliper', 'Brake'];
+    return ['body', { 'EXT_Carpaint.004': 'Paint 1', 'EXT_Carpaint_Plastic.001': 'Trim', 'EXT_Glass_Windows.001': 'Glass Dark', 'EXT_Glass_Windows_black.001': 'Glass Dark', 'EXT_Glass_light_EXT.001': 'Lens', 'EXT_Glass_Light_INT.001': 'Brakelight', 'EXT_Front_Light.001': 'Headglass', 'EXT_Mechanics_aluminium.001': 'Exhaust' }[mat]];
+  } },
+  rx7: { scale: 0.389, x: 0, y: -0.689, z: -1.293, tri: true, part: (node, mat, { c }) => {
+    if (mat === 'wheel') return ['spin', Math.hypot(c[1] - 0.354, Math.abs(c[2]) - 1.2) > 0.268 ? 'Tire' : 'Wheel Rim'];
+    return ['body', { Car_body: 'Paint 1', Black_Parts: 'Trim', Pure_Black: 'Trim', 'Glass/window': 'Glass Dark', Glasswindow: 'Glass Dark', Headlight_textures: (y, z) => (z < 0 ? 'Brakelight Side' : 'Lens') }[mat]];
+  } },
+  roadster: { scale: 1, x: 0, y: 0.01, part: (node, mat) => {
+    if (/^(interior|seats)$/.test(mat)) return null;
+    if (/^(Thread|Sidewall)$/.test(mat)) return ['spin', 'Tire'];
+    if (mat === 'Brake_Disc') return ['spin', 'Disc'];
+    if (mat === 'calipers' || /WheelBrake/.test(node)) return ['caliper', 'Brake'];
+    if (/DEF-?Wheel/.test(node)) return ['spin', mat === 'Rims' ? 'Wheel Rim' : 'Wheel Dark'];
+    if (/^(Glass_mid|Glass_Tint)/.test(mat)) return ['body', 'Glass Dark'];
+    return ['body', { car_main_paint: 'Paint 1', carbon_fibre: 'Paint 2 Gloss', Glass_Clear: 'Lens', Glass_rear_lights_main: 'Brakelight', Glass_rear_lights_DHO: 'Brakelight', headlights_main: 'Headlight', headlights_AHO: 'Headlight' }[mat]];
+  } },
+  rs5: { scale: 0.00433, x: -0.0117, y: 0.6945, part: (node, mat) => {
+    if (/^Wheel/.test(node)) return mat === 'Brake_Calipers' ? ['caliper', 'Brake'] : ['spin', { Tyre: 'Tire', Tyre_Emblem: 'Tire', Brake_Disc: 'Disc', Painted_Metal: 'Wheel Dark', Metal: 'Wheel Rim' }[mat]];
+    return ['body', { Car_Body: 'Livery', Paint: 'Paint 1', Glass: 'Lens' }[mat]];
+  } },
+  // A motorcycle with its rider already seated by tools/build-bike.mjs. bike: one wheel per axle, on the centre line.
+  supersport: { bike: true, near: { target: 120000, error: 0.0015 }, scale: 1, x: 0, y: 0, tri: true, square: true, part: (node, mat, { c }) => {
+    const [x, y, z] = c, side = Math.abs(x), wheel = z > 0 ? Math.hypot(y - 0.295, z - 0.73) : Math.hypot(y - 0.315, z + 0.745);
+    if (mat.startsWith('Rider')) return ['body'];
+    if (/^tire/.test(mat)) return ['spin', 'Tire'];
+    if (/^brakes/.test(mat)) return ['spin', 'Disc'];
+    if (/^paintRed/.test(mat) && wheel < 0.27 && side < 0.11) return ['spin', 'Rim1'];
+    if (/^chrome/.test(mat) && wheel < 0.125 && z < 0 && x > 0.09 && x < 0.16) return ['spin', 'Sprocket'];
+    if (z < -0.93 && y < 0.87 || z < -0.62 && y > 0.7 && side > 0.12) return null; // number plate and indicators
+    if (z > 0.5 && y > 0.9 && side > (/^glass/.test(mat) ? 0.24 : 0.13)) return null; // mirrors
+    if (/^(paintRed|carpaint)/.test(mat)) return ['body', 'Paint 1'];
+    if (/^glass_red/.test(mat)) return ['body', 'Brakelight'];
+    if (/^glass/.test(mat)) return z > 0.6 && y < 0.86 ? ['body', 'Headlight'] : z > 0.45 ? ['body', 'Glass'] : null;
+    if (/^(plastic_rough|metal_black|leather)/.test(mat)) return ['body', 'Trim'];
+    return ['body'];
+  } },
+  mcl35: { scale: 1, x: 0, y: 0.56, z: 0.71, square: true, part: (node, mat) => {
+    if (mat === 'st_wheel_png') return null;
+    if (/^(tread|tyrewall)/.test(mat)) return ['spin', 'Tire'];
+    if (mat === 'rim_png') return ['spin', 'Wheel Rim'];
+    return ['body', 'Livery'];
+  } },
 };
 /** Turns a point about the vertical axis in place: flip is half a turn, rot counts quarter turns. */
 function turn(car, p) {
@@ -187,6 +270,7 @@ function smooth(v) {
 const LODS = [{ name: 'lod0', target: 190000, error: 0.00025 }, { name: 'lod1', target: 26000, error: 0.006, far: true }, { name: 'lod2', target: 9000, error: 0.03, far: true }];
 
 for (const [id, car] of Object.entries(CARS)) if (!process.argv[2] || process.argv[2] === id) for (const lod of LODS) {
+  if (car.near && !lod.far) Object.assign(lod, car.near); // a source dense in small parts
   if (process.argv[3] === 'far' && !lod.far) continue; // rebuild only the distant models
   const doc = await io.read(`assets-src/cars/${id}.glb`), root = doc.getRoot(), scene = root.listScenes()[0], chunks = new Map();
   if (root.listExtensionsUsed().some((e) => /SpecularGlossiness/.test(e.extensionName))) await doc.transform(metalRough()); // three.js no longer reads spec-gloss materials
@@ -214,7 +298,8 @@ for (const [id, car] of Object.entries(CARS)) if (!process.argv[2] || process.ar
         to = car.part(node, src.getName(), { c: [0, 1, 2].map((k) => (t[0].pos[k] + t[1].pos[k] + t[2].pos[k]) / 3), rgb }); if (!to) continue;
       }
       const name = typeof to[1] === 'function' ? to[1]((t[0].pos[1] + t[1].pos[1] + t[2].pos[1]) / 3, z) : to[1] ?? src.getName();
-      const group = to[0] === 'body' ? 'Body' : `Wheel${z > 0 ? 'Front' : 'Rear'}${x > 0 ? 'L' : 'R'}_${to[0]}`, key = `${group}|${name}|${root.listMaterials().indexOf(src)}`;
+      if (car.everted && name === 'Tire') { t.reverse(); for (const q of t) q.nor = q.nor.map((x) => -x); } // the source's tyres face inward
+      const group = to[0] === 'body' ? 'Body' : `Wheel${z > 0 ? 'Front' : 'Rear'}${x > 0 || car.bike ? 'L' : 'R'}_${to[0]}`, key = `${group}|${name}|${root.listMaterials().indexOf(src)}`;
       let c = chunks.get(key); if (!c) chunks.set(key, (c = { group, name, src, v: [], rgb: [0, 0, 0], n: 0 })); c.v.push(...t);
       for (let k = 0; k < 3; k++) c.rgb[k] += rgb[k]; c.n++;
     }
@@ -230,10 +315,11 @@ for (const [id, car] of Object.entries(CARS)) if (!process.argv[2] || process.ar
     if (Math.abs(yaw) < 0.02 || car.square) yaw = 0; // square: tyres too wide for the thin axis to tell their turn
     hubs[c.group.split('_')[0]] = { at, yaw, r: (hi[1] - lo[1]) / 2 };
   }
+  if (car.bike) for (const k of ['Front', 'Rear']) hubs[`Wheel${k}R`] = hubs[`Wheel${k}L`];
   // A printed livery has no plain colour to fall back on far away, so its artwork is sampled here and painted onto the
   // simplified body's vertices below. Without it every liveried car turned dark grey past 16 m.
   const ink = [];
-  if (lod.far && [...chunks.values()].some((c) => c.name === 'Livery')) for (const c of chunks.values()) if (c.group === 'Body' && !/^(Lens|Decal|Brake|Glass)/.test(c.name)) {
+  if (lod.far && [...chunks.values()].some((c) => /^(Livery|Rider)/.test(c.name))) for (const c of chunks.values()) if (c.group === 'Body' && !/^(Lens|Decal|Brake|Glass)/.test(c.name)) {
     const tex = await pixels(c.src), f = c.src.getBaseColorFactor();
     for (let i = 0; i < c.v.length; i += 3) {
       const t = [c.v[i], c.v[i + 1], c.v[i + 2]], at = (a, b, d) => { const w = [a, b, d], u = [0, 1].map((k) => t[0].uv[k] * a + t[1].uv[k] * b + t[2].uv[k] * d), q = tex ? tex(u[0], u[1]).map((x) => (x / 255) ** 2.2) : [1, 1, 1]; ink.push({ p: [0, 1, 2].map((k) => t.reduce((s, e, j) => s + e.pos[k] * w[j], 0)), n: t[0].nor, c: q.map((x, k) => x * f[k]) }); };
@@ -247,10 +333,13 @@ for (const [id, car] of Object.entries(CARS)) if (!process.argv[2] || process.ar
   for (const m of root.listMeshes()) m.dispose();
   const groups = {}, mats = {}, buffer = root.listBuffers()[0];
   for (const c of chunks.values()) {
-    const hub = hubs[c.group.split('_')[0]], k = `${c.name}|${root.listMaterials().indexOf(c.src)}`;
+    const hub = hubs[c.group.split('_')[0]], f = c.src.getBaseColorFactor(), own = c.name === c.src.getName() || c.name === 'Trim';
+    // Plain dark plastics under many names become one material: each would be a draw of its own.
+    const dull = own && !c.src.getBaseColorTexture() && !c.src.getNormalTexture() && c.src.getAlphaMode() !== 'BLEND' && Math.max(f[0], f[1], f[2]) < 0.07 && (c.src.getMetallicFactor() < 0.6 || c.name === 'Trim') && !c.src.getEmissiveTexture();
+    if (dull) c.name = 'Trim'; const k = dull ? 'Trim' : `${c.name}|${root.listMaterials().indexOf(c.src)}`;
     // Only the first texture coordinates are kept, so textures read through others are dropped.
     // flat: a palette-textured source becomes plain colours, each part the average of what it covered.
-    const mat = (mats[k] ??= car.flat ? doc.createMaterial(c.name).setBaseColorFactor([...c.rgb.map((x) => (x / c.n / 255) ** 2.2), 1]).setRoughnessFactor(/Chrome|Rim|Exhaust/.test(c.name) ? 0.25 : 0.55).setMetallicFactor(/Chrome|Rim|Exhaust|Disc/.test(c.name) ? 0.9 : 0) : (() => { const x = c.src.clone().setName(c.name); if (c.name === 'Tire') x.setBaseColorTexture(null).setNormalTexture(null).setMetallicRoughnessTexture(null); if (c.name.startsWith('Paint') || c.name.startsWith('Glass')) x.setBaseColorTexture(null).setMetallicRoughnessTexture(null).setNormalTexture(null); for (const t of ['BaseColor', 'Normal', 'MetallicRoughness', 'Occlusion', 'Emissive']) if (x[`get${t}TextureInfo`]()?.getTexCoord()) x[`set${t}Texture`](null); return x; })());
+    const mat = (mats[k] ??= car.flat ? doc.createMaterial(c.name).setBaseColorFactor([...c.rgb.map((x) => (x / c.n / 255) ** 2.2), 1]).setRoughnessFactor(/Chrome|Rim|Exhaust/.test(c.name) ? 0.25 : 0.55).setMetallicFactor(/Chrome|Rim|Exhaust|Disc/.test(c.name) ? 0.9 : 0) : (() => { const x = c.src.clone().setName(c.name); if (c.name === 'Livery') x.setNormalTexture(null).setMetallicRoughnessTexture(null).setOcclusionTexture(null); if (c.name === 'Tire') x.setBaseColorTexture(null).setNormalTexture(null).setMetallicRoughnessTexture(null); if (c.name.startsWith('Paint') || c.name.startsWith('Glass')) x.setBaseColorTexture(null).setMetallicRoughnessTexture(null).setNormalTexture(null); for (const t of ['BaseColor', 'Normal', 'MetallicRoughness', 'Occlusion', 'Emissive']) if (x[`get${t}TextureInfo`]()?.getTexCoord()) x[`set${t}Texture`](null); return x; })());
     const pos = new Float32Array(c.v.length * 3), nor = new Float32Array(c.v.length * 3), uv = new Float32Array(c.v.length * 2);
     c.v.forEach((q, i) => {
       let p = q.pos, n = q.nor;

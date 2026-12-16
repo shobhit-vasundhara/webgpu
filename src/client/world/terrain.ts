@@ -3,6 +3,7 @@ import { texture, positionWorld, normalWorld, vec2, vec3, float, mix, smoothstep
 import { grain } from '../render/noise';
 import { detail } from '../render/quality';
 import type { PbrSet } from '../render/assets';
+import { extras } from '../render/extras';
 import { CELL, type Heightfield } from './heightfield';
 
 export interface TerrainLook { ground: PbrSet; rock: PbrSet; low: PbrSet; groundTint: number; rockTint: number; lowLine: number; lowBlend: number; snow?: boolean; /** No sea here: skip the wet band along the waterline. */ dry?: boolean }
@@ -94,5 +95,5 @@ function terrainMaterial(l: TerrainLook) {
     .add(vec3(0, rx.y, rx.x).mul(w.x).add(vec3(ry.x, 0, ry.y).mul(w.y)).add(vec3(rz.x, rz.y, 0).mul(w.z)).mul(steep).mul(1.1));
   const nw = n.add(bump.mul(float(1).sub(far.mul(0.75)))).normalize();
   m.normalNode = cameraViewMatrix.mul(vec4(nw, 0)).xyz.normalize();
-  return m;
+  extras.on?.material('terrain', m, { look: l, steep, low: lowMask, far, normal: nw }); return m;
 }

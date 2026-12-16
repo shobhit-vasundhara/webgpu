@@ -17,7 +17,7 @@ import { basename, dirname, join } from 'node:path';
 
 await MeshoptDecoder.ready;
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.decoder': MeshoptDecoder, 'draco3d.decoder': await draco3d.createDecoderModule() });
-const REGISTRY = 'src/shared/cars-auto.json', BUILT_IN = new Set(['concept', 'm4', 'p911', 'p930', 'r35', 'e36', 's14', 'jzx100', 'amr23', 'mcqueen', 'c8', 'auto']);
+const REGISTRY = 'src/shared/cars-auto.json', BUILT_IN = new Set(['concept', 'm4', 'p911', 'p930', 'r35', 'e36', 's14', 'jzx100', 'amr23', 'mcqueen', 'c8', 'm3gtr', 'gt3rs', 'rx7', 'rs5', 'roadster', 'sian', 'svj', 'agera', 'mcl35', 'supersport', 'auto']);
 const registry = async () => JSON.parse(await readFile(REGISTRY, 'utf8').catch(() => '[]'));
 const save = (list) => writeFile(REGISTRY, JSON.stringify(list, null, 2) + '\n');
 

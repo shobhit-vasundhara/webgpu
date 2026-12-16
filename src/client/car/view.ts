@@ -20,6 +20,8 @@ export class CarView {
   private p0 = new THREE.Vector3(); private p1 = new THREE.Vector3(); private q0 = new THREE.Quaternion(); private q1 = new THREE.Quaternion();
   private spin = [0, 0, 0, 0]; private comp = [0, 0, 0, 0]; private steer = 0; private brake = 0; private smokeAcc = [0, 0, 0, 0];
 
+  private lean = 0; private lift = 0; private pace = 0; private gain = 0; // bikes
+
   constructor(readonly car: SimCar, readonly model: CarModel) { this.capture(); this.capture(); }
 
   /** Call after every tick. */
@@ -61,19 +63,20 @@ export class CarView {
     this.model.sky.value = damp(this.model.sky.value, Math.max(0.12, world.sky[Math.max(0, state.hint)]), 10, dt);
     this.model.travel.value = Math.max(0, state.hint) * world.track.step + (this.pos.x - world.track.px[Math.max(0, state.hint)]) * world.track.tx[Math.max(0, state.hint)] + (this.pos.z - world.track.pz[Math.max(0, state.hint)]) * world.track.tz[Math.max(0, state.hint)];
     this.model.forward.value.set(0, 0, 1).applyQuaternion(this.rot);
-    this.model.setState({ steer: this.steer, compression: this.comp, spin: this.spin, brake: this.brake, boost: this.fire, warm: burning ? this.punch : 1 - this.fire * 0.4, lights: 1, airborne: state.air });
+    this.model.setState({ steer: this.car.spec.bike ? this.steer * 0.2 : this.steer, compression: this.comp, spin: this.spin, brake: this.brake, boost: this.fire, warm: burning ? this.punch : 1 - this.fire * 0.4, lights: 1, airborne: state.air });
+    if (this.car.spec.bike) this.balance(dt, burning);
     if (!near) return;
 
     // Burning gas left behind by the pipes, with embers when it lights and when it pops.
     this.burnAcc = burning ? Math.min(4, this.burnAcc + dt * 90) : 0; const puffs = Math.floor(this.burnAcc), embers = lights ? 14 : popped ? 7 : 0; this.burnAcc -= puffs;
     if (puffs || embers) for (const e of this.model.exhausts) {
-      W.copy(e).applyQuaternion(this.rot).add(root.position); const b = this.model.forward.value as THREE.Vector3;
+      this.model.posed(W.copy(e)).applyQuaternion(this.rot).add(root.position); const b = this.model.forward.value as THREE.Vector3;
       for (let k = 0; k < puffs; k++) { const q = 0.9 + Math.random() * 0.5; fx.burn(W.x - b.x * q, W.y - b.y * q, W.z - b.z * q, v.x - b.x * 9, v.y, v.z - b.z * 9, this.punch > 0.45 ? 1 : 0); }
       for (let k = 0; k < embers; k++) fx.ember(W.x, W.y, W.z, v.x - b.x * 7, v.y, v.z - b.z * 7);
     }
 
-    const left = LEFT.set(1, 0, 0).applyQuaternion(this.rot), w = W;
-    for (let i = 0; i < 4; i++) {
+    const bike = this.car.spec.bike, left = LEFT.set(bike ? 0.7 : 1, 0, 0).applyQuaternion(this.rot), w = W; // a bike's marks are narrower
+    for (let i = 0; i < 4; i += bike ? 2 : 1) {
       const front = i < 2;
       w.set(this.model.wheels[i].x, 0, this.model.wheels[i].z).applyQuaternion(root.quaternion).add(root.position);
       const slip = tel.contact[i] ? tel.slip[i] : 0, speed = Math.abs(tel.speed), dirt = tel.rough > 0.5;
@@ -83,5 +86,17 @@ export class CarView {
       while (this.smokeAcc[i] > 1) { this.smokeAcc[i]--; fx.tyre(w.x, w.y, w.z, v.x, v.z, dirt ? 1 : tel.spin ? 0.35 : Math.min(1, slip * 1.2), dirt, state.slide * tel.throttle); }
     }
     if (tel.scrape && Math.hypot(v.x, v.z) > 9) for (let k = 0; k < 2 + tel.impact * 14; k++) fx.spark(tel.contactPoint.x, tel.contactPoint.y, tel.contactPoint.z, v.x, v.y, v.z);
+  }
+
+  /** What a rider does, for show only: leans against the cornering force and lets the front wheel rise under hard drive. */
+  private balance(dt: number, burning: boolean) {
+    const { tel, state } = this.car, grounded = state.air < 0.12 && !tel.spin, speed = Math.max(0, tel.speed);
+    if (dt > 0) { this.gain = damp(this.gain, Math.max(-40, Math.min(40, (tel.speed - this.pace) / dt)), 6, dt); this.pace = tel.speed; }
+    const side = grounded ? speed * this.car.body.angvel().y : 0, want = Math.max(-0.92, Math.min(0.92, Math.atan((side / 9.81) * 0.55)));
+    this.lean = damp(this.lean, want, 7, dt);
+    const upright = Math.max(0, 1 - Math.abs(this.lean) * 1.8), pull = Math.max(0, Math.min(1, (this.gain - 8) / 9)) * 0.42 + (burning ? this.punch * 0.25 : 0);
+    const rise = grounded && tel.throttle > 0.5 && tel.brake < 0.1 ? pull * upright : 0;
+    this.lift = damp(this.lift, rise, rise > this.lift ? 5 : 3.5, dt);
+    this.model.pose(this.lean, this.lift);
   }
 }
