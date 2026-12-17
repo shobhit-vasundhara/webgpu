@@ -86,6 +86,8 @@ export class App {
     const code = q.get('room'), resumed = await this.lobby.resume();
     if (resumed) this.enterRoom(resumed); else if (code) this.go('online', code.toUpperCase().slice(0, 5)); else this.go(this.settings.onboarded ? 'menu' : 'welcome');
     // Only players still on the made-up 'Driver 123' name are asked; anyone who already chose a name keeps it.
+    // Total play time: counts only while the tab is on screen, saved every 15 s.
+    let tick = performance.now(); setInterval(() => { const now = performance.now(); if (!document.hidden) { this.settings.playTime = (this.settings.playTime ?? 0) + Math.min(30, (now - tick) / 1000); this.save(); } tick = now; }, 15000);
     if (!this.settings.named && /^Driver \d{3}$/.test(this.settings.name)) askName(this);
     if (/^(localhost|127\.)/.test(location.hostname)) void fetch('/health').then((r) => r.json()).then((j) => { this.lan = j.lan ?? []; }).catch(() => undefined);
     this.hideLoading(); this.last = performance.now(); this.engine.renderer.setAnimationLoop(() => this.frame()); void this.fetchCars();
