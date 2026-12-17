@@ -7,6 +7,7 @@ import type { App } from '../app';
 import { brief, CAR_STARS, EVENTS, eventOpen, goalText, levelCost, nextEvent, price, setLevel, TEST_MODE, totalStars, unlocked, type CareerEvent } from '../game/career';
 import { DEFAULT_KEYS, type Action, type Settings } from '../game/settings';
 import { ladder, type QualityName } from '../render/quality';
+import * as net from '../net/client';
 import { SPONSORS } from '../sponsors';
 import { clock, h, ordinal, outline, svg } from './dom';
 
@@ -33,7 +34,7 @@ export function menu(app: App) {
     item('Garage', getCar(app.settings.car).name, () => app.go('garage')),
     item('Profile', app.settings.name, () => app.go('profile')), item('Settings', 'Graphics, sound, controls', () => app.go('settings')),
     item('Admin', 'Change how your vehicles drive', () => app.adminPanel.toggle()))),
-    sponsors());
+    sponsors(), (queueMicrotask(net.drawOnline), h('div.online', { tabIndex: 0 })));
 }
 
 /** Partner logos under the menu. Each opens the partner's site, if it has one, in a new tab; a logo that fails to load falls back to its name. */
@@ -270,6 +271,7 @@ export function profile(app: App) {
 
 const ACTIONS: Record<Action, string> = { throttle: 'Accelerate', brake: 'Brake / reverse', left: 'Steer left', right: 'Steer right', handbrake: 'Drift (double-tap to spin)', nitro: 'Nitro', shiftUp: 'Shift up (manual)', shiftDown: 'Shift down (manual)', recover: 'Recover car', camera: 'Change camera', lookBack: 'Look back' };
 const keyName = (k: string) => k.replace(/^Key|^Digit/, '').replace('Arrow', '').replace(/(Left|Right)$/, (m) => (k.startsWith('Arrow') ? m : ` ${m[0]}`)).trim();
+const playTime = (sec: number) => { const m = Math.floor(sec / 60), hr = Math.floor(m / 60); return hr ? `${hr} h ${m % 60} min` : `${m} min`; };
 export function settings(app: App, close: () => void) {
   const s = app.settings, el = h('section.panel.settings'); let tab = 'Graphics';
   const num = (k: keyof Settings, label: string, min: number, max: number) => h('label.row', {}, label, h('input', { type: 'range', min, max, step: 0.01, value: String(s[k]), oninput: (e: Event) => { (s as any)[k] = +(e.target as HTMLInputElement).value; app.save(); } }));
@@ -282,7 +284,7 @@ export function settings(app: App, close: () => void) {
       : tab === 'Controls' ? [...gearbox(app), h('p.hint', {}, 'Launch: press the throttle just before GO.'), ...(Object.keys(ACTIONS) as Action[]).map((a) => h('div.row', {}, ACTIONS[a], h('button.key', { onclick: (e: Event) => bind(e.currentTarget as HTMLElement, a) }, s.keys[a].map(keyName).join('  or  ')))),
         num('keySensitivity', 'Keyboard steering', 0.5, 1), num('padSensitivity', 'Gamepad steering', 0.5, 1.5), num('deadZone', 'Stick dead zone', 0, 0.4), num('padCurve', 'Stick response curve', 1, 2.6), num('rumble', 'Vibration', 0, 1), h('p.hint', {}, `${app.input.padName ? `Connected: ${app.input.padName}. ` : ''}Gamepad: triggers drive, A drifts, B nitro, bumpers shift gears in manual, Y camera, Back recovers.`), h('button.ghost', { onclick: () => { s.keys = structuredClone(DEFAULT_KEYS); app.save(); draw(); } }, 'Reset keys')]
       : [...CARS.filter((c) => c.credit).map((c) => h('p', {}, c.credit!)), h('p', {}, 'Monza Parco GP track layout traced from OpenStreetMap data, © OpenStreetMap contributors, Open Database Licence (openstreetmap.org/copyright).'), h('p', {}, 'Car based on “Car Concept” by Eric Chadwick, Darmstadt Graphics Group, and Unity Fan. CC BY 4.0, via Khronos glTF Sample Assets. Modified: logos removed, parts merged, levels of detail and aero parts added.'), h('p', {}, 'From Sketchfab by way of the Objaverse set, all CC BY 4.0, modified (parts merged, levels of detail added): “BMW M3 Need for speed Most Wanted” by memoov, “Porsche 911 GT3” by ChevroletSS, “Mazda RX-7” by wallon, “Audi RS5” by WillisChiejina, “Tesla Roadster 2020” by metarex.4d, “2020 Lamborghini Sián FKP 37” by Hari Prasath R, “Lamborghini Aventador SVJ SDC” by SDC PERFORMANCE, “Koenigsegg Agera RS” by RongstadJ, “F1 2021 McLaren MCL35M” by Excalibur.'), h('p', {}, '“BMW M4 Competition M Package” by SRT Performance, CC BY 4.0. “(FREE) Porsche 911 Carrera 4S” by Karol Miklas (Lionsharp Studios), CC BY-SA 4.0; our modified version is shared under the same licence. “FREE 1975 Porsche 911 (930) Turbo” by Karol Miklas (Lionsharp Studios), CC BY 4.0. “Nissan GTR R35” by Ciasny, CC BY 4.0. “BMW E36 M3” by Martin Trafas (Bexxie), “Custom Uras S14” by DRIVER-FIRE, “Toyota Mark II (JZX100) Drift” by Mona x Supercars “Aston Martin F1 AMR23 2023” by Redgrund and “Lightning McQueen” by DinseyPixarCarsModels, all CC BY 4.0. “Harlow’s Chevrolet Corvette Stingray NFS Unbound” by Ddiaz Design, CC BY-NC-SA 4.0. All via Sketchfab. Modified: repainted, parts removed and merged, levels of detail added. BMW, Porsche, Nissan, Toyota, Aston Martin and Chevrolet names and designs, and Lightning McQueen (Disney/Pixar), belong to their owners, who are not affiliated with this game.'), h('p', {}, 'Skies, ground textures, plants and rocks from Poly Haven, CC0.'), h('p', {}, 'Built with three.js, Rapier and Colyseus. Typeface: Saira, SIL Open Font License.')];
-    el.replaceChildren(back(app, close), head('Settings'), h('div.tabs', { role: 'tablist' }, ['Graphics', 'Sound', 'Controls', 'Credits'].map((t) => h(t === tab ? 'button.on' : 'button', { role: 'tab', ariaSelected: String(t === tab), onclick: () => { tab = t; draw(); } }, t))), h('div.body', {}, body));
+    el.replaceChildren(back(app, close), head('Settings', `Total play time ${playTime(s.playTime ?? 0)}`), h('div.tabs', { role: 'tablist' }, ['Graphics', 'Sound', 'Controls', 'Credits'].map((t) => h(t === tab ? 'button.on' : 'button', { role: 'tab', ariaSelected: String(t === tab), onclick: () => { tab = t; draw(); } }, t))), h('div.body', {}, body));
   };
   const bind = (b: HTMLElement, a: Action) => {
     b.textContent = 'Press a key';
