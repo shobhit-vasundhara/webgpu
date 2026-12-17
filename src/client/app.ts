@@ -13,6 +13,7 @@ import { RaceView } from './game/race-view';
 import { LocalSession, type Session } from './game/session';
 import { loadSettings, saveSettings } from './game/settings';
 import { Stage, type Shot } from './game/stage';
+import { askName } from './ui/name-gate';
 import { joinError, Lobby, presence, type RaceRoomClient } from './net/client';
 import { NetSession } from './net/session';
 import { Assets } from './render/assets';
@@ -65,7 +66,7 @@ export class App {
   /** Quick race only: drift swaps out rivals for an open style-score goal, on whatever track is picked. */
   mode: 'race' | 'drift' = 'race';
   private assets!: Assets; private world?: World; private worldQuality = ''; private stage?: Stage; private race?: Race; private lobbyScreen?: screens.LobbyScreen; private perf!: Perf;
-  private last = 0; private paused = false; private loading = h('div.loading'); private screen: Screen = 'menu'; private page = h('div.page'); private toastEl = h('div.toast', { role: 'status' }); private raceNo = -1; private connected = true; private busy: Promise<void> = Promise.resolve();
+  private last = 0; private paused = false; private loading = h('div.loading'); screen: Screen = 'menu'; private page = h('div.page'); private toastEl = h('div.toast', { role: 'status' }); private raceNo = -1; private connected = true; private busy: Promise<void> = Promise.resolve();
 
   constructor(private canvas: HTMLCanvasElement, private ui: HTMLElement) { presence.name = this.settings.name; }
 
@@ -84,6 +85,8 @@ export class App {
     await this.openWorld(this.track); if (auto && !known) await this.calibrate();
     const code = q.get('room'), resumed = await this.lobby.resume();
     if (resumed) this.enterRoom(resumed); else if (code) this.go('online', code.toUpperCase().slice(0, 5)); else this.go(this.settings.onboarded ? 'menu' : 'welcome');
+    // Only players still on the made-up 'Driver 123' name are asked; anyone who already chose a name keeps it.
+    if (!this.settings.named && /^Driver \d{3}$/.test(this.settings.name)) askName(this);
     if (/^(localhost|127\.)/.test(location.hostname)) void fetch('/health').then((r) => r.json()).then((j) => { this.lan = j.lan ?? []; }).catch(() => undefined);
     this.hideLoading(); this.last = performance.now(); this.engine.renderer.setAnimationLoop(() => this.frame()); void this.fetchCars();
     this.hardwareTip(windows);

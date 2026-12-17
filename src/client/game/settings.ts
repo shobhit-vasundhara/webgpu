@@ -24,7 +24,7 @@ export interface Settings {
   best: Record<string, number>;
   /** Shortcuts this player has driven, by track: they appear on the map from then on. */
   found: Record<string, number[]>;
-  races: number; wins: number; onboarded: boolean; stars: Record<string, number>;
+  races: number; wins: number; onboarded: boolean; /** Asked for a driver name once (answered or skipped). */ named?: boolean; stars: Record<string, number>;
   credits: number; upgrades: Upgrades;
   /** Tier that Auto settled on for this graphics hardware. */
   tier?: { gpu: string; name: QualityName; scale?: number };

@@ -34,6 +34,8 @@ export function drawOnline() {
   }
 }
 const show = drawOnline;
+/** Sends the check-in now, e.g. right after the player picks a name. */
+export function pingNow() { void ping(); }
 async function ping() {
   if (document.hidden) return;
   const q = new URLSearchParams({ id: me, name: presence.name, device, os });
