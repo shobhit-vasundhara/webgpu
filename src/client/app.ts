@@ -13,7 +13,7 @@ import { RaceView } from './game/race-view';
 import { LocalSession, type Session } from './game/session';
 import { loadSettings, saveSettings } from './game/settings';
 import { Stage, type Shot } from './game/stage';
-import { joinError, Lobby, type RaceRoomClient } from './net/client';
+import { joinError, Lobby, presence, type RaceRoomClient } from './net/client';
 import { NetSession } from './net/session';
 import { Assets } from './render/assets';
 import { Engine } from './render/engine';
@@ -67,7 +67,7 @@ export class App {
   private assets!: Assets; private world?: World; private worldQuality = ''; private stage?: Stage; private race?: Race; private lobbyScreen?: screens.LobbyScreen; private perf!: Perf;
   private last = 0; private paused = false; private loading = h('div.loading'); private screen: Screen = 'menu'; private page = h('div.page'); private toastEl = h('div.toast', { role: 'status' }); private raceNo = -1; private connected = true; private busy: Promise<void> = Promise.resolve();
 
-  constructor(private canvas: HTMLCanvasElement, private ui: HTMLElement) {}
+  constructor(private canvas: HTMLCanvasElement, private ui: HTMLElement) { presence.name = this.settings.name; }
 
   async boot() {
     this.ui.append(this.page, this.adminPanel.el, this.toastEl, this.loading); this.showLoading('Starting engine', 0);
@@ -183,7 +183,7 @@ export class App {
   }
   async setTrack(id: string) { if (id === this.track && this.world?.track.def.id === id) return; await this.openWorld(id); this.hideLoading(); }
   applyQuality() { const q = this.settings.quality; this.engine.auto = q === 'auto'; this.engine.scale = 1; if (q === 'auto') this.settings.tier = undefined; this.engine.setQuality(q === 'auto' ? this.engine.guess() : q); }
-  save() { saveSettings(this.settings); }
+  save() { saveSettings(this.settings); presence.name = this.settings.name; }
   saveCar() { this.save(); this.adminPanel.follow(); void this.stage?.show(this.settings.car, this.settings.paint); this.lobby.room?.send('car', { car: this.settings.car, paint: this.settings.paint }); }
   /** Local-only: everyone else, and the server, still see the stock car for this slot. */
   async setCustomCar(file: File | null) {

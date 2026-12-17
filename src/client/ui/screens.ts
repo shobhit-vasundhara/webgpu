@@ -7,6 +7,7 @@ import type { App } from '../app';
 import { brief, CAR_STARS, EVENTS, eventOpen, goalText, levelCost, nextEvent, price, setLevel, TEST_MODE, totalStars, unlocked, type CareerEvent } from '../game/career';
 import { DEFAULT_KEYS, type Action, type Settings } from '../game/settings';
 import { ladder, type QualityName } from '../render/quality';
+import * as net from '../net/client';
 import { SPONSORS } from '../sponsors';
 import { clock, h, ordinal, outline, svg } from './dom';
 
@@ -33,7 +34,7 @@ export function menu(app: App) {
     item('Garage', getCar(app.settings.car).name, () => app.go('garage')),
     item('Profile', app.settings.name, () => app.go('profile')), item('Settings', 'Graphics, sound, controls', () => app.go('settings')),
     item('Admin', 'Change how your vehicles drive', () => app.adminPanel.toggle()))),
-    sponsors());
+    sponsors(), (queueMicrotask(net.drawOnline), h('div.online', { tabIndex: 0 })));
 }
 
 /** Partner logos under the menu. Each opens the partner's site, if it has one, in a new tab; a logo that fails to load falls back to its name. */
