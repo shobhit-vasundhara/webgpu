@@ -1,5 +1,6 @@
 import { Room, matchMaker, type Client } from '@colyseus/core';
-import { CARS, PAINTS, ROOM_TUNE } from '../shared/cars';
+import { CARS, getCar, PAINTS, ROOM_TUNE } from '../shared/cars';
+import { tuneFor, withTune } from '../shared/tuning';
 import { COUNTDOWN_TICKS, DT, MAX_PLAYERS, SNAPSHOT_EVERY } from '../shared/constants';
 import { DriftMeter } from '../shared/drift-meter';
 import { NEUTRAL, type DriverInput } from '../shared/input';
@@ -12,7 +13,7 @@ const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O or 1/I
 const RECONNECT_SECONDS = 30, LOADING_LIMIT = 4 * 60_000, FINISH_WINDOW = 40 * 60, RACE_LIMIT = 12 * 60 * 60, IDLE_LIMIT = 20 * 60_000;
 const MAX_LEAD = 60; // ticks an input may lie in the future
 
-interface Driver { car: SimCar; sessionId: string; inputs: Map<number, DriverInput>; last: DriverInput; lastTick: number; drift: DriftMeter }
+interface Driver { car: SimCar; sessionId: string; inputs: Map<number, DriverInput>; last: DriverInput; lastTick: number; drift: DriftMeter; /** Tick of the input in `last`. */ from: number }
 
 async function freeCode(): Promise<string> {
   for (;;) {
@@ -31,10 +32,18 @@ export class RaceRoom extends Room<{ state: RoomState }> {
 
   messages = {
     ready: (client: Client, v: unknown) => { const p = this.me(client); if (p && this.phase === 'lobby') p.ready = v === true; },
-    car: (client: Client, v: { car?: string; paint?: string }) => {
+    car: (client: Client, v: { car?: string; paint?: string; tune?: unknown }) => {
       const p = this.me(client); if (!p || this.phase !== 'lobby') return;
       if (CARS.some((c) => c.id === v?.car)) p.car = v.car!;
       if (PAINTS.some((c) => c.id === v?.paint)) p.paint = v.paint!;
+      p.tune = tuneFor(p.car, v?.tune);
+    },
+    // The player's admin panel changed their own handling. Allowed mid-race: only their car changes, here and on every client.
+    tune: (client: Client, v: unknown) => {
+      const p = this.me(client); if (!p) return;
+      p.tune = tuneFor(p.car, v);
+      const d = this.drivers.find((x) => x.sessionId === client.sessionId);
+      if (d && this.sim && p.car === d.car.spec.id) this.sim.retune(d.car, withTune(getCar(p.car), p.tune));
     },
     track: (client: Client, v: unknown) => {
       if (!this.isHost(client) || this.phase !== 'lobby' || typeof v !== 'string' || !Object.hasOwn(TRACKS, v)) return;
@@ -85,7 +94,10 @@ export class RaceRoom extends Room<{ state: RoomState }> {
       const tick = m.first + k;
       if (tick > sim.tick + MAX_LEAD) return;
       d.lastTick = Math.max(d.lastTick, tick);
-      if (tick >= sim.tick && !d.inputs.has(tick)) d.inputs.set(tick, input);
+      if (tick >= sim.tick) { if (!d.inputs.has(tick)) d.inputs.set(tick, input); }
+      // Arrived too late for its own tick (lag spike, slow frame): still the player's newest intent, so use it now
+      // instead of holding an older input. Without this a laggy player keeps coasting on stale steering and throttle.
+      else if (tick > d.from) { d.last = input; d.from = tick; }
     });
   }
 
@@ -117,6 +129,7 @@ export class RaceRoom extends Room<{ state: RoomState }> {
       slot, name: cleanName(o?.name), car: CARS.find((c) => c.id === o?.car)?.id ?? CARS[0].id, paint: PAINTS.find((c) => c.id === o?.paint)?.id ?? PAINTS[0].id,
       ready: false, connected: true, loaded: false, place: 0, time: 0, ping: 0, style: 0, points: 0, wins: 0, gained: 0,
     });
+    p.tune = tuneFor(p.car, o?.tune);
     this.state.players.set(client.sessionId, p);
     if (!this.state.host) this.state.host = client.sessionId;
     this.idleSince = Date.now();
@@ -152,8 +165,15 @@ export class RaceRoom extends Room<{ state: RoomState }> {
     for (const [, p] of all) { p.loaded = false; p.place = 0; p.time = 0; p.style = 0; p.gained = 0; }
     this.sim?.dispose();
     const sim = (this.sim = new RaceSim(getTrack(this.state.track), this.state.laps, { items: this.state.items, contact: this.state.contact })); sim.finishedGhosts = true;
-    this.drivers = all.sort((a, b) => a[1].slot - b[1].slot).map(([sessionId, p], i) =>
-      ({ sessionId, car: sim.addCar(p.slot, p.car, i, ROOM_TUNE), inputs: new Map(), last: NEUTRAL, lastTick: 0, drift: new DriftMeter() }));
+    // Grid: random for the first race of a series, then the series leader starts at the back. The host
+    // no longer always takes pole, and a close follower can use the slipstream to pass.
+    const order = this.state.round === 0 ? all.map((e) => [e, Math.random()] as const).sort((a, b) => a[1] - b[1]).map(([e]) => e)
+      : [...all].sort((a, b) => a[1].points - b[1].points || a[1].wins - b[1].wins || Math.random() - 0.5);
+    order.forEach(([, p], i) => { p.grid = i; });
+    this.drivers = order.map(([sessionId, p], i) =>
+      ({ sessionId, car: sim.addCar(p.slot, p.car, i, ROOM_TUNE), inputs: new Map(), last: NEUTRAL, lastTick: 0, from: -1, drift: new DriftMeter() }));
+    // Each player's own admin changes, on their car only.
+    order.forEach(([, p], i) => { if (p.tune) sim.retune(this.drivers[i].car, withTune(getCar(p.car), p.tune)); });
     this.loadingSince = Date.now(); this.firstFinish = 0;
     this.state.startTick = 0; this.state.race++; this.state.phase = 'loading';
   }
@@ -188,7 +208,7 @@ export class RaceRoom extends Room<{ state: RoomState }> {
   private tick(sim: RaceSim) {
     for (const d of this.drivers) {
       const i = d.inputs.get(sim.tick);
-      if (i) { d.last = i; d.inputs.delete(sim.tick); }
+      if (i) { d.last = i; d.from = sim.tick; d.inputs.delete(sim.tick); }
       else if (sim.tick - d.lastTick > 30) d.last = NEUTRAL; // silent for half a second: let go of the pedals
       d.car.input = d.last;
     }

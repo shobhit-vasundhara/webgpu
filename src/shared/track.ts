@@ -34,6 +34,8 @@ export interface TrackDef {
   ramps?: number;
   /** False for a real racing circuit: no boost pads, canisters or ramps on the road. */
   items?: boolean;
+  /** Use one in this many straight-line pad spots; default 3. 1 puts a pad on every straight that can take one. */
+  padEvery?: number;
   /** Pit lane beside the main straight, as lap fractions, on the left (1) or right (-1). Scenery only. */
   pit?: { from: number; to: number; side: 1 | -1 };
   /** Hidden side roads that rejoin the lap further on. The AI never takes them. */

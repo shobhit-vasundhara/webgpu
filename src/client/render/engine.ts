@@ -68,7 +68,12 @@ export class Engine {
     // The pipeline does not own its passes: release their render targets too.
     for (const n of this.nodes.splice(0)) n.dispose();
     const q = this.quality, { speedBlur, nitro, vignette, fade, flash } = this.fx;
-    const scenePass = pass(scene, this.camera, { samples: q.samples });
+    // WebGL (Windows runs it through Direct3D 11) pays heavily for 4x MSAA on a half-float target: Medium there uses
+    // the FXAA pass below instead. Decided per pipeline build, so a race never changes it mid-way.
+    const samples = this.backend !== 'WebGPU' && q.name === 'medium' ? 0 : q.samples;
+    const scenePass = pass(scene, this.camera, { samples });
+    // Nothing reads this pass's depth, and Direct3D 11 resolves multisampled depth with an extra full-screen draw.
+    scenePass.renderTarget.resolveDepthBuffer = false;
     this.nodes.push(scenePass); this.main = scenePass;
     const tex = scenePass.getTextureNode();
     let color: any = tex;
@@ -132,7 +137,7 @@ export class Engine {
     const shown = mix(final, vec3(final.dot(vec3(0.2126, 0.7152, 0.0722))), this.fx.grey);
     let last: any = vec4(shown, 1);
     // Edge smoothing reads the finished picture. Eight bits are what the screen gets anyway, at half the memory traffic.
-    if (!q.samples) { const flat = rtt(last, null, null, { type: THREE.UnsignedByteType, depthBuffer: false }), smooth: any = fxaa(flat as any); this.nodes.push(flat, smooth); last = smooth; }
+    if (!samples) { const flat = rtt(last, null, null, { type: THREE.UnsignedByteType, depthBuffer: false }), smooth: any = fxaa(flat as any); this.nodes.push(flat, smooth); last = smooth; }
     this.pipeline = new THREE.RenderPipeline(this.renderer, last);
     this.pipeline.outputColorTransform = false;
     this.built = scene;
@@ -182,6 +187,9 @@ export class Engine {
     }
     const device = (this.renderer.backend as unknown as { device?: GPUDevice }).device;
     await device?.queue.onSubmittedWorkDone();
+    // The pipeline used while warming is left in a state WebGPU rejects (its scene texture bound while being drawn into),
+    // so every race frame failed validation until the next rebuild. Start the race on a fresh one; shaders stay cached.
+    this.built = undefined;
   }
 
   private identify() {

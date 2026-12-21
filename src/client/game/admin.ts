@@ -3,8 +3,8 @@ import { cleanTuning, type Knob, type Tuning } from './tuning';
 
 const KEY = 'apex-horizon:admin';
 
-/** One player's own changes to the game's default handling. Kept in their browser and used in their solo races only:
- *  nobody else ever gets them, and rooms always drive by the defaults. */
+/** One player's own changes to the game's default handling. Kept in their browser. In solo races and in rooms they
+ *  change only this player's vehicle; other players keep the defaults or their own changes. */
 export class Admin {
   private own: Tuning = { cars: {}, camera: {} };
   onChange?: () => void;
@@ -13,6 +13,8 @@ export class Admin {
 
   spec(id: string): CarSpec { return { ...getCar(id), ...this.own.cars[id] }; }
   get camera() { return this.own.camera; }
+  /** Only this vehicle's changes, as sent to a room. */
+  overrides(id: string) { return this.own.cars[id] ?? {}; }
 
   /** `id` is a vehicle, or null for the camera. */
   standard(id: string | null, k: Knob): number { return (id ? (getCar(id) as unknown as Record<string, number>)[k.key] : undefined) ?? k.base ?? 0; }

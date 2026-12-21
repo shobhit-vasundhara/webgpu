@@ -31,7 +31,7 @@ export function buildItems(t: Track): Item[] {
     const b = bend(s - 5, s + 45);
     // A pad's shove lasts well over a second: never fire one into a tunnel or with a real bend inside its reach.
     if (b < 0.005 && (bend(s, s + 90) > 0.018 || t.kindAt(s / L) === 'tunnel' || t.kindAt((s + 80) / L) === 'tunnel')) continue;
-    if (b < 0.005) { if (kPad++ % 3 !== 0) out.push({ kind: 'pad', s, lat: (flip *= -1) * hw * 0.45, group: group++ }); }
+    if (b < 0.005) { const every = t.def.padEvery ?? 3; if (every === 1 || kPad++ % every !== 0) out.push({ kind: 'pad', s, lat: (flip *= -1) * hw * 0.45, group: group++ }); }
     else if (kApex++ % 3 !== 0) {
       const side = at(s + 20) > 0 ? 1 : -1; // hugs the inside of the turn, where the racing line clips the apex
       out.push({ kind: 'nitro', s, lat: side * hw * 0.72, group: group++ });

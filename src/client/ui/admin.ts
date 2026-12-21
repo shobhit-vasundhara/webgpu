@@ -29,7 +29,7 @@ export class AdminPanel {
     this.el.replaceChildren(h('header', {}, h('b', {}, 'Admin'), pick, h('button.close', { ariaLabel: 'Close', onclick: () => this.toggle() }, '✕')),
       h('div.tabs', { role: 'tablist' }, tabs.map((t) => h(t === this.tab ? 'button.on' : 'button', { role: 'tab', ariaSelected: String(t === this.tab), onclick: (e: Event) => { this.tab = t; (e.currentTarget as HTMLElement).blur(); this.draw(); } }, t))),
       h('p.hint', {}, ABOUT[this.tab]), h('div.knobs', {}, knobs.map((k) => this.row(id, k))),
-      h('p.hint', {}, this.online() && id ? 'Races with friends always use the defaults, so they stay fair.' : 'Only you get these changes. They are kept in this browser.'),
+      h('p.hint', {}, this.online() && id ? 'Only your vehicle gets these changes, in races with friends too. Everyone else keeps their own.' : 'Only you get these changes. They are kept in this browser.'),
       h('footer', {}, h('button.ghost', { onclick: () => { this.admin.reset(id); this.draw(); } }, id ? 'Reset this vehicle' : 'Reset camera')));
   }
 }

@@ -105,7 +105,7 @@ export class App {
   private hardwareTip(windows: boolean) {
     const key = 'apex-horizon:gpu-tip', g = this.engine.gpu; if (localStorage.getItem(key) === g) return;
     const msg = this.engine.software ? 'Your browser is drawing without the graphics card. Turn on hardware acceleration in the browser settings and restart it.'
-      : windows && Engine.integrated(g) ? 'Running on integrated graphics. If this laptop has a gaming GPU, set your browser to High performance in Windows Settings > Display > Graphics.' : '';
+      : windows && Engine.integrated(g) ? 'Running on integrated graphics. If this laptop has a gaming GPU, set your browser to High performance in Windows Settings > Display > Graphics, or turn on chrome://flags/#force-high-performance-gpu.' : '';
     if (!msg) return;
     try { localStorage.setItem(key, g); } catch { /* private mode */ }
     setTimeout(() => this.toast(msg, true), 1500);
@@ -132,7 +132,11 @@ export class App {
     if (!r.session.online) r.session.sim.retune(r.view.local.car, this.admin.spec(r.view.local.car.spec.id));
   }
   private wire() {
-    this.admin.onChange = () => this.retune();
+    // In a room the change goes to the server, which applies it to this player's car only and passes it to every
+    // client's prediction. Sent at most every 150 ms, with the last value always sent, so a slider drag stays smooth.
+    let sendAt = 0, queued = 0;
+    const share = () => { queued = 0; sendAt = performance.now(); this.lobby.room?.send('tune', this.admin.overrides(this.settings.car)); };
+    this.admin.onChange = () => { this.retune(); if (!this.lobby.room || queued) return; const wait = 150 - (performance.now() - sendAt); if (wait <= 0) share(); else queued = window.setTimeout(share, wait); };
     addEventListener('keydown', (e) => { if (e.code === 'KeyT' && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && !(e.target as HTMLElement).closest?.('input:not([type=range]),select') && !Object.values(this.settings.keys).some((k) => k.includes('KeyT'))) this.adminPanel.toggle(); });
     this.input.onAction = (a) => { if (!this.race) { if (a === 'pause' && this.screen !== 'menu' && this.screen !== 'lobby') this.page.querySelector<HTMLButtonElement>('.back')?.click(); return; } if (a === 'camera') this.race.view.camera.cycle(); else if (!this.race.done) this.setPaused(!this.paused); };
     this.input.onPad = (b) => {
@@ -189,7 +193,7 @@ export class App {
   async setTrack(id: string) { if (id === this.track && this.world?.track.def.id === id) return; await this.openWorld(id); this.hideLoading(); }
   applyQuality() { const q = this.settings.quality; this.engine.auto = q === 'auto'; this.engine.scale = 1; if (q === 'auto') this.settings.tier = undefined; this.engine.setQuality(q === 'auto' ? this.engine.guess() : q); }
   save() { saveSettings(this.settings); presence.name = this.settings.name; }
-  saveCar() { this.save(); this.adminPanel.follow(); void this.stage?.show(this.settings.car, this.settings.paint); this.lobby.room?.send('car', { car: this.settings.car, paint: this.settings.paint }); }
+  saveCar() { this.save(); this.adminPanel.follow(); void this.stage?.show(this.settings.car, this.settings.paint); this.lobby.room?.send('car', { car: this.settings.car, paint: this.settings.paint, tune: this.admin.overrides(this.settings.car) }); }
   /** Local-only: everyone else, and the server, still see the stock car for this slot. */
   async setCustomCar(file: File | null) {
     this.customCarError = '';
@@ -293,7 +297,7 @@ export class App {
   }
 
   // --- Rooms ---------------------------------------------------------------
-  private get join() { const { name, car, paint } = this.settings; return { name, car, paint, track: this.track }; }
+  private get join() { const { name, car, paint } = this.settings; return { name, car, paint, track: this.track, tune: this.admin.overrides(car) }; }
   async createRoom() { try { this.enterRoom(await this.lobby.create(this.join)); } catch (e) { return joinError(e); } }
   async joinRoom(code: string) { try { this.enterRoom(await this.lobby.join(code, this.join)); } catch (e) { return joinError(e); } }
   private enterRoom(room: RaceRoomClient) {
