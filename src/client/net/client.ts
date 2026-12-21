@@ -11,7 +11,7 @@ export function serverUrl() {
   if (env) return env;
   return import.meta.env.DEV ? `${location.protocol}//${location.hostname}:${DEFAULT_PORT}` : location.origin;
 }
-/** Players online now, or -1 until the server answers. The home screen shows it in any `.online` element. */
+/** Players online now, or -1 until the server answers and for everyone but the owner. The home screen shows it in any `.online-count` element. */
 export let online = -1;
 /** Who is online, for the tooltip on the count. */
 export let players: { name: string; device: string; os: string }[] = [];
@@ -22,9 +22,9 @@ const me = (() => { const k = 'apex-horizon:device'; try { let v = localStorage.
 const ua = navigator.userAgent;
 const os = /Windows/.test(ua) ? 'Windows' : /iPhone|iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? 'iOS' : /Mac OS X|Macintosh/.test(ua) ? 'Mac' : /Android/.test(ua) ? 'Android' : /CrOS/.test(ua) ? 'ChromeOS' : /Linux/.test(ua) ? 'Linux' : 'Other';
 const device = /iPad|Tablet/.test(ua) || (/Android/.test(ua) && !/Mobile/.test(ua)) || (os === 'iOS' && !/iPhone/.test(ua)) ? 'Tablet' : /Mobi|iPhone|Android/.test(ua) ? 'Phone' : 'Desktop';
-/** Fills every `.online` element: the count, and a list that opens on hover. */
+/** Fills every `.online-count` element: the count, and a list that opens on hover. */
 export function drawOnline() {
-  for (const el of document.querySelectorAll<HTMLElement>('.online')) {
+  for (const el of document.querySelectorAll<HTMLElement>('.online-count')) {
     if (online < 0) { el.replaceChildren(); continue; }
     const list = document.createElement('ul');
     for (const p of players) { const li = document.createElement('li'), b = document.createElement('b'), i = document.createElement('i'); b.textContent = p.name || 'Driver'; i.textContent = `${p.device} · ${p.os}`; li.append(b, i); list.append(li); }

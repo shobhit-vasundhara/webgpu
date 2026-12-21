@@ -1,4 +1,4 @@
-import { Room, matchMaker, type Client } from '@colyseus/core';
+import { Room, matchMaker, type AuthContext, type Client } from '@colyseus/core';
 import { CARS, getCar, PAINTS, ROOM_TUNE } from '../shared/cars';
 import { tuneFor, withTune } from '../shared/tuning';
 import { COUNTDOWN_TICKS, DT, MAX_PLAYERS, SNAPSHOT_EVERY } from '../shared/constants';
@@ -8,6 +8,7 @@ import { decodeInputs, encodeSnapshot, MSG_INPUT, MSG_SNAPSHOT, PlayerState, Roo
 import { award, driftOrder, MODES, resetSeries, SERIES, type Mode } from '../shared/series';
 import { initPhysics, RaceSim, STATE_FLOATS, type SimCar } from '../shared/sim';
 import { DEFAULT_TRACK, getTrack, TRACKS } from '../shared/tracks';
+import { logPlayer } from './log';
 
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O or 1/I
 const RECONNECT_SECONDS = 30, LOADING_LIMIT = 4 * 60_000, FINISH_WINDOW = 40 * 60, RACE_LIMIT = 12 * 60 * 60, IDLE_LIMIT = 20 * 60_000;
@@ -121,6 +122,11 @@ export class RaceRoom extends Room<{ state: RoomState }> {
     this.setTimestep(() => this.update(), 1000 / 120);
   }
 
+  /** Addresses for the server log only. Never put them in the room state: that is sent to every player. */
+  private ips = new Map<string, string | undefined>();
+  /** Lets everyone in; it is the only hook that sees the address. */
+  onAuth(client: Client, _o: JoinOptions, ctx: AuthContext) { this.ips.set(client.sessionId, ctx.ip); return true; }
+
   onJoin(client: Client, o: JoinOptions) {
     const used = new Set<number>(); this.state.players.forEach((p: PlayerState) => used.add(p.slot));
     const p = new PlayerState() as PlayerState;
@@ -133,6 +139,7 @@ export class RaceRoom extends Room<{ state: RoomState }> {
     this.state.players.set(client.sessionId, p);
     if (!this.state.host) this.state.host = client.sessionId;
     this.idleSince = Date.now();
+    logPlayer('room joined', p.name, this.ips.get(client.sessionId), `room=${this.roomId}`);
   }
   onDrop(client: Client) {
     const p = this.me(client); if (p) { p.connected = false; p.ready = false; if (this.phase === 'loading') p.loaded = false; } // a reloading page reports again
@@ -140,7 +147,9 @@ export class RaceRoom extends Room<{ state: RoomState }> {
     if (this.isHost(client)) this.passHost(client.sessionId);
   }
   onReconnect(client: Client) { const p = this.me(client); if (p) p.connected = true; }
-  onLeave(client: Client) {
+  onLeave(client: Client, code?: number) {
+    logPlayer('room left', this.me(client)?.name ?? '', this.ips.get(client.sessionId), `room=${this.roomId} code=${code ?? 'none'}`);
+    this.ips.delete(client.sessionId);
     this.state.players.delete(client.sessionId);
     const d = this.drivers.find((x) => x.sessionId === client.sessionId);
     if (d && this.sim) { this.sim.removeCar(d.car.id); this.drivers.splice(this.drivers.indexOf(d), 1); }

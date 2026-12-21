@@ -34,12 +34,12 @@ export function menu(app: App) {
     item('Garage', getCar(app.settings.car).name, () => app.go('garage')),
     item('Profile', app.settings.name, () => app.go('profile')), item('Settings', 'Graphics, sound, controls', () => app.go('settings')),
     item('Admin', 'Change how your vehicles drive', () => app.adminPanel.toggle()))),
-    sponsors(), (queueMicrotask(net.drawOnline), h('div.online', { tabIndex: 0 })));
+    sponsors(), (queueMicrotask(net.drawOnline), h('div.online-count', { tabIndex: 0 })));
 }
 
 /** Partner logos under the menu. Each opens the partner's site, if it has one, in a new tab; a logo that fails to load falls back to its name. */
 function sponsors() {
-  return h('div.sponsors', {}, h('small', {}, 'Partners'), SPONSORS.map((sp) => {
+  return h('div.sponsors', {}, SPONSORS.map((sp) => {
     const logo = h('img', { src: sp.logo, alt: sp.name, draggable: false, onerror: (e: Event) => (e.currentTarget as HTMLElement).replaceWith(sp.name) });
     const el = sp.url ? h('a', { href: sp.url, target: '_blank', rel: 'noopener noreferrer sponsored', title: sp.line ? `${sp.name}: ${sp.line}` : sp.name }, logo) : h('span', { title: sp.name }, logo);
     if (sp.ink) { el.className = 'plate'; el.style.background = sp.bg[0]; el.style.color = sp.ink; }
