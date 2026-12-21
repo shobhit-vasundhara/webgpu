@@ -1,5 +1,6 @@
 import type { Room } from '@colyseus/sdk';
-import { ROOM_TUNE } from '../../shared/cars';
+import { getCar, ROOM_TUNE } from '../../shared/cars';
+import { withTune } from '../../shared/tuning';
 import { DT } from '../../shared/constants';
 import { NEUTRAL, type DriverInput } from '../../shared/input';
 import { clamp } from '../../shared/math';
@@ -22,7 +23,7 @@ export class NetSession implements Session {
   private count = { in: 0, out: 0, bytes: 0, t: performance.now() }; private off: () => void; private unsent = 0; private coarse = 0;
 
   constructor(private room: Room<any, RoomState>) {
-    const s = room.state, players = ([...s.players.entries()] as [string, PlayerState][]).sort((a, b) => a[1].slot - b[1].slot);
+    const s = room.state, players = ([...s.players.entries()] as [string, PlayerState][]).sort((a, b) => a[1].grid - b[1].grid || a[1].slot - b[1].slot);
     // Prediction must run the race the server runs, house rules included.
     this.sim = new RaceSim(getTrack(s.track), s.laps, { items: s.items, contact: s.contact }); this.sim.finishedGhosts = true;
     this.localId = s.players.get(room.sessionId)!.slot;
@@ -30,6 +31,7 @@ export class NetSession implements Session {
       this.racers.push({ id: p.slot, name: p.name, car: p.car, paint: p.paint, human: true });
       this.sim.addCar(p.slot, p.car, i, ROOM_TUNE); this.offsets.set(p.slot, { x: 0, y: 0, z: 0 });
     });
+    this.syncTunes();
     this.off = room.onMessage(MSG_SNAPSHOT, (b: Uint8Array) => {
       const snap = decodeSnapshot(b);
       this.count.in++; this.count.bytes += b.byteLength;
@@ -38,8 +40,19 @@ export class NetSession implements Session {
   }
   offset(c: SimCar) { return this.offsets.get(c.id)!; }
 
+  /** Handling each car was last built with: a player's own admin changes, as the server applies them. */
+  private tunes = new Map<number, string>();
+  private syncTunes() {
+    this.room.state.players.forEach((p: PlayerState) => {
+      const was = this.tunes.get(p.slot) ?? '', c = this.sim.cars.find((x) => x.id === p.slot);
+      if (!c || p.tune === was || c.spec.id !== p.car) return;
+      this.tunes.set(p.slot, p.tune); this.sim.retune(c, withTune(getCar(p.car), p.tune));
+    });
+  }
+
   update(dt: number, sample: () => DriverInput) {
     if (this.room.state.startTick) this.sim.startTick = this.room.state.startTick;
+    this.syncTunes();
     if (this.pending) { const s = this.pending; this.pending = undefined; this.reconcile(s); }
     const f = Math.exp(-dt * 9);
     for (const o of this.offsets.values()) { o.x *= f; o.y *= f; o.z *= f; }

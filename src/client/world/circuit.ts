@@ -53,14 +53,17 @@ function layoutOf(track: Track, hf: Heightfield): Layout {
   if (layoutCache?.track === track) return layoutCache.layout;
   const n = track.count, p = track.def.pit, m = (d: number) => Math.round(d / track.step);
   const at = (i: number, lat: number, along = 0): [number, number] => { const j = wrap(track, i); return [track.px[j] + track.lx[j] * lat + track.tx[j] * along, track.pz[j] + track.lz[j] * lat + track.tz[j] * along]; };
-  const banking = strip(MONZA_BANKING), bankTop = new Float64Array(banking.count);
+  // The old banking ruin is Monza's own; other circuits get none.
+  const banking = track.def.id === 'monza' ? strip(MONZA_BANKING) : noStrip(), bankTop = new Float64Array(banking.count);
   // High where it passes over the circuit, sinking to the ground toward both ends.
   let cross = 0, best = Infinity;
+  if (banking.count) {
   for (let k = 0; k < banking.count; k++) { const d = Math.abs(hf.roadDistance(banking.px[k], banking.pz[k])); if (d < best) { best = d; cross = k; } }
   const j = track.locate(banking.px[cross], banking.pz[cross]), over = track.py[j];
   for (let k = 0; k < banking.count; k++) {
     const d = Math.abs(k - cross) * banking.step, t = Math.min(1, Math.max(0, (d - 34) / 150)), e = t * t * (3 - 2 * t);
     banking.py[k] = over + 6.4 - 5.6 * e; bankTop[k] = d;
+  }
   }
   const want: [number, number][] = [];
   for (let d = -330; d <= 300; d += STAND.length) want.push([m(d), p ? -p.side : 1]);
@@ -120,6 +123,7 @@ function layoutOf(track: Track, hf: Heightfield): Layout {
 export const circuitKeepOut = (track: Track, hf: Heightfield) => layoutOf(track, hf).keepOut;
 
 /** A road-like strip every 4 m along a smooth line through x, z pairs. */
+function noStrip(): Strip { const a = () => new Float64Array(0); return { count: 0, step: 4, px: a(), py: a(), pz: a(), tx: a(), ty: a(), tz: a(), lx: a(), lz: a(), bank: a() } as Strip; }
 function strip(flat: number[]): Strip {
   const pts: THREE.Vector3[] = []; for (let k = 0; k < flat.length; k += 2) pts.push(new THREE.Vector3(flat[k], 0, flat[k + 1]));
   const curve = new THREE.CatmullRomCurve3(pts), step = 4, count = Math.floor(curve.getLength() / step), a = () => new Float64Array(count);
@@ -248,7 +252,7 @@ export function buildCircuit(track: Track, sky: Float32Array, set: PbrSet, hf: H
 
   const bk = plan.banking, piers: THREE.Matrix4[] = [];
   const slab: ProfilePoint[] = [[5.4, 6.6, 0], [5.0, 5.6, 1], [2.4, 2.9, 4.6], [-0.6, 1.0, 8.2], [-5, 0, 13], [-5, -0.55, 13.6], [-0.6, 0.4, 18], [2.4, 2.2, 21.6], [5.4, 5.0, 25.4], [5.4, 6.6, 27]];
-  for (const [a, b] of chunks([0, bk.count - 1])) { const s = sweep(bk, a, b, () => slab); s.setAttribute('sky', new THREE.BufferAttribute(new Float32Array(s.getAttribute('position').count).fill(1), 1)); add(s, concrete); }
+  if (bk.count) for (const [a, b] of chunks([0, bk.count - 1])) { const s = sweep(bk, a, b, () => slab); s.setAttribute('sky', new THREE.BufferAttribute(new Float32Array(s.getAttribute('position').count).fill(1), 1)); add(s, concrete); }
   for (let k = 1; k < bk.count - 1; k += 2) for (const [lat, up] of [[5, 4.6], [1.2, 1.4], [-4.4, -0.4]] as const) {
     const x = bk.px[k] + bk.lx[k] * lat, z = bk.pz[k] + bk.lz[k] * lat, j = track.locate(x, z), y = bk.py[k] + up, foot = hf.at(x, z) - 1;
     const off = Math.abs((x - track.px[j]) * track.lx[j] + (z - track.pz[j]) * track.lz[j]);

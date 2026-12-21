@@ -11,6 +11,10 @@ export const PlayerState = schema({
   style: t.uint32(),
   /** Series table: running total, round wins, and what the last round added. */
   points: t.uint16(), wins: t.uint8(), gained: t.uint8(),
+  /** Starting position this race, 0 = pole. Set by the server so the host does not always start in front. */
+  grid: t.uint8(),
+  /** This player's own handling changes from their admin panel (JSON, checked by the server). Only their car uses them. */
+  tune: t.string(),
 }, 'PlayerState');
 export type PlayerState = SchemaType<typeof PlayerState>;
 export type Phase = 'lobby' | 'loading' | 'race' | 'results';
@@ -26,7 +30,7 @@ export const RoomState = schema({
 }, 'RoomState');
 export type RoomState = SchemaType<typeof RoomState>;
 
-export interface JoinOptions { name?: string; car?: string; paint?: string; track?: string }
+export interface JoinOptions { name?: string; car?: string; paint?: string; track?: string; tune?: unknown }
 
 // --- Binary race traffic ---------------------------------------------------
 export const MSG_INPUT = 'i', MSG_SNAPSHOT = 's';
