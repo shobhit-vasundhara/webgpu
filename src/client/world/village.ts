@@ -226,6 +226,7 @@ export function villageKeepOut(track: Track, list: Plot[]) {
 export function buildVillage(track: Track, list: Plot[]): THREE.Group {
   const g = new THREE.Group(), m = villageMaterial(track.def.theme === 'coast'), cells = new Map<string, Kit>();
   for (const p of list) {
+    if (detail.sparse && p.model !== 'crane' && p.model !== 'ship') continue; // the docks keep what makes them docks
     const key = `${Math.floor(p.x / 420)},${Math.floor(p.z / 420)}`; let k = cells.get(key); if (!k) cells.set(key, (k = new Kit()));
     MODELS[p.model].build(k.at(p.x, p.y, p.z, p.yaw, p.seed), rng(p.seed * 31 + 7));
   }

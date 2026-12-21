@@ -44,12 +44,14 @@ export function buildCity(track: Track, hf: Heightfield, night: boolean): THREE.
       // Whole floors above the shops, so no row of windows is cut by the parapet.
       const want = tiers === 1 ? h : t === 0 ? h * 0.5 : (h * 0.5) / (tiers - 1), th = (t ? 0 : 5) + Math.max(1, Math.round((want - (t ? 0 : 5)) / 3.5)) * 3.5; fit = shell(tw, th, td, M, y, seed, kind, bay, skin, street ? fronts : towers);
       const base = t ? y : 5, tall = th - (t ? 0 : 5);
+      if (!detail.sparse) { // relief on the walls
       if (kind === STONE) for (let k = -tw / 2; k <= tw / 2 + 0.1; k += fit * 2) for (const s of [-1, 1]) block(0.5, tall, 0.3, M, k, base, (s * td) / 2, pale);
       if (kind === GLASS) for (let k = -tw / 2; k <= tw / 2 + 0.1; k += fit * 2) for (const s of [-1, 1]) block(0.09, tall, 0.34, M, k, base, (s * td) / 2, dark);
       if (kind === RIBBON) for (let k = 0; k < tall - 1; k += 7) block(tw + 0.5, 0.3, td + 0.5, M, 0, base + k + 0.6, 0, pale);
+      }
       y += th;
       // Parapet, or a stepped cornice on the old blocks.
-      if (kind <= STONE) { block(tw + 0.5, 0.35, td + 0.5, M, 0, y - 0.9, 0, pale); block(tw + 1.1, 0.4, td + 1.1, M, 0, y - 0.45, 0, pale); for (let k = -tw / 2 + 0.6; k < tw / 2; k += 1.3) block(0.28, 0.5, 0.45, M, k, y - 1, td / 2 + 0.3, pale); }
+      if (kind <= STONE) { block(tw + 0.5, 0.35, td + 0.5, M, 0, y - 0.9, 0, pale); block(tw + 1.1, 0.4, td + 1.1, M, 0, y - 0.45, 0, pale); if (!detail.sparse) for (let k = -tw / 2 + 0.6; k < tw / 2; k += 1.3) block(0.28, 0.5, 0.45, M, k, y - 1, td / 2 + 0.3, pale); }
       for (const s of [-1, 1]) { block(tw + 0.3, 1, 0.3, M, 0, y - 0.05, (s * td) / 2, kind === GLASS ? dark : skin); block(0.3, 1, td, M, (s * tw) / 2, y - 0.05, 0, kind === GLASS ? dark : skin); }
       if (t < tiers - 1) { tw *= 0.76; td *= 0.76; }
     }
@@ -73,7 +75,8 @@ export function buildCity(track: Track, hf: Heightfield, night: boolean): THREE.
     block(w + 0.5, 0.32, 0.55, M, 0, 4.72, front + 0.1, pale); // string course over the shops
     if (kind === BRICK && tiers === 1 && r() < 0.6) { // fire escape: landings, rails and slanting stairs
       const ex = (r() < 0.5 ? -1 : 1) * fit * Math.max(1, Math.floor(w / fit / 2) - 2), iron: [number, number, number] = [0.03, 0.032, 0.035];
-      for (let fy = 5.2, k = 0; fy < y - 3; fy += 3.5, k++) {
+      // Drawn or not, it takes its random numbers, so that every machine gets the same street.
+      if (!detail.sparse) for (let fy = 5.2, k = 0; fy < y - 3; fy += 3.5, k++) {
         block(4.4, 0.07, 1.1, M, ex, fy, front + 0.6, iron); block(4.4, 0.05, 0.05, M, ex, fy + 1, front + 1.12, iron); for (let p = -2.2; p <= 2.21; p += 0.55) block(0.035, 1, 0.035, M, ex + p, fy, front + 1.12, iron);
         if (fy + 3.5 < y - 3) solid(new THREE.BoxGeometry(0.5, 0.06, 4.3).rotateX(0.95).rotateY((k % 2 ? 1 : -1) * Math.PI / 2).translate(ex, fy + 1.75, front + 0.55), iron, M);
       }
@@ -88,7 +91,7 @@ export function buildCity(track: Track, hf: Heightfield, night: boolean): THREE.
     if (Math.abs(track.curvature[i]) > 0.004 || !clear(x, z, Math.min(w, d) / 2, track.wall[i] + 4.5)) continue;
     building(x, z, Math.atan2(-track.lx[i] * side, -track.lz[i] * side), w, d, 14 + Math.pow(r(), 1.7) * 62, true);
   }
-  for (let x = -780; x < 800; x += 52) for (let z = -800; z < 760; z += 52) { const px = x + r() * 14, pz = z + r() * 14, w = 24 + r() * 14; if (r() < 0.8 && clear(px, pz, w * 0.7, 30)) building(px, pz, 0, w, w * (0.8 + r() * 0.4), 34 + Math.pow(r(), 2.2) * 190, false); }
+  if (!detail.sparse) for (let x = -780; x < 800; x += 52) for (let z = -800; z < 760; z += 52) { const px = x + r() * 14, pz = z + r() * 14, w = 24 + r() * 14; if (r() < 0.8 && clear(px, pz, w * 0.7, 30)) building(px, pz, 0, w, w * (0.8 + r() * 0.4), 34 + Math.pow(r(), 2.2) * 190, false); }
   const add = (l: THREE.BufferGeometry[], m: THREE.Material, mirrored = true, size = 560, reach = 0) => {
     // One mesh per part of the town, so what lies behind the camera is not drawn.
     const parts = new Map<string, THREE.BufferGeometry[]>(); for (const b of l) { const q = b.index ? b.toNonIndexed() : b; q.computeBoundingSphere(); const c = q.boundingSphere!.center, k = `${Math.floor(c.x / size)},${Math.floor(c.z / size)}`, a = parts.get(k); if (a) a.push(q); else parts.set(k, [q]); }
@@ -119,12 +122,12 @@ export function buildCity(track: Track, hf: Heightfield, night: boolean): THREE.
   const paving = pavement(track, night); for (const p of paving.children) { p.userData.unmirrored = true; p.userData.reach = 300; } g.add(paving);
   // Kerbside parking between the barrier and the buildings.
   const parked: Record<'sedan' | 'van', THREE.Matrix4[]> = { sedan: [], van: [] };
-  for (const side of [1, -1]) for (let s = 20; s < track.length; s += 6.4 + r() * 5) {
+  if (!detail.sparse) for (const side of [1, -1]) for (let s = 20; s < track.length; s += 6.4 + r() * 5) {
     const i = Math.floor(s / track.step) % track.count, lat = side * (track.wall[i] + 2.75), x = track.px[i] + track.lx[i] * lat, z = track.pz[i] + track.lz[i] * lat;
     if (r() < 0.3 || Math.abs(track.curvature[i]) > 0.003 || track.kindAt(i / track.count) === 'tunnel' || Math.abs(hf.roadDistance(x, z)) < track.wall[i] + 1.8) continue;
     parked[r() < 0.8 ? 'sedan' : 'van'].push(new THREE.Matrix4().makeRotationY(Math.atan2(track.tx[i], track.tz[i]) + (side > 0 ? Math.PI : 0)).setPosition(x, -0.25, z));
   }
-  for (const k of ['sedan', 'van'] as const) g.add(instances(vehicle(k), fleetMaterial(0.04), parked[k], false));
+  if (!detail.sparse) for (const k of ['sedan', 'van'] as const) g.add(instances(vehicle(k), fleetMaterial(0.04), parked[k], false));
   g.add(viaduct(track));
   return g;
 }
@@ -180,7 +183,7 @@ function viaduct(track: Track) {
   const road = new THREE.Mesh(mergeGeometries(parts.map((p) => { p.clearGroups(); return p; }))!, new THREE.MeshStandardNodeMaterial({ color: 0x5c5d63, roughness: 0.85, emissive: 0x2a1a10, emissiveIntensity: 0.35 })); road.castShadow = true;
   const strip = new THREE.Mesh(mergeGeometries([-1, 1].map((s) => new THREE.BoxGeometry(L, 0.1, 0.08).translate(0, -0.1, s * (half + 0.05))))!, new THREE.MeshBasicNodeMaterial({ color: new THREE.Color(0.1, 1.6, 2.6) }));
   g.add(road, strip); g.position.set(0, y, z);
-  for (const dir of [1, -1]) (['sedan', 'van', 'bus'] as const).forEach((t, k) => {
+  if (!detail.sparse) for (const dir of [1, -1]) (['sedan', 'van', 'bus'] as const).forEach((t, k) => {
     const count = [16, 6, 3][k], rows = Array.from({ length: count }, () => new THREE.Matrix4()), im = instances(vehicle(t), fleetMaterial(1, { length: L }), rows, false);
     im.rotation.y = (dir * Math.PI) / 2; im.position.set(0, 0.15, dir * (k === 0 ? 2.4 : 5.4)); im.frustumCulled = false; g.add(im);
   });

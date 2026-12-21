@@ -7,10 +7,10 @@ import { LocalSession } from './game/session';
 import { loadSettings } from './game/settings';
 import { Assets } from './render/assets';
 import { Engine } from './render/engine';
-import type { QualityName } from './render/quality';
+import { chooseScenery, type QualityName } from './render/quality';
 
 export async function bench(canvas: HTMLCanvasElement) {
-  const q = new URLSearchParams(location.search), settings = loadSettings();
+  const q = new URLSearchParams(location.search), settings = loadSettings(); chooseScenery();
   const engine = new Engine(canvas, (q.get('q') as QualityName) ?? 'high', q.has('webgl'));
   await Promise.all([engine.init(), initPhysics()]);
   engine.auto = false;

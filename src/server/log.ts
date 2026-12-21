@@ -7,5 +7,7 @@ export const ipOf = (q: IncomingMessage) => {
   for (const h of ['x-real-ip', 'x-forwarded-for']) { const ip = String(q.headers[h] ?? '').split(',')[0].trim(); if (ip) return ip; }
   return q.socket.remoteAddress;
 };
+/** Indian time whatever the host's clock is set to: 2026-12-21 14:30:05 IST. India has no daylight saving. */
+export const ist = (d = new Date()) => `${new Date(d.getTime() + 5.5 * 3600e3).toISOString().slice(0, 19).replace('T', ' ')} IST`;
 export const logPlayer = (event: string, name: string, ip: string | undefined, extra = '') =>
-  console.log(`${new Date().toISOString()} [${event}] name="${word(name, 16) || 'no name yet'}" ip=${word(ip, 45).replace(/^::ffff:/, '') || 'unknown'}${extra && ' ' + extra}`);
+  console.log(`${ist()} [${event}] name="${word(name, 16) || 'no name yet'}" ip=${word(ip, 45).replace(/^::ffff:/, '') || 'unknown'}${extra && ' ' + extra}`);

@@ -10,6 +10,7 @@ import { createSky, type SkyOptions } from '../render/sky';
 import { Heightfield } from './heightfield';
 import { fbm, ridged } from './noise';
 import { adSpots, buildAds } from './ads';
+import { buildBalloons } from './balloon';
 import { buildCity } from './city';
 import { buildCircuit, circuitKeepOut } from './circuit';
 import { ItemsView } from './items';
@@ -129,6 +130,7 @@ export async function buildWorld(track: Track, renderer: THREE.WebGPURenderer, a
   if (track.def.theme === 'coast') { scene.add(buildOcean(hf, dir, new THREE.Color(look.sun))); scene.add(islands(rock)); }
   // Sponsor boards are scenery only: no collision, so they cannot change how a race plays.
   try { const ads = buildAds(track, hf, look.night); if (reflection) reflected(ads); scene.add(ads); } catch (e) { console.warn('sponsor boards skipped', e); }
+  try { scene.add(buildBalloons(track, hf, look.night)); } catch (e) { console.warn('balloons skipped', e); }
   const village = plots(track, hf); if (village.length) scene.add(buildVillage(track, village));
   if (look.trees.length) await scatter(scene, track, hf, look, assets, q, dir, village);
 

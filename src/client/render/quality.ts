@@ -21,8 +21,13 @@ export interface Quality {
   area: number; // metres: static scenery is joined into one draw per material and square of this size
   carRange: number; // metres within which a car is drawn with every material
 }
-/** Read while materials are built. Follows the active tier. */
-export const detail = { lite: false, carRange: 16, name: 'medium' as QualityName };
+/** Read while materials are built. Follows the active tier, except `sparse`: set once at start on Windows, where every
+ *  draw costs far more, it leaves out the houses, crowds and other scenery beyond the barriers. What the cars can touch
+ *  and what a driver steers by stays the same. */
+export const detail = { lite: false, carRange: 16, name: 'medium' as QualityName, sparse: false };
+export const onWindows = () => /win/i.test((navigator as any).userAgentData?.platform ?? navigator.platform ?? navigator.userAgent);
+/** ?scenery=light and ?scenery=full override the choice, to compare the two on one machine. */
+export function chooseScenery() { const s = new URLSearchParams(location.search).get('scenery'); detail.sparse = s ? s === 'light' : onWindows(); }
 /** The tiers this page offers, lightest first. The /ultra page replaces the list with its own (src/ultra). */
 export const ladder: { names: QualityName[]; labels: string[] } = { names: ['lite', 'low', 'medium', 'high', 'ultra'], labels: ['Lite', 'Low', 'Medium', 'High', 'Ultra'] };
 export const QUALITY: Record<QualityName, Quality> = {

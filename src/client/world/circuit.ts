@@ -167,7 +167,7 @@ export function buildCircuit(track: Track, sky: Float32Array, set: PbrSet, hf: H
     fence.opacityNode = max(max(wire(q.x.add(q.y)), wire(q.x.sub(q.y))), max(max(cable(0.05), cable(1.15)), max(cable(2.25), cable(3.3)))).mul(0.9);
   }
   const posts: THREE.Matrix4[] = [], every = m(4);
-  for (const side of [1, -1]) {
+  if (!detail.sparse) for (const side of [1, -1]) {
     const profile = (w: number): ProfilePoint[] => side > 0 ? [[w + 0.22, 4.3, 3.4], [w + 0.22, 0.9, 0]] : [[-w - 0.22, 0.9, 0], [-w - 0.22, 4.3, 3.4]];
     for (const r of ranges(track, (i) => !!fenced[side][i])) for (const [a, b] of chunks(r)) add(sweep(track, a, b, (i) => profile(track.wall[i])), fence, false).renderOrder = 4;
     for (let i = 0; i < n; i += every) if (fenced[side][i]) posts.push(pose(i, side * (track.wall[i] + 0.27), 2.2));
@@ -199,6 +199,11 @@ export function buildCircuit(track: Track, sky: Float32Array, set: PbrSet, hf: H
     for (let e = b - m(14); e - m(96) > a; e -= m(430)) runs.push([e - m(96), 12, side]);
   }
   for (const [from, count, side] of runs) for (let k = 0; k < count; k++) panels[Math.floor(k / 3) % SPONSORS.length].push(away(from + m(k * 8), side, 0.45, 1.5));
+  // Without grandstands their sponsor banners move to the barrier, as more of the same panels: no extra draws.
+  if (detail.sparse) plan.stands.forEach(({ i, side }, s) => { for (const d of [-12, -4, 4, 12]) {
+    const M = away(i + m(d), side, 0.45, 1.5), e = M.elements;
+    if (panels.every((l) => l.every(({ elements: o }) => Math.hypot(o[12] - e[12], o[14] - e[14]) > 7.6))) panels[s % SPONSORS.length].push(M);
+  } });
   // Hoardings stand just behind the rail and clear it, facing the track: -x in the local frame.
   panels.forEach((list, k) => put(new THREE.PlaneGeometry(7.9, 0.94).rotateY(-Math.PI / 2), banner[k], list, false));
 
@@ -227,6 +232,7 @@ export function buildCircuit(track: Track, sky: Float32Array, set: PbrSet, hf: H
   put(new THREE.BoxGeometry(0.09, 1.2, 0.09), steel, legs);
 
   // --- Grandstands. ---
+  if (!detail.sparse) {
   const stands = plan.stands.map(({ i, side }) => away(i, side, STAND.off)), parts = grandstand();
   put(parts.concrete, concrete, stands); put(parts.white, white, stands); put(parts.steel, steel, stands);
   put(parts.people, crowd(), stands, false);
@@ -238,6 +244,7 @@ export function buildCircuit(track: Track, sky: Float32Array, set: PbrSet, hf: H
   plan.stands.forEach(({ i, side }, k) => { for (const z of [-10, 0, 10]) { const M = away(i, side, STAND.off + STAND_BACK - 0.6, top).multiply(new THREE.Matrix4().makeTranslation(0, 0, z)); poles.push(M); flags[(k + (z ? 0 : 1)) % 2].push(M); } });
   put(new THREE.CylinderGeometry(0.035, 0.05, 4.4, 6).translate(0, 2.2, 0), white, poles, false);
   [['#0b7a3b', '#f2f2ee', '#c8202a'], ['#c8141d', '#c8141d', '#c8141d']].forEach((c, k) => put(new THREE.PlaneGeometry(2.4, 1.5, 12, 1).translate(1.2, 3.6, 0), flagMaterial(c), flags[k], false));
+  }
 
   // --- Sponsor footbridges over two of the straights, and the old banking. ---
   const spans: THREE.Matrix4[][] = SPONSORS.map(() => []), all: THREE.Matrix4[] = [], wide = track.def.halfWidth + track.def.shoulder + 1.6;
@@ -247,7 +254,7 @@ export function buildCircuit(track: Track, sky: Float32Array, set: PbrSet, hf: H
   put(mergeGeometries(truss)!, white, all);
   spans.forEach((list, k) => put(mergeGeometries([new THREE.PlaneGeometry(wide * 2 + 4, 2.4).rotateY(Math.PI).translate(0, 7.85, -1.25), new THREE.PlaneGeometry(wide * 2 + 4, 2.4).translate(0, 7.85, 1.25)])!, bannerMaterial(SPONSORS[k], 3.6), list));
 
-  buildTrackside(plan.sites.map((s) => ({ ...s, at: away(s.i, s.side, SITES[s.kind].off, s.y - track.py[s.i]) })), put, SPONSORS.map((s) => bannerMaterial(s)));
+  buildTrackside(plan.sites.filter((s) => !detail.sparse || s.kind === 'screen').map((s) => ({ ...s, at: away(s.i, s.side, SITES[s.kind].off, s.y - track.py[s.i]) })), put, SPONSORS.map((s) => bannerMaterial(s)));
   g.add(alps(track));
 
   const bk = plan.banking, piers: THREE.Matrix4[] = [];
@@ -297,7 +304,7 @@ function pits(track: Track, sky: Float32Array, add: Add, put: Put, away: Away, m
   shell.push(box(D + 3.6, 0.35, BAY, D / 2 - 1.8, 9.0, 0), box(0.25, 0.7, BAY, -3.6, 9.15, 0), box(0.4, 9, BAY, D, 4.5, 0)); // roof, fascia, back
   for (const z of [-BAY / 2 + 0.2, 0, BAY / 2 - 0.2]) frame.push(box(0.16, 4, 0.16, 0.6, 7, z), box(0.12, 4, 0.12, -2.2, 7, z)); // mullions and balcony posts
   frame.push(box(0.06, 0.06, BAY, -2.3, 6.05, 0), box(0.04, 0.04, BAY, -2.3, 5.7, 0), box(0.04, 0.04, BAY, -2.3, 5.35, 0));
-  put(mergeGeometries(shell)!, mat.white, bays); put(mergeGeometries(frame)!, mat.dark, bays, false);
+  put(mergeGeometries(shell)!, mat.white, bays); if (!detail.sparse) put(mergeGeometries(frame)!, mat.dark, bays, false);
   const glass = std({ color: 0x0d1a22, roughness: 0.06, metalness: 0.75 }); put(new THREE.PlaneGeometry(BAY, 3.8).rotateY(-Math.PI / 2).translate(0.7, 6.95, 0), glass, bays, false);
 
   // Inside: a team-coloured back wall with equipment, a pale floor and strip lights, bright enough to read from the track.
@@ -309,6 +316,7 @@ function pits(track: Track, sky: Float32Array, add: Add, put: Put, away: Away, m
   inside.colorNode = mix(mix(team, vec3(0.8), stripe.mul(step(0.42, q.y))), vec3(0.12).mul(drawers.mul(0.6).add(0.5)), shelf);
   inside.emissiveNode = (inside.colorNode as any).mul(0.55).add(vec3(0.95, 0.97, 1).mul(smoothstep(0.93, 0.95, q.y)).mul(1.4));
   put(new THREE.PlaneGeometry(BAY - 0.5, 3.8).rotateY(-Math.PI / 2).translate(8.8, 1.95, 0), inside, bays, false);
+  if (!detail.sparse) { // the open garages read well enough at speed without their fittings
   // Party walls in the team's colour as a band on dark grey, dimmer toward the floor and lit from above like the rest.
   const partition = std({ roughness: 0.75 }), height: any = uv().y;
   partition.colorNode = mix(vec3(0.11, 0.115, 0.125), team.mul(1.3), smoothstep(0.62, 0.58, abs(height.sub(2.5))));
@@ -316,6 +324,7 @@ function pits(track: Track, sky: Float32Array, add: Add, put: Put, away: Away, m
   put(mergeGeometries(sides)!, partition, bays, false);
   const ground = std({ color: 0x777c80, roughness: 0.3 }); ground.emissiveNode = vec3(0.035, 0.037, 0.04); put(new THREE.PlaneGeometry(9, BAY - 0.5).rotateX(-Math.PI / 2).translate(4.5, 0.06, 0), ground, bays, false);
   const head = std({ roughness: 0.5 }); head.colorNode = mix(team.mul(1.2), vec3(0.85), smoothstep(aq.add(0.004), float(0.002), abs(q.y.sub(0.12)))); put(new THREE.PlaneGeometry(BAY - 0.1, 0.96).rotateY(-Math.PI / 2).translate(0.03, 4.32, 0), head, bays, false);
+  }
   // Pit wall: each team's covered stand with a row of screens, seen from behind the wall.
   const perch = [box(1.5, 0.12, 5.4, 0.9, 2.95, 0), box(0.12, 2.9, 0.12, 1.5, 1.45, -2.5), box(0.12, 2.9, 0.12, 1.5, 1.45, 2.5), box(0.5, 0.1, 5, 0.5, 1.15, 0), box(0.9, 0.5, 5, 1.1, 0.35, 0)];
   put(mergeGeometries(perch)!, mat.dark, walls);

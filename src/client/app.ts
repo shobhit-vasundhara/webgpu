@@ -18,7 +18,7 @@ import { joinError, Lobby, presence, type RaceRoomClient } from './net/client';
 import { NetSession } from './net/session';
 import { Assets } from './render/assets';
 import { Engine } from './render/engine';
-import { ladder } from './render/quality';
+import { ladder, chooseScenery, onWindows } from './render/quality';
 import { AdminPanel } from './ui/admin';
 import { clock, h } from './ui/dom';
 import { finale } from './ui/finale';
@@ -75,7 +75,7 @@ export class App {
     const q = new URLSearchParams(location.search);
     // Chrome's WebGPU on Windows runs on Dawn/D3D12, which is well behind this game's WebGL2 path on
     // the same hardware; macOS's Metal backend has no such gap, so only Windows needs the fallback.
-    const windows = /win/i.test((navigator as any).userAgentData?.platform ?? navigator.platform ?? navigator.userAgent);
+    const windows = onWindows(); chooseScenery();
     this.engine = new Engine(this.canvas, this.settings.quality === 'auto' ? ladder.names[Math.min(1, ladder.names.length - 1)] : this.settings.quality, q.has('webgl') || (windows && !q.has('webgpu')));
     await Promise.all([this.engine.init(), initPhysics(), document.fonts.load('800 20px "Saira Variable"').catch(() => null)]);
     const auto = this.settings.quality === 'auto', known = this.settings.tier?.gpu === this.gpuKey; if (!known) this.settings.tier = undefined;
