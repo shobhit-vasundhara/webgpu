@@ -12,7 +12,7 @@ const b = await chromium.launch({ channel: 'chrome', headless: true, args: ['--e
 async function shoot(id) {
   const paint = paints[id] ?? 'carmine';
   const ctx = await b.newContext({ viewport: { width: 1600, height: 900 } }), p = await ctx.newPage();
-  await p.addInitScript(([car, paint]) => { localStorage.setItem('apex-horizon:settings', JSON.stringify({ onboarded: true, named: true, version: 7, car, paint })); }, [id, paint]);
+  await p.addInitScript(([car, paint]) => { localStorage.setItem('apex-horizon:settings', JSON.stringify({ onboarded: true, named: true, name: 'Claude Bot Thumbs', version: 7, car, paint })); }, [id, paint]);
   await p.goto('http://localhost:5173/'); await p.waitForTimeout(8000);
   await p.evaluate(() => [...document.querySelectorAll('button')].find((e) => /^Garage/.test(e.textContent ?? ''))?.click());
   await p.waitForTimeout(3500);

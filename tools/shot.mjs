@@ -6,6 +6,7 @@ const p = await b.newPage({ viewport: { width: +(process.env.W ?? 1920), height:
 const seen = new Set();
 p.on('console', (m) => { const t = m.text().slice(0, 700); if (['error', 'warning'].includes(m.type()) && !seen.has(t) && seen.size < 12) { seen.add(t); console.log(m.type(), t); } });
 p.on('pageerror', (e) => console.log('PAGEERROR', e.stack?.slice(0, 900)));
+await p.addInitScript(() => { const k = 'apex-horizon:settings', s = JSON.parse(localStorage.getItem(k) ?? '{}'); if (!/^Claude Bot/.test(s.name ?? '')) localStorage.setItem(k, JSON.stringify({ ...s, name: 'Claude Bot Shot' })); }); // test players never use a default name
 await p.goto(`http://localhost:5173/${query}`);
 const ok = await p.waitForFunction(() => window.__bench, null, { timeout: 60000 }).then(() => 1, () => 0);
 await p.waitForTimeout(+secs * 1000);

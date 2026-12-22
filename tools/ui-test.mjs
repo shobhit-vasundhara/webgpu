@@ -6,6 +6,7 @@ const p = await b.newPage({ viewport: { width: 1600, height: 900 } });
 p.on('console', (m) => { if (['error', 'warning'].includes(m.type())) console.log(m.type(), m.text().slice(0, 300)); });
 p.on('pageerror', (e) => console.log('PAGEERROR', e.stack?.slice(0, 600)));
 const shot = (n) => p.screenshot({ path: `${dir}/ui_${n}.jpg`, type: 'jpeg', quality: 85 }), click = (t) => p.getByRole('button', { name: t }).first().click();
+await p.addInitScript(() => { const k = 'apex-horizon:settings', s = JSON.parse(localStorage.getItem(k) ?? '{}'); if (!/^Claude Bot/.test(s.name ?? '')) localStorage.setItem(k, JSON.stringify({ ...s, name: 'Claude Bot UI' })); }); // test players never use a default name
 await p.goto(url); await p.waitForSelector('.welcome', { timeout: 60000 }); await click('Azure paint'); await click('Lots'); await p.waitForTimeout(2000); await shot('welcome');
 await click('Start first race'); await p.waitForSelector('.hud', { timeout: 60000 }); await p.waitForTimeout(1200); await shot('brief'); await p.waitForTimeout(3500); await p.keyboard.down('KeyW');
 const seen = new Set(), pops = new Set(), t0 = Date.now(); let n = 0;

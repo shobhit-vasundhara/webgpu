@@ -11,15 +11,15 @@ const open = async (name, to) => {
   p.on('pageerror', (e) => log(name, 'PAGEERROR', e.stack?.slice(0, 500))); p.on('console', (m) => m.type() === 'error' && log(name, 'error', m.text().slice(0, 300)));
   await p.goto(to); return { b, p, name, click: (t) => p.getByRole('button', { name: t }).first().click() };
 };
-const host = await open('Host', url); await host.p.waitForSelector('.menu', { timeout: 60000 });
+const host = await open('Claude Bot Host', url); await host.p.waitForSelector('.menu', { timeout: 60000 });
 await host.click(/^Play with friends/); await host.p.fill('.code', 'ZZZZZ'); await host.click('Join room'); await host.p.waitForFunction(() => document.querySelector('.error')?.textContent); log('wrong code:', await host.p.textContent('.error'));
 await host.click('Create room'); await host.p.waitForSelector('.codebar strong', { timeout: 20000 }); const code = await host.p.textContent('.codebar strong'); log('room', code);
-const guests = []; for (let i = 1; i < +players; i++) { const g = await open('Guest ' + i, `${url}?room=${code}`); await g.p.waitForSelector('.code', { timeout: 60000 }); if ((await g.p.inputValue('.code')) !== code) throw Error('invite link did not fill in the code'); await g.click('Join room'); await g.p.waitForSelector('.codebar'); guests.push(g); }
+const guests = []; for (let i = 1; i < +players; i++) { const g = await open('Claude Bot ' + (i + 1), `${url}?room=${code}`); await g.p.waitForSelector('.code', { timeout: 60000 }); if ((await g.p.inputValue('.code')) !== code) throw Error('invite link did not fill in the code'); await g.click('Join room'); await g.p.waitForSelector('.codebar'); guests.push(g); }
 await host.p.getByRole('button', { name: 'Neon District' }).click(); await guests[0].p.waitForFunction(() => document.querySelector('.track.on b')?.textContent === 'Neon District', null, { timeout: 30000 }); log('track change reached guest');
 for (const g of guests) await g.click(/^Ready$/); await host.p.waitForTimeout(800); await host.p.screenshot({ path: `${dir}/mp_lobby.jpg`, type: 'jpeg' });
 await host.click('Start race'); const all = [host, ...guests]; await Promise.all(all.map((x) => x.p.waitForSelector('.hud', { timeout: 60000 }))); log('all on grid');
 const drive = (x) => { x.stop?.(); x.stop = driveKeys(x.p); }; await Promise.all(all.map(drive)); await host.p.keyboard.press('Backquote'); await host.p.waitForTimeout(16000);
-await Promise.all(all.map((x) => x.p.screenshot({ path: `${dir}/mp_${x.name.replace(' ', '')}.jpg`, type: 'jpeg' })));
+await Promise.all(all.map((x) => x.p.screenshot({ path: `${dir}/mp_${x.name.replaceAll(' ', '')}.jpg`, type: 'jpeg' })));
 const stats = () => host.p.evaluate(() => document.querySelector('.perf').textContent); log('\n' + await stats());
 const g = guests[0], before = await g.p.textContent('.hud .time'); await g.p.reload(); await g.p.waitForSelector('.hud', { timeout: 28000 }); await drive(g); await g.p.waitForTimeout(1500); log('reload mid-race:', before, 'then', await g.p.textContent('.hud .time'));
 await g.p.waitForTimeout(30000); log('\n' + await stats());

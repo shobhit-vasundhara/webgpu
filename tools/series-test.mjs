@@ -14,13 +14,13 @@ const open = async (name, to) => {
   p.on('pageerror', (e) => log(name, 'PAGEERROR', e.stack?.slice(0, 500)));
   await p.goto(to); return { b, p, name, click: (t) => p.getByRole('button', { name: t }).first().click() };
 };
-const shot = (x, n) => x.p.screenshot({ path: `${dir}/series_${n}_${x.name}.jpg`, type: 'jpeg', quality: 85 });
+const shot = (x, n) => x.p.screenshot({ path: `${dir}/series_${n}_${x.name.replaceAll(' ', '')}.jpg`, type: 'jpeg', quality: 85 });
 const table = (x) => x.p.evaluate(() => [...document.querySelectorAll('.standings li')].map((l) => [l.children[1].textContent, +l.children[4].textContent]));
 
-const host = await open('Host', url); await host.p.waitForSelector('.menu', { timeout: 60000 });
+const host = await open('Claude Bot Host', url); await host.p.waitForSelector('.menu', { timeout: 60000 });
 await host.click(/^Play with friends/); await host.click('Create room'); await host.p.waitForSelector('.codebar strong', { timeout: 20000 });
 const code = await host.p.textContent('.codebar strong'); log('room', code);
-const guest = await open('Guest', `${url}?room=${code}`); await guest.p.waitForSelector('.code', { timeout: 60000 }); await guest.click('Join room'); await guest.p.waitForSelector('.codebar');
+const guest = await open('Claude Bot Guest', `${url}?room=${code}`); await guest.p.waitForSelector('.code', { timeout: 60000 }); await guest.click('Join room'); await guest.p.waitForSelector('.codebar');
 const all = [host, guest];
 
 // Shortest lap, one lap a round, three rounds.
@@ -30,7 +30,7 @@ await host.p.locator('.row', { hasText: 'Series' }).getByRole('button', { name: 
 await guest.p.waitForFunction(() => [...document.querySelectorAll('.row')].some((r) => /Series\s*3 rounds/.test(r.textContent)), null, { timeout: 15000 });
 log('series settings reached guest');
 
-let expected = { Host: 0, Guest: 0 };
+let expected = { 'Claude Bot Host': 0, 'Claude Bot Guest': 0 };
 const round = async (n, drift) => {
   await guest.click(/^Ready$/); await host.p.waitForFunction(() => !document.querySelector('.actions .primary')?.disabled, null, { timeout: 15000 });
   const label = await host.p.textContent('.actions .primary'); log(`round ${n}: host button "${label}"`);
@@ -54,7 +54,7 @@ const round = async (n, drift) => {
   log(`round ${n}: results`, rows[0].join(' | ')); log(`round ${n}: table host`, JSON.stringify(tables[0]), 'guest', JSON.stringify(tables[1]));
   if (JSON.stringify(rows[0]) !== JSON.stringify(rows[1]) || JSON.stringify(tables[0]) !== JSON.stringify(tables[1])) throw Error('players see different results');
   // Points for this round from the round's own order: a race pays finishers, a drift pays anyone who scored.
-  rows[0].forEach((r, i) => { const who = /Host/.test(r) ? 'Host' : 'Guest', scored = drift ? !/ 0 pts$/.test(r) : !/DNF$/.test(r); if (scored) expected[who] += POINTS[i]; });
+  rows[0].forEach((r, i) => { const who = /Host/.test(r) ? 'Claude Bot Host' : 'Claude Bot Guest', scored = drift ? !/ 0 pts$/.test(r) : !/DNF$/.test(r); if (scored) expected[who] += POINTS[i]; });
   for (const [name, pts] of tables[0]) if (expected[name] !== pts) throw Error(`${name} has ${pts}, expected ${expected[name]}`);
   await Promise.all(all.map((x) => shot(x, `r${n}`)));
 };

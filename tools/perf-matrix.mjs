@@ -5,6 +5,7 @@ for (const [track, q, gl] of [['coastal', 'low'], ['coastal', 'medium'], ['coast
   if (only && only !== track) continue;
   const b = await chromium.launch({ channel: 'chrome', args: ['--enable-gpu', '--use-angle=metal', '--enable-unsafe-webgpu', '--ignore-gpu-blocklist', '--disable-gpu-vsync', '--disable-frame-rate-limit'] });
   const p = await b.newPage({ viewport: { width: 1920, height: 1080 } }), errs = []; p.on('pageerror', (e) => errs.push(e.message)); p.on('console', (m) => m.type() === 'error' && errs.push(m.text().slice(0, 200)));
+  await p.addInitScript(() => { const k = 'apex-horizon:settings', s = JSON.parse(localStorage.getItem(k) ?? '{}'); if (!/^Claude Bot/.test(s.name ?? '')) localStorage.setItem(k, JSON.stringify({ ...s, name: 'Claude Bot Perf' })); }); // test players never use a default name
   await p.goto(`http://localhost:5173/?bench&auto&t=1&track=${track}&q=${q}${gl ? '&webgl' : ''}`);
   try {
     await p.waitForFunction(() => window.__bench, null, { timeout: 60000 }); await p.waitForTimeout(8000);
