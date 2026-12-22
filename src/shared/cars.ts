@@ -14,6 +14,8 @@ export interface CarSpec {
   nitroThrust: number; // m/s^2
   topSpeed: number; // km/h, governed, before upgrades
   driftAngle: number; // rad, at full lock
+  /** What the garage tells: these stand in for the real values on that page only. The car drives on the real ones. */
+  listed?: Partial<Pick<CarSpec, 'mass' | 'torque' | 'topSpeed' | 'nitroThrust' | 'driveFront'>>;
   /** Garage bars, 0..1 */
   stats: { speed: number; acceleration: number; handling: number; drift: number; nitro: number };
   kit: 'gt' | 'street' | 'track';
@@ -125,7 +127,7 @@ export const CARS: CarSpec[] = [
     mass: 798, torque: 860, gears: [3.1, 2.35, 1.86, 1.52, 1.28, 1.1, 0.96, 0.85], finalDrive: 3.4,
     // Mechanical grip close to a road racer's; the wings add the rest with speed, as on the real car. It used to grip
     // at 2.6 g at walking pace, so a key tap darted the nose in at any speed.
-    drag: 0.75, downforce: 7, gripFront: 1.78, gripRear: 1.86, driveFront: 0, steerResponse: 0.72,
+    drag: 0.75, downforce: 7, gripFront: 1.78, gripRear: 1.86, driveFront: 0, steerResponse: 0.85,
     topSpeed: 290, nitroThrust: 7.5, driftAngle: 18 * deg,
     stats: { speed: 1, acceleration: 1, handling: 1, drift: 0.3, nitro: 0.8 },
   },
@@ -135,7 +137,7 @@ export const CARS: CarSpec[] = [
     mass: 640, torque: 560, gears: [3.1, 2.35, 1.86, 1.52, 1.28, 1.1], finalDrive: 3.4,
     drag: 0.42, downforce: 1.2, gripFront: 1.82, gripRear: 1.93, driveFront: 0,
     // A light bike darts about on a car's steering: it turns less for the same key, and winds in and out more gently.
-    steerAngle: 0.6, steerResponse: 0.6, steerReturn: 0.6,
+    steerAngle: 0.85, steerResponse: 0.85, steerReturn: 0.9,
     topSpeed: 248, nitroThrust: 8, driftAngle: 32 * deg, exhaust: [0.16, 0.36, -0.46, -1],
     stats: { speed: 0.93, acceleration: 0.98, handling: 0.92, drift: 0.5, nitro: 0.9 },
     credit: 'Motorcycle: "Motorcycle [Ducati Super Sports]" by Noah; rider: "Racer Girl" by Peter_D. Both from Sketchfab, CC BY 4.0, modified.',

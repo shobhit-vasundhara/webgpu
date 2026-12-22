@@ -22,6 +22,8 @@ export class InputSystem {
   touch: Set<string> | null = null;
   private down = new Set<string>(); private pad = false; private prev: boolean[] = [];
   private tapped = -Infinity;
+  /** Steering key pressed last: with both held, it wins, as in arcade racers, so a quick left-right swap never goes dead. */
+  private lastTurn = 0;
   /** Gear changes and spins pressed since the last tick. Each is delivered to exactly one tick, so none is lost or repeated. */
   private shifts = 0;
   private rumbleUntil = 0;
@@ -38,6 +40,7 @@ export class InputSystem {
         if (this.settings.keys.shiftUp?.includes(e.code)) this.shifts |= F_SHIFT_UP;
         if (this.settings.keys.shiftDown?.includes(e.code)) this.shifts |= F_SHIFT_DOWN;
       }
+      if (!e.repeat) { if (this.settings.keys.left.includes(e.code)) this.lastTurn = 1; if (this.settings.keys.right.includes(e.code)) this.lastTurn = -1; }
       this.down.add(e.code); this.pad = false;
     });
     addEventListener('keyup', (e) => this.down.delete(e.code));
@@ -92,14 +95,19 @@ export class InputSystem {
     }
     if (this.touch) {
       const b = (k: string) => this.touch!.has(k);
-      return quantize({ throttle: b('brake') ? 0 : 1, brake: b('brake') ? 1 : 0, steer: (b('left') ? 0.85 : 0) - (b('right') ? 0.85 : 0), flags: (gear & F_SPIN) | (b('drift') ? F_HANDBRAKE : 0) | (b('nitro') ? F_NITRO : 0) });
+      return quantize({ throttle: b('brake') ? 0 : 1, brake: b('brake') ? 1 : 0, steer: b('left') && !b('right') ? 1 : b('right') && !b('left') ? -1 : 0, flags: (gear & F_SPIN) | (b('drift') ? F_HANDBRAKE : 0) | (b('nitro') ? F_NITRO : 0) });
     }
     this.lookBack = this.key('lookBack');
     return quantize({
       throttle: this.key('throttle') ? 1 : 0, brake: this.key('brake') ? 1 : 0,
-      steer: ((this.key('left') ? 1 : 0) - (this.key('right') ? 1 : 0)) * clamp(s.keySensitivity, 0.5, 1),
+      steer: this.keySteer() * clamp(s.keySensitivity, 0.5, 1),
       flags: gear | (this.key('handbrake') ? F_HANDBRAKE : 0) | (this.key('nitro') ? F_NITRO : 0) | (this.key('recover') ? F_RECOVER : 0),
     });
+  }
+
+  private keySteer() {
+    const l = this.key('left'), r = this.key('right');
+    return l && r ? this.lastTurn : l ? 1 : r ? -1 : 0;
   }
 
   /** Vibrates the gamepad in use. `strong` is the low-frequency motor, `weak` the high one, both 0..1.

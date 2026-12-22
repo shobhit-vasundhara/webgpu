@@ -1,4 +1,5 @@
-import { CARS, getCar, MAX_UPGRADE, PAINTS, ROOM_TUNE, tune, type Paint, type UpgradeKind } from '../../shared/cars';
+import { CARS, getCar, MAX_UPGRADE, PAINTS, ROOM_TUNE, tune, type CarSpec, type Paint, type UpgradeKind } from '../../shared/cars';
+import { carClass, FILTERS, ORIGIN, RARITY, rating, showcase } from '../game/showroom';
 import { MAX_PLAYERS } from '../../shared/constants';
 import type { PlayerState, RoomState } from '../../shared/protocol';
 import { movement, SERIES, standings as order, type Mode } from '../../shared/series';
@@ -224,11 +225,50 @@ function customImport(app: App, draw: () => void) {
     app.customCar && h('p.hint', {}, 'Shown only on your own screen. Wheels spin only if the model names them WheelFrontL/R, WheelRearL/R; paint swatches only tint a material named "Paint 1".'));
 }
 
+/** Showroom: the car takes the stage on the right, its story and numbers sit on the left, and every car in the game runs
+ *  along the bottom as a strip of cards, filtered by where it comes from or how rare it is. Arrow keys flip through. */
+let garageFilter = 'all', garageQuery = '';
+/** Class letter and performance index, coloured by class as racing games do, so D to X reads at a glance. */
+const pi = (r: number) => { const k = carClass(r); return h(`span.pi.c-${k}`, { title: `Class ${k}, performance ${r}` }, h('b', {}, k), h('span', {}, String(r))); };
 export function garage(app: App) {
-  const s = app.settings, el = h('section.panel.garage');
-  const draw = () => {
-    const car = getCar(s.car), bar = (l: string, v: number) => h('div.stat', {}, h('span', {}, l), h('div', {}, h('i', { style: `transform:scaleX(${v})` })));
-    const online = !!app.lobby.room, t = tune(car, online ? ROOM_TUNE : s.upgrades), kmh = s.units === 'kmh', speed = (v: number) => `${Math.round(v * (kmh ? 3.6 : 2.23694))} ${kmh ? 'km/h' : 'mph'}`;
+  const s = app.settings, panel = h('section.panel.garage'), rail = h('nav.showroom-rail', { ariaLabel: 'Cars' }), el = h('div.showroom', {}, panel, rail);
+  const online = () => !!app.lobby.room, open = (id: string) => online() || unlocked(s, id);
+  const list = () => {
+    const f = FILTERS.find(([k]) => k === garageFilter) ?? FILTERS[0], q = garageQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const hay = (c: CarSpec) => { const m = showcase(c); return `${c.name} ${m.brand} ${m.model} ${m.origin} ${ORIGIN[m.origin]} ${RARITY[m.rarity]} ${m.year ?? ''} ${carClass(rating(c))}-class ${c.tagline}`.toLowerCase(); };
+    return CARS.filter((c) => f[2](c) && q.every((w) => hay(c).includes(w))).sort((a, b) => rating(a) - rating(b));
+  };
+  const pick = (id: string, follow = true) => { const c = getCar(id); if (!open(id) || c.id === s.car) return; s.car = c.id; if (c.paint) s.paint = c.paint; app.audio.ui('select'); app.saveCar(); draw(follow); };
+  const step = (d: number) => { const l = list().filter((c) => open(c.id)); if (!l.length) return; const i = l.findIndex((c) => c.id === s.car); pick(l[(i + d + l.length) % l.length].id); };
+  const keys = (e: KeyboardEvent) => {
+    if (!el.isConnected) { removeEventListener('keydown', keys); return; }
+    if ((e.target as HTMLElement).closest?.('input,select') || e.repeat) return;
+    if (e.code === 'ArrowRight' || e.code === 'KeyE') { e.preventDefault(); step(1); } else if (e.code === 'ArrowLeft' || e.code === 'KeyQ') { e.preventDefault(); step(-1); }
+  };
+  addEventListener('keydown', keys);
+  const card = (c: CarSpec) => {
+    const m = showcase(c), r = rating(c), ok = open(c.id);
+    return h(`button.car-card.r-${m.rarity}${c.id === s.car ? '.on' : ''}`, { disabled: !ok, 'data-id': c.id, ariaLabel: `${c.name}${ok ? '' : ', locked'}`, onclick: () => pick(c.id, false) },
+      h('img', { src: `/assets/car/${c.model}/thumb.webp`, alt: '', loading: 'lazy', draggable: false, onerror: (e: Event) => ((e.target as HTMLElement).style.visibility = 'hidden') }),
+      pi(r),
+      h('span.name', {}, h('small', {}, m.brand), m.model),
+      !ok && h('span.lock', {}, `${CAR_STARS[c.id] ?? c.stars ?? 0}★`));
+  };
+  /** Paint and skins: factory colours and two-tone skins as glossy chips, the one in use named. */
+  const skins = (car: CarSpec) => {
+    if (car.livery) return null; // printed livery: nothing to choose, so no section
+    const now = PAINTS.find((p) => p.id === s.paint), chip = (p: Paint) => h(p.id === s.paint ? 'button.on' : 'button', { title: p.name, ariaLabel: `${p.name} paint`, ariaPressed: String(p.id === s.paint), style: swatch(p), onclick: () => { s.paint = p.id; app.saveCar(); draw(); } });
+    return h('div.section.skins', {}, h('p.section-label', {}, 'Paint and skins', now && h('b', {}, now.name)),
+      h('small.group', {}, 'Colours'), h('div.chips', {}, PAINTS.filter((p) => !p.skin).map(chip)),
+      h('small.group', {}, 'Two-tone skins'), h('div.chips', {}, PAINTS.filter((p) => p.skin).map(chip)));
+  };
+  let last = '';
+  const draw = (follow = true) => {
+    const car = getCar(s.car), m = showcase(car), r = rating(car), all = list(), at = all.findIndex((c) => c.id === car.id);
+    const kept = panel.querySelector('.scroll')?.scrollTop ?? 0, swap = !!last && last !== car.id; last = car.id;
+    const shown: CarSpec = car.listed ? { ...car, ...car.listed } : car; // the garage shows the listed figures
+    const t = tune(shown, online() ? ROOM_TUNE : s.upgrades), kmh = s.units === 'kmh', speed = (v: number) => `${Math.round(v * (kmh ? 3.6 : 2.23694))} ${kmh ? 'km/h' : 'mph'}`;
+    const bar = (l: string, v: number) => h('div.stat', {}, h('span', {}, l), h('div', {}, h('i', { style: `transform:scaleX(${Math.min(1, v)})` })), h('em', {}, (Math.min(1, v) * 10).toFixed(1)));
     const part = (k: UpgradeKind, name: string, gain: string) => {
       const lv = s.upgrades[k], cost = price(s, k);
       // A chevron gauge instead of numbered boxes: how far it's filled says the level, so the
@@ -244,21 +284,48 @@ export function garage(app: App) {
       });
       return h('div.part', {}, h('div', {}, h('b', {}, name), h('span', {}, `Level ${lv} of ${MAX_UPGRADE}. ${cost ? gain : 'Fully upgraded'}`)), h('div.levels', {}, dots));
     };
-    const next = tune(car, { ...s.upgrades, engine: s.upgrades.engine + 1 });
-    const change = () => { app.saveCar(); draw(); };
-    // The picker (which car) never scrolls; everything that's about the chosen car - paint,
-    // performance, upgrades - lives in its own scrolling body underneath, so the two never fight
-    // over the same space the way a single sticky block did.
-    el.replaceChildren(
-      h('div.dock', {}, back(app, () => app.go(app.lobby.room ? 'lobby' : 'menu')), head(car.name, car.tagline),
-        h('div.cars', {}, CARS.map((c) => { const ok = !!app.lobby.room || unlocked(s, c.id); return h(c === car ? 'button.on' : 'button', { disabled: !ok, onclick: () => { s.car = c.id; if (c.paint) s.paint = c.paint; change(); } }, c.name, !ok && h('small', {}, ` ${CAR_STARS[c.id]}★`)); }))),
+    const next = tune(shown, { ...s.upgrades, engine: s.upgrades.engine + 1 });
+    panel.replaceChildren(
+      h('div.dock', {}, back(app, () => app.go(app.lobby.room ? 'lobby' : 'menu')),
+        h(`header.hero.r-${m.rarity}`, {},
+          h('div.meta', {}, pi(r), h('p', {}, h('b', {}, RARITY[m.rarity]), h('span', {}, ORIGIN[m.origin]), m.year ? h('span', {}, String(m.year)) : null)),
+          h('p.brand', {}, m.brand), h('h1', {}, m.model), h('p', {}, car.tagline),
+          h('div.flip', {}, h('button', { ariaLabel: 'Previous car', onclick: () => step(-1) }, '‹'), h('span', {}, `${String(at + 1).padStart(2, '0')} / ${String(all.length).padStart(2, '0')}`), h('button', { ariaLabel: 'Next car', onclick: () => step(1) }, '›')))),
       h('div.scroll', {},
-        !car.livery && h('div.section', {}, h('p.section-label', {}, 'Paint'), h('div.paints', {}, PAINTS.map((p) => h(p.id === s.paint ? 'button.on' : 'button', { title: p.name, ariaLabel: `${p.name} paint`, style: swatch(p), onclick: () => { s.paint = p.id; change(); } })))),
+        skins(car),
         h('div.section', {}, h('p.section-label', {}, 'Performance'), h('div.stats', {}, bar('Top speed', (t.cap * 3.6) / 290), bar('Acceleration', car.stats.acceleration), bar('Handling', car.stats.handling), bar('Drift', car.stats.drift), bar('Nitro', car.stats.nitro))),
-        online ? h('p.hint', {}, 'Friends race with equal upgrades.') : h('div.parts', {}, h('label', {}, `Upgrades, for all your cars. ${TEST_MODE ? 'Unlimited credits while testing.' : `You have ${s.credits} credits.`}`), part('engine', 'Engine', `Next: ${speed(next.cap)} limit`), part('grip', 'Tyres', 'Next: more grip'), part('nitro', 'Nitro', 'Next: longer, faster boost')),
-        h('dl', {}, h('dt', {}, 'Speed limit'), h('dd', {}, speed(t.cap)), h('dt', {}, 'With nitro'), h('dd', {}, speed(t.nitroCap)), h('dt', {}, 'Drive'), h('dd', {}, car.driveFront > 0.2 ? `AWD ${Math.round(car.driveFront * 100)}/${Math.round(100 - car.driveFront * 100)}` : 'Rear-biased')),
+        h('dl.specs', {}, h('dt', {}, 'Speed limit'), h('dd', {}, speed(t.cap)), h('dt', {}, 'With nitro'), h('dd', {}, speed(t.nitroCap)), h('dt', {}, 'Drive'), h('dd', {}, car.bike ? 'Rear wheel' : shown.driveFront > 0.2 ? `AWD ${Math.round(shown.driveFront * 100)}/${Math.round(100 - shown.driveFront * 100)}` : 'Rear-wheel drive'), h('dt', {}, 'Weight'), h('dd', {}, `${shown.mass} kg`)),
+        online() ? h('p.hint', {}, 'Friends race with equal upgrades.') : h('div.parts', {}, h('label', {}, `Upgrades, for all your cars. ${TEST_MODE ? 'Unlimited credits while testing.' : `You have ${s.credits} credits.`}`), part('engine', 'Engine', `Next: ${speed(next.cap)} limit`), part('grip', 'Tyres', 'Next: more grip'), part('nitro', 'Nitro', 'Next: longer, faster boost')),
         customImport(app, draw),
-        h('p.hint', {}, 'Drag to look around the car.')));
+        h('p.hint', {}, 'Drag to look around the car. ← → or Q E change car.')));
+    if (swap) panel.querySelector('.hero')?.classList.add('swap');
+    const sc = panel.querySelector<HTMLElement>('.scroll'); if (sc) sc.scrollTop = kept;
+    mark(follow);
+  };
+  // The strip is built once per filter: picking a car only moves the highlight, so no card reloads, jumps or slides.
+  let shown = '';
+  const strip = () => { const l = list(); return h('div.strip', {}, l.length ? l.map(card) : h('p.none', {}, `No cars match “${garageQuery.trim()}”`)); };
+  const drawRail = () => {
+    shown = garageFilter + '|' + garageQuery;
+    const search = h<HTMLInputElement>('input', { type: 'search', placeholder: 'Search cars', value: garageQuery, ariaLabel: 'Search cars', spellcheck: false,
+      oninput: (e: Event) => { garageQuery = (e.target as HTMLInputElement).value; shown = garageFilter + '|' + garageQuery; rail.querySelector('.strip')?.replaceWith(strip()); mark(true); },
+      onkeydown: (e: KeyboardEvent) => { if (e.code === 'Escape' && garageQuery) { e.stopPropagation(); search.value = ''; search.dispatchEvent(new Event('input')); } } });
+    rail.replaceChildren(
+      h('div.filters', { role: 'group' }, h('label.search', {}, search),
+        FILTERS.map(([k, label, f]) => h(k === garageFilter ? 'button.on' : 'button', { ariaPressed: String(k === garageFilter), onclick: () => { garageFilter = k; draw(); } }, label, h('small', {}, String(CARS.filter(f).length))))),
+      strip());
+  };
+  const mark = (follow: boolean) => {
+    const fresh = shown !== garageFilter + '|' + garageQuery; if (fresh) drawRail();
+    let on: HTMLElement | undefined;
+    for (const b of rail.querySelectorAll<HTMLElement>('.car-card')) { const me = b.dataset.id === s.car; b.classList.toggle('on', me); if (me) on = b; }
+    // Keyboard focus follows the pick, so the old card keeps no focus ring.
+    if (on && (document.activeElement as HTMLElement | null)?.classList.contains('car-card')) on.focus({ preventScroll: true });
+    // Only scroll the strip when the picked car is out of sight (arrow keys, filters), never under the mouse.
+    const strip = rail.querySelector<HTMLElement>('.strip');
+    // The first draw happens before the screen is on the page: measure once it is laid out.
+    if (on && strip && follow && !strip.clientWidth) { requestAnimationFrame(() => { if (strip.isConnected && strip.clientWidth) mark(true); }); return; }
+    if (on && strip && follow) { const a = on.offsetLeft - strip.scrollLeft, w = strip.clientWidth; if (a < 0 || a + on.offsetWidth > w) strip.scrollTo({ left: on.offsetLeft - (w - on.offsetWidth) / 2, behavior: fresh ? 'auto' : 'smooth' }); }
   };
   draw(); return el;
 }

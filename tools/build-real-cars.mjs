@@ -202,7 +202,7 @@ function autoCar(a) {
     }
     if (glass.has(mat)) return ['body', 'Glass Dark'];
     if (exhaust.has(mat)) return ['body', 'Exhaust'];
-    return ['body', mat === a.paint ? 'Livery' : undefined];
+    return ['body', mat === a.paint ? (a.paintable ? 'Paint 1' : 'Livery') : undefined];
   } };
 }
 for (const f of await readdir('assets-src/cars/auto').catch(() => [])) if (f.endsWith('.json')) CARS[f.slice(0, -5)] ??= autoCar(JSON.parse(await readFile(`assets-src/cars/auto/${f}`, 'utf8')));
@@ -277,18 +277,24 @@ for (const [id, car] of Object.entries(CARS)) if (!process.argv[2] || process.ar
   for (const e of root.listExtensionsUsed()) if (/draco/.test(e.extensionName)) e.dispose();
   // Every triangle goes into a bucket by destination part and material, in car space.
   for (const n of root.listNodes()) for (const p of n.getMesh()?.listPrimitives() ?? []) {
+    if (p.getMode() !== 4) continue; // lines and points (sketch edges): read as triangles they shred the body
     const src = p.getMaterial(), node = n.getName() || n.getParentNode()?.getName() || '', whole = car.tri ? [] : car.part(node, src.getName()); if (!whole) continue;
     const tex = car.palette ? await pixels(src) : null, base = src.getBaseColorFactor().slice(0, 3).map((x) => x * 255);
     const m = n.getWorldMatrix(), P = p.getAttribute('POSITION'), N = p.getAttribute('NORMAL'), U = p.getAttribute('TEXCOORD_0'), I = p.getIndices(), e = [];
     const det = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[4] * (m[1] * m[10] - m[2] * m[9]) + m[8] * (m[1] * m[6] - m[2] * m[5]);
     const v = (i) => {
       P.getElement(i, e); const pos = [0, 1, 2].map((k) => (m[k] * e[0] + m[4 + k] * e[1] + m[8 + k] * e[2] + m[12 + k]) * car.scale); turn(car, pos); pos[0] += car.x; pos[1] += car.y; pos[2] += car.z ?? 0;
+      if (!N) return { pos, nor: null, uv: U ? U.getElement(i, []) : [0, 0] }; // no normals in the source: filled in flat below
       N.getElement(i, e); const nor = [0, 1, 2].map((k) => m[k] * e[0] + m[4 + k] * e[1] + m[8 + k] * e[2]), l = Math.hypot(...nor) || 1; turn(car, nor);
       return { pos, nor: nor.map((x) => x / l), uv: U ? U.getElement(i, []) : [0, 0] };
     };
     const count = I ? I.getCount() : P.getCount();
     for (let i = 0; i < count; i += 3) {
       const t = [0, 1, 2].map((k) => v(I ? I.getScalar(i + k) : i + k)); if (det < 0) t.reverse();
+      if (!t[0].nor) { const [A, B, C] = t.map((q) => q.pos), u = [0, 1, 2].map((k) => B[k] - A[k]), w = [0, 1, 2].map((k) => C[k] - A[k]), c = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]], l = Math.hypot(...c) || 1; const o = [0, 1, 2].map((k) => (A[k] + B[k] + C[k]) / 3 - [0, 0.6, 0][k]);
+        // Such sources often mix the winding too: turn every face to look away from the middle of the car.
+        if (c[0] * o[0] + c[1] * o[1] * 2 + c[2] * o[2] * 0.4 < 0) { c[0] = -c[0]; c[1] = -c[1]; c[2] = -c[2]; t.reverse(); }
+        for (const q of t) q.nor = c.map((x) => x / l); }
       const x = (t[0].pos[0] + t[1].pos[0] + t[2].pos[0]) / 3, z = (t[0].pos[2] + t[1].pos[2] + t[2].pos[2]) / 3;
       if (car.skip && t.some((q) => car.skip(...q.pos))) continue;
       // tri: the source's parts don't follow its materials, so each triangle is sorted by where it sits and what colour it is.

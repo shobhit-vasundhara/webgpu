@@ -64,6 +64,13 @@ const MAX_STEER = 0.58; // rad
 // Arcade handling, judged with tools/human-lab.ts.
 /** Cornering grip on top of a car's own figure. A big-winged car already turns hard at speed and tips over with more. */
 const CORNER_GRIP = 1.5, CORNER_GRIP_WINGED = 1.1;
+/** How fast a held key winds the steering in, per second, at walking pace and at 230 km/h: full lock in about a tenth of a
+ *  second. Slower than this, a player has to press well before the bend, which reads as a car that will not turn. */
+const KEY_WIND = [12.5, 10] as const;
+/** How quickly the body takes up the turn the wheels ask for, per second, in town and at speed. */
+const TURN_IN = [8, 14] as const;
+/** Braking, m/s² at full pedal before the tyres' limit: arcade-strong, so a late brake still makes the corner. */
+const BRAKE = 27;
 /** How firmly the body settles onto its path once the steering is released, per second. */
 const RELEASE = 14;
 /** Share of the speed a real tyre would scrub off in a bend that the player gets back on the throttle. */
@@ -160,7 +167,7 @@ export function stepVehicle(body: RigidBody, st: VehicleState, spec: TunedSpec, 
   // to full lock. Letting go or countersteering is quicker, or a late key-up would carry the car on into a weave. A stick or wheel is already metered by the driver's hand, so
   // it only gets a light filter against jitter.
   const reversing = input.steer * st.steer < 0 || Math.abs(input.steer) < Math.abs(st.steer);
-  const wind = analog ? lerp(14, 10, clamp01(speed / 65)) : lerp(7, 5, clamp01(speed / 65)) * (spec.steerResponse ?? 1);
+  const wind = analog ? lerp(24, 18, clamp01(speed / 65)) : lerp(KEY_WIND[0], KEY_WIND[1], clamp01(speed / 65)) * (spec.steerResponse ?? 1);
   st.steer = approach(st.steer, input.steer, DT * (reversing ? 14 * (spec.steerReturn ?? 1) : wind));
   tel.bonus = 0;
 
@@ -343,7 +350,7 @@ export function stepVehicle(body: RigidBody, st: VehicleState, spec: TunedSpec, 
       let fx = (drive * (wheel.front ? spec.driveFront : 1 - spec.driveFront)) / 2;
       // Rear brakes stop short of the tyre's limit so it keeps side grip: a hard stop while turning would otherwise
       // leave the tail with nothing to hold it, and the car swaps ends instead of slowing (arcade brake balance).
-      const brakeF = locked ? cap : Math.min(brake * m * 23 * (spec.brakes ?? 1) * (wheel.front ? 0.31 : 0.19), wheel.front ? Infinity : cap * 0.55);
+      const brakeF = locked ? cap : Math.min(brake * m * BRAKE * (spec.brakes ?? 1) * (wheel.front ? 0.31 : 0.19), wheel.front ? Infinity : cap * 0.55);
       const resist = brakeF + (handbrake && !wheel.front ? cap * 0.35 * (st.drift ? 1 - throttle : 1) : 0) + m * 0.05 + (throttle < 0.05 ? m * 0.28 : 0) + surf.rough * m * 0.3;
       fx -= clamp((a * m) / 4 / DT * 0.8, -resist, resist);
       const fxMax = cap * 0.94; // traction control and ABS
@@ -442,7 +449,7 @@ export function stepVehicle(body: RigidBody, st: VehicleState, spec: TunedSpec, 
       // Firmer at speed: a key tap at 200 km/h used to swing the nose to a yaw rate five times what the tyres could
       // turn the car at, so the body weaved left and right of its path. Settling the yaw onto the path makes a tap a
       // clean lane change instead of a wobble.
-      gain = lerp(lerp(3.2, 7.5, clamp01((speed - 15) / 35)), 6, st.slide);
+      gain = lerp(lerp(TURN_IN[0], TURN_IN[1], clamp01((speed - 15) / 35)), 6, st.slide);
       // Steering released: the nose falls back in line with the car's path at once. Left to the tyres it carried on
       // turning after the key came up, which sent every correction too far and the car weaving into the wall.
       const free = clamp01(1 - Math.abs(input.steer) * 4) * clamp01((speed - 12) / 12);

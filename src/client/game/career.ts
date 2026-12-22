@@ -23,7 +23,8 @@ export const EVENTS: CareerEvent[] = [
   { id: 'gp', name: 'Rossa Grand Prix', track: 'valley', mode: 'race', laps: 3, rivals: 7, difficulty: 1.1, goals: [3, 2, 1] },
 ];
 /** Stars needed before a car can be driven in solo events. Friends' rooms always offer every car. */
-export const CAR_STARS: Record<string, number> = { m4: 0, rx7: 2, e36: 4, rs5: 5, gt3rs: 7, supersport: 8, m3gtr: 9, roadster: 11, svj: 13, sian: 15, agera: 17, mcl35: 19 };
+export const CAR_STARS: Record<string, number> = { m4: 0, rx7: 2, e36: 4, rs5: 5, gt3rs: 7, supersport: 8, m3gtr: 9, roadster: 11, svj: 13, sian: 15, agera: 17, mcl35: 19,
+  z350: 3, nsx: 4, stratos: 5, r34: 6, clk: 6, rwb: 8, r34eddie: 10, countach: 10, viper: 12, batmobile: 14, noire: 18, p1gtr: 18, rx7han: 9, ambassador: 2, nano: 1, swift: 2, scorpio: 3, fortuner: 4, omni: 5, zen: 5 };
 const PRICES = [400, 800, 1400, 2200, 3200];
 /** Cost of the next level, or 0 when fully upgraded. */
 export const price = (s: Settings, k: UpgradeKind) => (s.upgrades[k] >= MAX_UPGRADE ? 0 : PRICES[s.upgrades[k]]);

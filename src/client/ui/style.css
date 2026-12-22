@@ -283,3 +283,82 @@ circle.pad{fill:var(--hot)!important}circle.ramp{fill:#ffc23d!important}circle.n
 .lic-input{height:54px;padding:0 16px;border-radius:4px;border:0;background:rgb(246 241 234/.08);box-shadow:inset 0 -2px 0 var(--hot);font-size:20px;font-weight:700;color:var(--paper);outline:none}
 .lic-input:focus{background:rgb(246 241 234/.12)}
 .lic-actions{display:grid;gap:10px}
+
+/* Showroom: rarity colours, the hero header, and the card strip along the bottom */
+.r-street{--rc:#a9b3c1}.r-tuner{--rc:#2fd8c6}.r-race{--rc:#ff4b4b}.r-legend{--rc:#ffc23d}.r-hyper{--rc:#b583ff}.r-icon{--rc:#ff5fb4}
+.showroom{position:absolute;inset:0;pointer-events:none}.showroom>*{pointer-events:auto}
+.garage .hero{display:flex;flex-direction:column;gap:2px}
+.garage .hero .brand{margin:0;font-size:15px;font-weight:700;letter-spacing:.32em;text-transform:uppercase;color:var(--rc)}
+.garage .hero h1{font-size:clamp(40px,4.2vw,58px);font-weight:850;font-stretch:72%;font-style:italic;letter-spacing:-.02em;text-transform:uppercase;line-height:.9;text-shadow:0 6px 30px rgb(0 0 0/.5)}
+.garage .hero>p:not(.brand){margin:8px 0 0;color:var(--dim);font-size:16px}
+.garage .flip{display:flex;align-items:center;gap:14px;margin-top:14px;color:var(--dim);font-variant-numeric:tabular-nums;font-weight:650;letter-spacing:.1em}
+.garage .flip button{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;font-size:26px;line-height:1;padding-bottom:3px;background:rgb(246 241 234/.07);transition:background .15s,transform .15s}
+.garage .flip button:hover{background:var(--hot);color:#160600;transform:scale(1.08)}
+.garage .stat{grid-template-columns:110px 1fr 34px}.garage .stat em{font-style:normal;font-weight:700;font-variant-numeric:tabular-nums;text-align:right;font-size:13px}
+.garage .livery p:not(.section-label){margin:0;color:var(--dim)}.garage .livery b{color:var(--paper);margin-right:6px}
+.garage .specs{grid-template-columns:repeat(4,auto);gap:4px 18px;justify-content:start}
+.garage .scroll{padding-bottom:230px}
+.showroom-rail{position:absolute;left:min(560px,100%);right:0;bottom:0;padding:40px 28px 22px;display:flex;flex-direction:column;gap:12px;background:linear-gradient(transparent,rgb(8 10 13/.72) 38%,rgb(8 10 13/.9));animation:rail-in .5s .1s cubic-bezier(.2,.8,.2,1) both}
+@keyframes rail-in{from{opacity:0;transform:translateY(24px)}}
+.showroom-rail .filters{display:flex;gap:6px;flex-wrap:wrap}
+.showroom-rail .filters button{padding:6px 13px;border-radius:999px;font-size:13px;font-weight:650;color:var(--dim);background:rgb(246 241 234/.06);transition:background .15s,color .15s}
+.showroom-rail .filters button small{margin-left:6px;opacity:.6;font-weight:600}
+.showroom-rail .filters button:hover{color:var(--paper);background:rgb(246 241 234/.13)}.showroom-rail .filters .on{background:var(--paper);color:var(--ink)}
+.showroom-rail .strip{position:relative;display:flex;gap:12px;overflow-x:auto;overflow-y:visible;padding:8px 4px 10px;scroll-snap-type:x proximity;scrollbar-width:thin;scrollbar-color:rgb(246 241 234/.25) transparent}
+@media (max-width:900px){.showroom-rail{left:0;padding:30px 14px 14px}.car-card{width:150px}.garage .scroll{padding-bottom:250px}}
+.showroom-rail .filters{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.showroom-rail .filters button{flex:none}
+@media (max-width:1200px) and (min-width:901px){.showroom .panel.garage{width:440px}.showroom-rail{left:440px;padding:30px 18px 14px}.car-card{width:156px}.car-card .name{font-size:13px}}
+
+/* Class badge: a slanted block with the class letter, the index beside it. */
+.pi{--cc:#9aa4b2;display:inline-flex;align-items:center;height:26px;font-weight:800;font-variant-numeric:tabular-nums;font-size:14px;letter-spacing:.03em;background:rgb(10 12 15/.78);border-radius:3px;overflow:hidden;color:var(--paper)}
+.pi b{display:grid;place-items:center;height:100%;min-width:30px;padding:0 9px 0 7px;background:var(--cc);color:#0a0c0f;font-size:15px;clip-path:polygon(0 0,100% 0,calc(100% - 7px) 100%,0 100%)}.pi span{padding:0 9px 0 6px}
+.c-D{--cc:#5fb6ff}.c-C{--cc:#ffd23f}.c-B{--cc:#ff9a3c}.c-A{--cc:#ff4d5e}.c-S{--cc:#b583ff}.c-X{--cc:#3ef0a6}
+.garage .hero .meta{display:flex;align-items:center;gap:14px;margin-bottom:12px}
+.garage .hero .meta p{margin:0;display:flex;align-items:center;gap:10px;font-size:13px;font-weight:650;letter-spacing:.14em;text-transform:uppercase;color:var(--dim)}
+.garage .hero .meta p b{color:var(--rc)}.garage .hero .meta p>*+*::before{content:"";display:inline-block;width:4px;height:4px;border-radius:50%;background:currentColor;opacity:.45;margin-right:10px;vertical-align:middle}
+/* Car cards: the picked car stands up full size and bright, the rest step back. */
+.car-card{position:relative;flex:none;width:196px;aspect-ratio:16/10;border-radius:6px;overflow:hidden;scroll-snap-align:center;background:radial-gradient(120% 90% at 50% 100%,color-mix(in srgb,var(--rc) 28%,#16191e),#0d0f13);will-change:transform;transition:transform .3s cubic-bezier(.2,.8,.2,1)}
+/* Dimming is a veil that fades by opacity, and the ring switches at once: both stay smooth while a new car loads and
+   the page is busy (filter and shadow transitions there stutter and read as flicker). */
+.car-card::after{content:"";position:absolute;inset:0;z-index:2;pointer-events:none;border-radius:inherit;background:rgb(6 8 12/.45);opacity:1;will-change:opacity;transition:opacity .25s ease}
+.car-card:not(:disabled):hover::after{opacity:.2}
+.car-card.on::after{opacity:1;background:transparent;box-shadow:inset 0 0 0 2px var(--paper);transition:none}
+.car-card img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scale(1.12);will-change:transform;transition:transform .35s cubic-bezier(.2,.8,.2,1)}
+.car-card .name{position:absolute;left:0;right:0;bottom:0;padding:22px 10px 9px;display:flex;flex-direction:column;font-size:14px;font-weight:750;font-stretch:85%;line-height:1.1;text-align:left;background:linear-gradient(transparent,rgb(6 8 10/.92));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.car-card .name small{font-size:10px;font-weight:700;letter-spacing:.2em;text-transform:uppercase;color:var(--rc)}
+.car-card .pi{position:absolute;left:8px;top:8px;height:20px;font-size:11px}.car-card .pi b{min-width:22px;font-size:11px;padding:0 7px 0 5px}.car-card .pi span{padding:0 7px 0 4px}
+.car-card .lock{position:absolute;right:8px;top:8px;font-size:12px;font-weight:700;padding:2px 7px;border-radius:3px;background:rgb(0 0 0/.6)}
+.car-card:not(:disabled):hover img{transform:scale(1.18)}
+.car-card.on{transform:translateY(-5px);box-shadow:0 14px 34px -8px rgb(0 0 0/.8),0 0 30px -4px color-mix(in srgb,var(--rc) 70%,transparent)}
+.car-card.on img{transform:scale(1.16)}.car-card.on .name{background:linear-gradient(transparent,rgb(6 8 10/.95))}
+.car-card.on::before{content:"Selected";position:absolute;right:8px;top:8px;z-index:3;font-size:10px;font-weight:800;letter-spacing:.14em;text-transform:uppercase;padding:3px 7px;border-radius:3px;background:var(--paper);color:var(--ink)}
+.car-card:disabled{filter:grayscale(1) brightness(.6)}
+.showroom-rail .strip{padding:14px 10px 12px}
+.garage .hero.swap>*{animation:hero-swap .38s cubic-bezier(.2,.8,.2,1) both}.garage .hero.swap>:nth-child(2){animation-delay:.03s}.garage .hero.swap>:nth-child(3){animation-delay:.06s}.garage .hero.swap>:nth-child(4){animation-delay:.09s}
+@keyframes hero-swap{from{opacity:0;transform:translateX(-10px)}}
+@media (prefers-reduced-motion:reduce){.garage .hero.swap>*{animation:none}.car-card,.car-card img,.car-card::after{transition:none}}
+.car-card:focus-visible{outline:none}.car-card:focus-visible:not(.on)::after{opacity:0;background:transparent;box-shadow:inset 0 0 0 2px rgb(246 241 234/.5)}
+
+/* Search in the filter row */
+.showroom-rail .search{flex:none;display:flex;align-items:center;gap:8px;padding:0 12px;height:31px;border-radius:999px;background:rgb(246 241 234/.08);box-shadow:inset 0 0 0 1px rgb(246 241 234/.1);transition:box-shadow .15s,background .15s}
+.showroom-rail .search::before{content:"";width:9px;height:9px;margin:-3px 2px 0 0;border-radius:50%;box-shadow:inset 0 0 0 2px var(--dim);flex:none;background:linear-gradient(var(--dim),var(--dim)) no-repeat;background-size:0 0;position:relative;filter:drop-shadow(4px 4px 0 transparent)}
+.showroom-rail .search::after{content:"";position:absolute;width:5px;height:2px;border-radius:2px;background:var(--dim);transform:translate(7px,4px) rotate(45deg)}
+.showroom-rail .search{position:relative}
+.showroom-rail .search:focus-within{background:rgb(246 241 234/.13);box-shadow:inset 0 0 0 1px rgb(246 241 234/.35)}
+.showroom-rail .search input{width:150px;padding:0;border:0;background:none;font-size:13px;font-weight:600;outline:none;color:var(--paper)}.showroom-rail .search input::placeholder{color:var(--dim);opacity:.8}
+.showroom-rail .search input::-webkit-search-cancel-button{filter:invert(1);opacity:.6;cursor:pointer}
+.showroom-rail .none{margin:0;padding:38px 6px;color:var(--dim)}
+/* Paint and skins: glossy chips like paint samples, the colour in use named beside the label */
+.garage .skins .section-label{display:flex;gap:10px;align-items:baseline}.garage .skins .section-label b{color:var(--paper);letter-spacing:.04em;text-transform:none;font-size:13px}
+.garage .skins .group{display:block;margin:12px 0 8px;font-size:11.5px;color:var(--dim);font-weight:600}
+.garage .skins .chips{display:grid;grid-template-columns:repeat(auto-fill,minmax(52px,1fr));gap:8px}
+.garage .skins .chips button{position:relative;aspect-ratio:3/2;border-radius:8px;background:var(--c);overflow:hidden;box-shadow:inset 0 0 0 1px rgb(255 255 255/.12),0 6px 14px -8px rgb(0 0 0/.8);transition:transform .2s cubic-bezier(.2,.8,.2,1),box-shadow .2s}
+.garage .skins .chips button::before{content:"";position:absolute;inset:0;background:linear-gradient(160deg,rgb(255 255 255/.42),rgb(255 255 255/.06) 38%,transparent 52%,rgb(0 0 0/.35));pointer-events:none}
+.garage .skins .chips button:hover{transform:translateY(-2px)}
+.garage .skins .chips button.on{box-shadow:0 0 0 2px var(--ink),0 0 0 4px var(--paper),0 8px 18px -6px rgb(0 0 0/.8)}
+.garage .skins .chips button.on::after{content:"";position:absolute;right:5px;top:5px;width:9px;height:9px;border-radius:50%;background:var(--paper);box-shadow:0 0 0 2px rgb(0 0 0/.35)}
+/* No matches: the row keeps one card's height, so the rail never shrinks or jumps */
+.showroom-rail .none{display:flex;align-items:center;flex:1;height:calc(196px * 10 / 16);padding:0 6px;box-sizing:border-box}
+@media (max-width:1200px) and (min-width:901px){.showroom-rail .none{height:calc(156px * 10 / 16)}}
+@media (max-width:900px){.showroom-rail .none{height:calc(150px * 10 / 16)}}
+.showroom-rail .strip{overflow-x:scroll}

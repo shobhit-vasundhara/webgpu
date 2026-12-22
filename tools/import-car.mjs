@@ -5,7 +5,9 @@
 //        node tools/import-car.mjs --remove <id>              (takes the car out of the game)
 // Optional <file>.json next to the .glb overrides anything chosen here: id, name, tagline, stars, flip (true when it
 // comes out backwards), rot (quarter turns), scale, mass, topSpeed, torque, paint (material name), glass/drop (lists of
-// material names), and the CarSpec fields.
+// material names), paintable (true: the body takes garage paint instead of keeping its artwork), factoryPaint (paint id it
+// starts in), wheelInset (metres: the tyres' inner face, when body panels spin with a wheel), rearLikeFront (rear tyres
+// copy the front ones when measured wrong), and the CarSpec fields.
 import { NodeIO, getBounds } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { MeshoptDecoder } from 'meshoptimizer';
@@ -30,6 +32,7 @@ const PLATE = /plate|licen[cs]e|placa|kennz/i, EXHAUST = /exhaust|muffler|tail.?
 async function load(file) {
   const doc = await io.read(file), tris = [], mats = new Map();
   for (const n of doc.getRoot().listNodes()) for (const p of n.getMesh()?.listPrimitives() ?? []) {
+    if (p.getMode() !== 4) continue; // only triangles: sketch edges come as lines
     const mat = p.getMaterial(), name = mat?.getName() ?? '', node = n.getName() || n.getParentNode()?.getName() || '';
     if (!mats.has(name)) mats.set(name, { name, nodes: new Set(), blend: mat?.getAlphaMode() === 'BLEND', alpha: mat?.getBaseColorFactor()[3] ?? 1, tex: !!mat?.getBaseColorTexture() });
     mats.get(name).nodes.add(node);
@@ -115,7 +118,7 @@ function grounds(tris, over) {
   return out;
 }
 async function measure(src, over) {
-  const { doc, tris: raw, mats } = await load(src), ground = grounds(raw, over), tris = raw.filter((t) => !ground.has(t.mat)), all = tris.flatMap((t) => t.v);
+  const { doc, tris: raw, mats } = await load(src), ground = grounds(raw, over), tris = raw.filter((t) => !ground.has(t.mat) && !over.drop?.includes(t.mat)) /* dropped parts (backdrops) don't count toward size */, all = tris.flatMap((t) => t.v);
   const ext = [0, 1, 2].map((k) => span(all, (p) => p[k])), lo = ext.map((e) => e[0]), hi = ext.map((e) => e[1]);
   const size = hi.map((h, k) => h - lo[k]);
   // Length goes along z. Then the nose: names of lamps, grilles and exhausts say which end is which.
@@ -157,8 +160,12 @@ async function measure(src, over) {
   const paint = over.paint ?? [...side].filter(([k]) => !glass.includes(k) && !drop.includes(k)).sort((a, b) => b[1] - a[1])[0]?.[0];
   // The build scales, turns, then adds x, y, z: those move the source's floor centre to the origin, axles centred.
   const mid = [(lo[0] + hi[0]) / 2, lo[1], (lo[2] + hi[2]) / 2]; turnPoint({ rot }, mid);
+  // wheelInset: the tyre's inner face, metres from the middle, when a wide arch or brake drew body panels into the wheel.
+  // rearLikeFront: the rear tyres were measured off the body; give them the front tyres' size and track.
+  if (over.rearLikeFront) for (const t of w) if (t.end < 0) { const f = w.find((q) => q.end > 0 && q.side === t.side); Object.assign(t, { r: f.r, y: f.y, x0: f.x0, x1: f.x1 }); }
+  if (over.wheelInset) for (const t of w) { if (t.side > 0) t.x0 = Math.max(t.x0, over.wheelInset); else t.x1 = Math.min(t.x1, -over.wheelInset); }
   return {
-    doc, info: { scale, rot, x: -mid[0] * scale, y: -mid[1] * scale, z: -mid[2] * scale - zMid, wheels: w, glass: over.glass ?? glass, drop: over.drop ?? [...drop, ...ground], exhaust, paint },
+    doc, info: { scale, rot, x: -mid[0] * scale, y: -mid[1] * scale, z: -mid[2] * scale - zMid, wheels: w, glass: over.glass ?? glass, drop: over.drop ?? [...drop, ...ground], exhaust, paint, ...(over.paintable ? { paintable: true } : {}) },
   };
 }
 function turnPoint(car, p) {
@@ -199,7 +206,8 @@ async function add(id, src, over, extras) {
     ...(exhaust ? { exhaust } : {}), stars: 0,
     ...(extras.author ? { credit: `“${extras.title ?? title(basename(src))}” by ${extras.author.replace(/\s*\(http.*\)$/, '')}${extras.license ? `, ${extras.license.replace(/\s*\(http.*\)$/, '')}` : ''}.` } : {}),
   };
-  for (const [k, v] of Object.entries(over)) if (!['rot', 'flip', 'scale', 'paint', 'glass', 'drop', 'id'].includes(k)) spec[k] = v;
+  for (const [k, v] of Object.entries(over)) if (!['rot', 'flip', 'scale', 'paint', 'glass', 'drop', 'id', 'paintable', 'factoryPaint', 'wheelInset', 'rearLikeFront'].includes(k)) spec[k] = v;
+  if (over.paintable) { spec.livery = false; if (over.factoryPaint) spec.paint = over.factoryPaint; }
   const list = (await registry()).filter((c) => c.id !== id); list.push(spec); await save(list);
   console.log(`[cars] ${id}: added as “${spec.name}” (${hull.front + hull.rear} m long)`);
 }

@@ -1,1 +1,862 @@
-[]
+[
+  {
+    "id": "batmobile",
+    "name": "Batmobile",
+    "tagline": "Armoured, black and absolutely not street legal",
+    "livery": true,
+    "kit": "street",
+    "model": "batmobile",
+    "hull": {
+      "halfWidth": 1.73,
+      "front": 2.9,
+      "rear": 3.16
+    },
+    "mass": 2400,
+    "torque": 1500,
+    "gears": [
+      3.2,
+      2.3,
+      1.75,
+      1.38,
+      1.12,
+      0.92
+    ],
+    "finalDrive": 3.5,
+    "drag": 0.6,
+    "downforce": 2,
+    "gripFront": 1.78,
+    "gripRear": 1.8,
+    "driveFront": 0.45,
+    "topSpeed": 250,
+    "nitroThrust": 7.4,
+    "driftAngle": 0.62831853,
+    "stats": {
+      "speed": 0.92,
+      "acceleration": 0.9,
+      "handling": 0.7,
+      "drift": 0.7,
+      "nitro": 1
+    },
+    "stars": 0,
+    "credit": "“Batman v Superman Batmobile” by sam146, CC BY 4.0, via Sketchfab and Objaverse. Modified."
+  },
+  {
+    "id": "clk",
+    "name": "Mercedes CLK 500 “Kaze”",
+    "tagline": "Most Wanted blacklist coupe, pink and loud",
+    "livery": true,
+    "kit": "street",
+    "model": "clk",
+    "hull": {
+      "halfWidth": 1,
+      "front": 2.37,
+      "rear": 2.33
+    },
+    "mass": 1600,
+    "torque": 880,
+    "gears": [
+      3.2,
+      2.3,
+      1.75,
+      1.38,
+      1.12,
+      0.92
+    ],
+    "finalDrive": 3.5,
+    "drag": 0.6,
+    "downforce": 2,
+    "gripFront": 1.78,
+    "gripRear": 1.8,
+    "driveFront": 0,
+    "topSpeed": 230,
+    "nitroThrust": 7.4,
+    "driftAngle": 0.6981317,
+    "stats": {
+      "speed": 0.87,
+      "acceleration": 0.86,
+      "handling": 0.8,
+      "drift": 0.8,
+      "nitro": 0.84
+    },
+    "exhaust": [
+      0.439387720823288,
+      0.37231567531859117,
+      -2.2815510908353027
+    ],
+    "stars": 0,
+    "credit": "“Kaze´s CLK 500 NFSMW” by movartD, CC BY 4.0, via Sketchfab and Objaverse. Modified."
+  },
+  {
+    "id": "p1gtr",
+    "name": "McLaren P1 GTR",
+    "tagline": "Track-only hybrid hypercar. Pure downforce",
+    "livery": true,
+    "kit": "street",
+    "model": "p1gtr",
+    "hull": {
+      "halfWidth": 1.02,
+      "front": 2.74,
+      "rear": 2.03
+    },
+    "mass": 1440,
+    "torque": 1050,
+    "gears": [
+      3.2,
+      2.3,
+      1.75,
+      1.38,
+      1.12,
+      0.92
+    ],
+    "finalDrive": 3.5,
+    "drag": 0.6,
+    "downforce": 3.6,
+    "gripFront": 1.78,
+    "gripRear": 1.8,
+    "driveFront": 0,
+    "topSpeed": 282,
+    "nitroThrust": 7.4,
+    "driftAngle": 0.593411945,
+    "stats": {
+      "speed": 1,
+      "acceleration": 0.98,
+      "handling": 0.95,
+      "drift": 0.55,
+      "nitro": 0.9
+    },
+    "exhaust": [
+      4.7960001982888195e-18,
+      0.5445394023857167,
+      -1.9100476503372192,
+      -1
+    ],
+    "stars": 0,
+    "credit": "“Free McLaren P1 GTR” by ALIEEEN, CC BY 4.0, via Sketchfab and Objaverse. Modified."
+  },
+  {
+    "id": "r34eddie",
+    "name": "Nissan Skyline R34 “Eddie”",
+    "tagline": "Underground street legend in a full vinyl kit",
+    "livery": true,
+    "kit": "street",
+    "model": "r34eddie",
+    "hull": {
+      "halfWidth": 1,
+      "front": 2.47,
+      "rear": 2.28
+    },
+    "mass": 1540,
+    "torque": 880,
+    "gears": [
+      3.2,
+      2.3,
+      1.75,
+      1.38,
+      1.12,
+      0.92
+    ],
+    "finalDrive": 3.5,
+    "drag": 0.6,
+    "downforce": 2,
+    "gripFront": 1.78,
+    "gripRear": 1.8,
+    "driveFront": 0.35,
+    "topSpeed": 232,
+    "nitroThrust": 7.4,
+    "driftAngle": 0.7330382850000001,
+    "stats": {
+      "speed": 0.9,
+      "acceleration": 0.88,
+      "handling": 0.84,
+      "drift": 0.8,
+      "nitro": 0.86
+    },
+    "exhaust": [
+      0.4006133433278474,
+      0.2882594047140686,
+      -2.2787448206701177,
+      1
+    ],
+    "stars": 0,
+    "credit": "“Eddie´s Skyline R34” by movartD, CC BY 4.0, via Sketchfab and Objaverse. Modified."
+  },
+  {
+    "id": "rwb",
+    "name": "Porsche 911 RWB",
+    "tagline": "Rauh-Welt widebody. Arches out to here",
+    "livery": true,
+    "kit": "street",
+    "model": "rwb",
+    "hull": {
+      "halfWidth": 1.16,
+      "front": 2.5,
+      "rear": 2.86
+    },
+    "mass": 1300,
+    "torque": 800,
+    "gears": [
+      3.2,
+      2.3,
+      1.75,
+      1.38,
+      1.12,
+      0.92
+    ],
+    "finalDrive": 3.5,
+    "drag": 0.6,
+    "downforce": 2,
+    "gripFront": 1.78,
+    "gripRear": 1.8,
+    "driveFront": 0,
+    "topSpeed": 232,
+    "nitroThrust": 7.4,
+    "driftAngle": 0.8028514550000001,
+    "stats": {
+      "speed": 0.88,
+      "acceleration": 0.88,
+      "handling": 0.82,
+      "drift": 0.9,
+      "nitro": 0.8
+    },
+    "exhaust": [
+      0.5435661742622249,
+      1.5497833033755615,
+      -2.8038406372070312
+    ],
+    "stars": 0,
+    "credit": "“Porsche 911 RAUH-Welt [FREE]” by autoNgraphic, CC BY 4.0, via Sketchfab and Objaverse. Modified."
+  },
+  {
+    "id": "stratos",
+    "name": "Lancia Stratos HF",
+    "tagline": "Alitalia rally icon. Short, twitchy, born to slide",
+    "livery": true,
+    "kit": "street",
+    "model": "stratos",
+    "hull": {
+      "halfWidth": 1.15,
+      "front": 2.5,
+      "rear": 2.23
+    },
+    "mass": 1000,
+    "torque": 640,
+    "gears": [
+      3.4,
+      2.36,
+      1.75,
+      1.36,
+      1.08
+    ],
+    "finalDrive": 3.5,
+    "drag": 0.6,
+    "downforce": 2,
+    "gripFront": 1.78,
+    "gripRear": 1.8,
+    "driveFront": 0,
+    "topSpeed": 212,
+    "nitroThrust": 7.4,
+    "driftAngle": 0.8726646250000001,
+    "stats": {
+      "speed": 0.8,
+      "acceleration": 0.86,
+      "handling": 0.78,
+      "drift": 1,
+      "nitro": 0.78
+    },
+    "stars": 0,
+    "credit": "“Lancia Stratos HF - Rally - Alitalia Livery” by JamesSlater, CC BY 4.0, via Sketchfab and Objaverse. Modified."
+  },
+  {
+    "id": "viper",
+    "name": "Dodge Viper “JV”",
+    "tagline": "Most Wanted blacklist V10 in its racing stripes",
+    "livery": true,
+    "kit": "street",
+    "model": "viper",
+    "hull": {
+      "halfWidth": 1.11,
+      "front": 2.56,
+      "rear": 2.17
+    },
+    "mass": 1500,
+    "torque": 980,
+    "gears": [
+      3.2,
+      2.3,
+      1.75,
+      1.38,
+      1.12,
+      0.92
+    ],
+    "finalDrive": 3.5,
+    "drag": 0.6,
+    "downforce": 2,
+    "gripFront": 1.78,
+    "gripRear": 1.8,
+    "driveFront": 0,
+    "topSpeed": 250,
+    "nitroThrust": 7.4,
+    "driftAngle": 0.7679448700000001,
+    "stats": {
+      "speed": 0.94,
+      "acceleration": 0.94,
+      "handling": 0.78,
+      "drift": 0.86,
+      "nitro": 0.84
+    },
+    "exhaust": [
+      1.0480872361830702,
+      0.5288531939222898,
+      -1.5311648845672607,
+      -1
+    ],
+    "stars": 0,
+    "credit": "“JV`S Viper NFSMW” by movartD, CC BY 4.0, via Sketchfab and Objaverse. Modified."
+  },
+  {
+    "id": "r34",
+    "name": "Nissan Skyline GT-R R34",
+    "tagline": "Bayside Blue. RB26 twin turbo, all-wheel drive",
+    "livery": true,
+    "kit": "street",
+    "model": "r34",
+    "hull": {
+      "halfWidth": 0.94,
+      "front": 2.35,
+      "rear": 2.26
+    },
+    "mass": 1560,
+    "torque": 870,
+    "gears": [
+      3.2,
+      2.3,
+      1.75,
+      1.38,
+      1.12,
+      0.92
+    ],
+    "finalDrive": 3.5,
+    "drag": 0.6,
+    "downforce": 2,
+    "gripFront": 1.78,
+    "gripRear": 1.8,
+    "driveFront": 0.4,
+    "topSpeed": 228,
+    "nitroThrust": 7.4,
+    "driftAngle": 0.663225115,
+    "stats": {
+      "speed": 0.88,
+      "acceleration": 0.88,
+      "handling": 0.86,
+      "drift": 0.66,
+      "nitro": 0.8
+    },
+    "stars": 0,
+    "credit": "“Nissan Skyline R34 GT-R” by Lexyc16, CC BY 4.0, via Sketchfab and Objaverse. Modified."
+  },
+  {
+    "id": "z350",
+    "name": "Nissan 350Z “Rachel”",
+    "tagline": "Underground 2 hero car in its signature vinyl",
+    "livery": true,
+    "kit": "street",
+    "model": "z350",
+    "hull": {
+      "halfWidth": 0.97,
+      "front": 2.3,
+      "rear": 2
+    },
+    "mass": 1430,
+    "torque": 820,
+    "gears": [
+      3.2,
+      2.3,
+      1.75,
+      1.38,
+      1.12,
+      0.92
+    ],
+    "finalDrive": 3.5,
+    "drag": 0.6,
+    "downforce": 2,
+    "gripFront": 1.78,
+    "gripRear": 1.8,
+    "driveFront": 0,
+    "topSpeed": 226,
+    "nitroThrust": 7.4,
+    "driftAngle": 0.8028514550000001,
+    "stats": {
+      "speed": 0.86,
+      "acceleration": 0.86,
+      "handling": 0.8,
+      "drift": 0.93,
+      "nitro": 0.84
+    },
+    "exhaust": [
+      0.2835438966751099,
+      0.2221372735230259,
+      -1.7966995151925467
+    ],
+    "stars": 0,
+    "credit": "“Rachel`s 350z NFS U2” by movartD, CC BY 4.0, via Sketchfab and Objaverse. Modified."
+  },
+  {
+    "id": "countach",
+    "name": "Lamborghini Countach LP500S",
+    "tagline": "The original poster wedge, V12 behind your ears",
+    "livery": true,
+    "kit": "street",
+    "model": "countach",
+    "hull": {
+      "halfWidth": 1.08,
+      "front": 2.43,
+      "rear": 2.11
+    },
+    "mass": 1450,
+    "torque": 900,
+    "gears": [
+      3.2,
+      2.3,
+      1.75,
+      1.38,
+      1.12,
+      0.92
+    ],
+    "finalDrive": 3.5,
+    "drag": 0.6,
+    "downforce": 2,
+    "gripFront": 1.78,
+    "gripRear": 1.8,
+    "driveFront": 0,
+    "topSpeed": 248,
+    "nitroThrust": 7.4,
+    "driftAngle": 0.7330382850000001,
+    "stats": {
+      "speed": 0.92,
+      "acceleration": 0.9,
+      "handling": 0.8,
+      "drift": 0.8,
+      "nitro": 0.85
+    },
+    "stars": 0,
+    "credit": "“Lamborghini Countach lp500s - Special 500k views” by Lambo_SC04, CC BY 4.0, via Sketchfab and Objaverse. Modified."
+  },
+  {
+    "id": "noire",
+    "name": "Bugatti La Voiture Noire",
+    "tagline": "One of one. Sixteen cylinders of black carbon",
+    "livery": false,
+    "kit": "street",
+    "model": "noire",
+    "hull": {
+      "halfWidth": 1.01,
+      "front": 2.36,
+      "rear": 2.19
+    },
+    "mass": 1990,
+    "torque": 1450,
+    "gears": [
+      3.2,
+      2.3,
+      1.75,
+      1.38,
+      1.12,
+      0.92
+    ],
+    "finalDrive": 3.5,
+    "drag": 0.6,
+    "downforce": 2,
+    "gripFront": 1.78,
+    "gripRear": 1.8,
+    "driveFront": 0.45,
+    "topSpeed": 300,
+    "nitroThrust": 7.4,
+    "driftAngle": 0.5585053600000001,
+    "stats": {
+      "speed": 1,
+      "acceleration": 1,
+      "handling": 0.84,
+      "drift": 0.5,
+      "nitro": 0.9
+    },
+    "stars": 0,
+    "credit": "“Bugatti - La Voiture Noire” by sinnik, CC BY 4.0, via Sketchfab and Objaverse. Modified.",
+    "paint": "jet-black"
+  },
+  {
+    "id": "rx7han",
+    "name": "Mazda RX-7 VeilSide “Han”",
+    "tagline": "Tokyo Drift hero car. VeilSide Fortune kit in orange and black",
+    "livery": true,
+    "kit": "street",
+    "model": "rx7han",
+    "hull": {
+      "halfWidth": 1.11,
+      "front": 2.52,
+      "rear": 2.42
+    },
+    "mass": 1250,
+    "torque": 780,
+    "gears": [
+      3.4,
+      2.36,
+      1.75,
+      1.36,
+      1.08,
+      0.88
+    ],
+    "finalDrive": 3.5,
+    "drag": 0.6,
+    "downforce": 2,
+    "gripFront": 1.78,
+    "gripRear": 1.8,
+    "driveFront": 0,
+    "topSpeed": 230,
+    "nitroThrust": 7.4,
+    "driftAngle": 0.872664625,
+    "stats": {
+      "speed": 0.88,
+      "acceleration": 0.88,
+      "handling": 0.82,
+      "drift": 0.98,
+      "nitro": 0.86
+    },
+    "stars": 9,
+    "credit": "“Fast and the furious Tokyo drift . RX7 VeilSide” by giuffridamassimino, CC BY 4.0, via Sketchfab and Objaverse. Modified."
+  },
+  {
+    "id": "nsx",
+    "name": "Honda NSX 1990",
+    "tagline": "Mid-engined VTEC precision",
+    "livery": false,
+    "kit": "street",
+    "model": "nsx",
+    "hull": {
+      "halfWidth": 1.04,
+      "front": 2.41,
+      "rear": 2.3
+    },
+    "mass": 1350,
+    "torque": 760,
+    "gears": [
+      3.2,
+      2.3,
+      1.75,
+      1.38,
+      1.12,
+      0.92
+    ],
+    "finalDrive": 3.5,
+    "drag": 0.6,
+    "downforce": 2,
+    "gripFront": 1.78,
+    "gripRear": 1.8,
+    "driveFront": 0,
+    "topSpeed": 226,
+    "nitroThrust": 7.4,
+    "driftAngle": 0.663225115,
+    "stats": {
+      "speed": 0.85,
+      "acceleration": 0.84,
+      "handling": 0.92,
+      "drift": 0.66,
+      "nitro": 0.8
+    },
+    "stars": 0,
+    "credit": "“Honda NSX 1990” by Lexyc16, CC BY 4.0, via Sketchfab and Objaverse. Modified.",
+    "paint": "carmine"
+  },
+  {
+    "id": "ambassador",
+    "name": "Hindustan Ambassador",
+    "tagline": "The Amby. Kolkata taxi, every politician’s ride since 1958",
+    "livery": true,
+    "kit": "street",
+    "model": "ambassador",
+    "hull": {
+      "halfWidth": 1,
+      "front": 2.11,
+      "rear": 2.3
+    },
+    "mass": 1250,
+    "torque": 420,
+    "gears": [
+      3.6,
+      2.2,
+      1.4,
+      1
+    ],
+    "finalDrive": 3.5,
+    "drag": 0.6,
+    "downforce": 2,
+    "gripFront": 1.78,
+    "gripRear": 1.8,
+    "driveFront": 0,
+    "topSpeed": 140,
+    "nitroThrust": 7.4,
+    "driftAngle": 0.6,
+    "stats": {
+      "speed": 0.36,
+      "acceleration": 0.32,
+      "handling": 0.4,
+      "drift": 0.62,
+      "nitro": 0.5
+    },
+    "stars": 0,
+    "credit": "“Hindustan Ambassador” by rSquare, CC BY 4.0, via Sketchfab and Objaverse. Modified."
+  },
+  {
+    "id": "swift",
+    "name": "Maruti Suzuki Swift",
+    "tagline": "India’s favourite hot hatch. Quick steering, light tail",
+    "livery": true,
+    "kit": "street",
+    "model": "swift",
+    "hull": {
+      "halfWidth": 1.02,
+      "front": 2.32,
+      "rear": 1.92
+    },
+    "mass": 900,
+    "torque": 440,
+    "gears": [
+      3.5,
+      2.05,
+      1.45,
+      1.1,
+      0.9
+    ],
+    "finalDrive": 3.5,
+    "drag": 0.6,
+    "downforce": 2,
+    "gripFront": 1.78,
+    "gripRear": 1.8,
+    "driveFront": 0,
+    "topSpeed": 180,
+    "nitroThrust": 7.4,
+    "driftAngle": 0.6,
+    "stats": {
+      "speed": 0.55,
+      "acceleration": 0.6,
+      "handling": 0.8,
+      "drift": 0.62,
+      "nitro": 0.65
+    },
+    "stars": 0,
+    "credit": "“Suzuki Swift” by CasacadeOperations, CC BY 4.0, via Sketchfab and Objaverse. Modified."
+  },
+  {
+    "id": "scorpio",
+    "name": "Mahindra Scorpio",
+    "tagline": "Tall, tough SUV. Heavy but planted",
+    "livery": true,
+    "kit": "street",
+    "model": "scorpio",
+    "hull": {
+      "halfWidth": 0.91,
+      "front": 2.18,
+      "rear": 2.14
+    },
+    "mass": 1800,
+    "torque": 900,
+    "gears": [
+      4,
+      2.4,
+      1.5,
+      1.1,
+      0.85,
+      0.7
+    ],
+    "finalDrive": 3.5,
+    "drag": 0.6,
+    "downforce": 2,
+    "gripFront": 1.78,
+    "gripRear": 1.8,
+    "driveFront": 0,
+    "topSpeed": 175,
+    "nitroThrust": 7.4,
+    "driftAngle": 0.6,
+    "stats": {
+      "speed": 0.6,
+      "acceleration": 0.6,
+      "handling": 0.5,
+      "drift": 0.45,
+      "nitro": 0.7
+    },
+    "stars": 0,
+    "credit": "“Indian car scorpio 3d model for free” by Gouravsuthar, CC BY 4.0, via Sketchfab and Objaverse. Modified."
+  },
+  {
+    "id": "omni",
+    "name": "Maruti Suzuki Omni “Outlaw”",
+    "tagline": "The family van, slammed. Rear-drive and very sideways",
+    "livery": true,
+    "kit": "street",
+    "model": "omni",
+    "hull": {
+      "halfWidth": 0.89,
+      "front": 1.71,
+      "rear": 1.69
+    },
+    "mass": 900,
+    "torque": 520,
+    "gears": [
+      3.6,
+      2.3,
+      1.65,
+      1.25,
+      1
+    ],
+    "finalDrive": 3.5,
+    "drag": 0.6,
+    "downforce": 2,
+    "gripFront": 1.78,
+    "gripRear": 1.8,
+    "driveFront": 0,
+    "topSpeed": 180,
+    "nitroThrust": 7.4,
+    "driftAngle": 0.75,
+    "stats": {
+      "speed": 0.6,
+      "acceleration": 0.76,
+      "handling": 0.7,
+      "drift": 0.96,
+      "nitro": 0.8
+    },
+    "exhaust": [
+      0.48316094099822277,
+      0.2856796015216581,
+      -1.4735512733459473
+    ],
+    "stars": 0,
+    "credit": "“Maruti Suzuki Omni x Outlaw Project” by subink, CC BY 4.0, via Sketchfab and Objaverse. Modified."
+  },
+  {
+    "id": "fortuner",
+    "name": "Toyota Fortuner Legender",
+    "tagline": "Big diesel SUV with presence. Torque for days",
+    "livery": true,
+    "kit": "street",
+    "model": "fortuner",
+    "hull": {
+      "halfWidth": 1.05,
+      "front": 2.47,
+      "rear": 2.29
+    },
+    "mass": 2100,
+    "torque": 1050,
+    "gears": [
+      3.9,
+      2.3,
+      1.5,
+      1,
+      0.8,
+      0.65
+    ],
+    "finalDrive": 3.5,
+    "drag": 0.6,
+    "downforce": 2,
+    "gripFront": 1.78,
+    "gripRear": 1.8,
+    "driveFront": 0,
+    "topSpeed": 185,
+    "nitroThrust": 7.4,
+    "driftAngle": 0.6,
+    "stats": {
+      "speed": 0.64,
+      "acceleration": 0.62,
+      "handling": 0.48,
+      "drift": 0.42,
+      "nitro": 0.72
+    },
+    "stars": 0,
+    "credit": "“2020 Toyota Fortuner Legender” by David_Holiday, CC BY 4.0, via Sketchfab and Objaverse. Modified."
+  },
+  {
+    "id": "zen",
+    "name": "Maruti Suzuki Zen “Outlaw”",
+    "tagline": "Tall-boy hatch built wide and low. Revs to the moon",
+    "livery": true,
+    "kit": "street",
+    "model": "zen",
+    "hull": {
+      "halfWidth": 0.97,
+      "front": 2.15,
+      "rear": 1.83
+    },
+    "mass": 820,
+    "torque": 520,
+    "gears": [
+      3.5,
+      2.3,
+      1.65,
+      1.25,
+      1
+    ],
+    "finalDrive": 3.5,
+    "drag": 0.6,
+    "downforce": 2,
+    "gripFront": 1.78,
+    "gripRear": 1.8,
+    "driveFront": 0,
+    "topSpeed": 190,
+    "nitroThrust": 7.4,
+    "driftAngle": 0.75,
+    "stats": {
+      "speed": 0.66,
+      "acceleration": 0.8,
+      "handling": 0.84,
+      "drift": 0.86,
+      "nitro": 0.8
+    },
+    "stars": 0,
+    "credit": "“Maruti Suzuki Zen x Outlaw Project” by subink, CC BY 4.0, via Sketchfab and Objaverse. Modified."
+  },
+  {
+    "id": "nano",
+    "name": "Tata Nano",
+    "tagline": "The one-lakh car. Tiny, light, surprisingly eager",
+    "livery": true,
+    "kit": "street",
+    "model": "nano",
+    "hull": {
+      "halfWidth": 1,
+      "front": 1.66,
+      "rear": 1.46
+    },
+    "mass": 650,
+    "torque": 1150,
+    "gears": [
+      3.3,
+      2.3,
+      1.7,
+      1.32,
+      1.06,
+      0.88
+    ],
+    "finalDrive": 3.5,
+    "drag": 0.5,
+    "downforce": 3.2,
+    "gripFront": 2,
+    "gripRear": 2.05,
+    "driveFront": 0.4,
+    "topSpeed": 340,
+    "nitroThrust": 12,
+    "driftAngle": 0.6,
+    "stats": {
+      "speed": 0.2,
+      "acceleration": 0.3,
+      "handling": 0.58,
+      "drift": 0.4,
+      "nitro": 0.45
+    },
+    "stars": 0,
+    "credit": "“Tata Nano” by BumpkinCZ, CC BY 4.0, via Sketchfab and Objaverse. Modified.",
+    "listed": {
+      "torque": 240,
+      "topSpeed": 105,
+      "nitroThrust": 7.4,
+      "driveFront": 0
+    }
+  }
+]
