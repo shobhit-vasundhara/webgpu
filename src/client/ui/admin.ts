@@ -2,6 +2,7 @@ import { CARS, getCar } from '../../shared/cars';
 import type { Admin } from '../game/admin';
 import { ABOUT, CAMERA_KNOBS, CAR_KNOBS, type Knob } from '../game/tuning';
 import { h } from './dom';
+import { online } from '../net/client';
 
 /** Sliders over the running game. Every move applies at once, so a change is felt on the next corner. */
 export class AdminPanel {
@@ -22,12 +23,24 @@ export class AdminPanel {
       oninput: () => { this.admin.set(id, k, +input.value); value.textContent = text(+input.value); mark(); } });
     return h('div.knob', {}, h('span', {}, k.label), value, undo, input, h('p', {}, k.info, h('i', {}, ` Default: ${normal}.`)));
   }
+  /** Owner only (this machine, or the driver name the server knows as the owner): the hidden boost of a vehicle that
+   *  has one, on (the default) or off for normal, listed power. Nobody else sees that a boost exists. */
+  private boost(id: string | null) {
+    if (!id || online < 0 || !getCar(id).listed) return document.createTextNode('');
+    const on = this.admin.boosted(id), set = (v: boolean) => { this.admin.setBoosted(id, v); this.draw(); };
+    return h('div.boost', {}, h('span', {}, 'Hidden boost'),
+      h('div.seg', { role: 'group', ariaLabel: 'Hidden boost' },
+        h(on ? 'button.on' : 'button', { ariaPressed: String(on), onclick: () => set(true) }, 'Overpowered'),
+        h(on ? 'button' : 'button.on', { ariaPressed: String(!on), onclick: () => set(false) }, 'Normal')),
+      h('p', {}, on ? 'Much more speed and power than the garage shows. Only you can see this switch.' : 'Drives at the normal power the garage shows. Only you can see this switch.'));
+  }
   private draw() {
     const bike = getCar(this.car).bike, tabs = [...Object.keys(CAR_KNOBS).filter((t) => bike || t !== 'Bike'), 'Camera']; if (!tabs.includes(this.tab)) this.tab = 'Steering';
     const id = this.tab === 'Camera' ? null : this.car, knobs = id ? CAR_KNOBS[this.tab] : CAMERA_KNOBS;
     const pick = h<HTMLSelectElement>('select', { ariaLabel: 'Vehicle', onchange: () => { this.car = pick.value; pick.blur(); this.draw(); } }, CARS.map((c) => h('option', { value: c.id, selected: c.id === this.car }, c.name)));
     this.el.replaceChildren(h('header', {}, h('b', {}, 'Admin'), pick, h('button.close', { ariaLabel: 'Close', onclick: () => this.toggle() }, '✕')),
       h('div.tabs', { role: 'tablist' }, tabs.map((t) => h(t === this.tab ? 'button.on' : 'button', { role: 'tab', ariaSelected: String(t === this.tab), onclick: (e: Event) => { this.tab = t; (e.currentTarget as HTMLElement).blur(); this.draw(); } }, t))),
+      this.boost(id),
       h('p.hint', {}, ABOUT[this.tab]), h('div.knobs', {}, knobs.map((k) => this.row(id, k))),
       h('p.hint', {}, this.online() && id ? 'Only your vehicle gets these changes, in races with friends too. Everyone else keeps their own.' : 'Only you get these changes. They are kept in this browser.'),
       h('footer', {}, h('button.ghost', { onclick: () => { this.admin.reset(id); this.draw(); } }, id ? 'Reset this vehicle' : 'Reset camera')));

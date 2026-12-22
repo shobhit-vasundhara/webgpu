@@ -8,6 +8,8 @@ import express from 'express';
 import { DEFAULT_PORT, ROOM_NAME } from '../shared/constants';
 import { ipOf, logPlayer, word } from './log';
 import { RaceRoom } from './room';
+import { ChatRoom } from './chat';
+import { CHAT_ROOM } from '../shared/chat';
 
 const port = Number(process.env.PORT ?? DEFAULT_PORT);
 const app = express();
@@ -52,5 +54,6 @@ if (existsSync(client)) {
 const http = createServer(app);
 const server = new Server({ transport: new WebSocketTransport({ server: http, pingInterval: 4000, pingMaxRetries: 3, maxPayload: 4096, perMessageDeflate: false }), greet: false });
 server.define(ROOM_NAME, RaceRoom);
+server.define(CHAT_ROOM, ChatRoom);
 await server.listen(port);
 console.log(`Apex Horizon server on http://localhost:${port}`);

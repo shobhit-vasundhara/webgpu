@@ -362,3 +362,104 @@ circle.pad{fill:var(--hot)!important}circle.ramp{fill:#ffc23d!important}circle.n
 @media (max-width:1200px) and (min-width:901px){.showroom-rail .none{height:calc(156px * 10 / 16)}}
 @media (max-width:900px){.showroom-rail .none{height:calc(150px * 10 / 16)}}
 .showroom-rail .strip{overflow-x:scroll}
+.admin .boost{display:grid;grid-template-columns:1fr auto;align-items:center;gap:6px 10px;padding:10px 0 12px;border-bottom:1px solid var(--line);margin-bottom:4px}
+.admin .boost>span{font-weight:700}.admin .boost p{grid-column:1/-1;margin:0;font-size:12.5px;color:var(--dim)}
+.admin .boost .seg{display:flex;border-radius:4px;overflow:hidden;box-shadow:inset 0 0 0 1px var(--line)}
+.admin .boost .seg button{padding:6px 11px;font-size:12.5px;font-weight:700;color:var(--dim)}.admin .boost .seg button.on{background:var(--paper);color:var(--ink)}
+/* The owner's online count sits under the chat pill */
+/* The owner's online count sits top right; the chat button goes under it whenever it shows. Its list opens over the chat. */
+.online-count{top:clamp(14px,2.6vh,24px);right:clamp(14px,3vw,32px);z-index:7;line-height:20px;color:#fff;text-shadow:0 1px 3px rgb(0 0 0/.75),0 0 8px rgb(0 0 0/.35)}
+:has(> .page .online-count:not(:empty)) > .chat:not(.race){top:calc(clamp(14px,2.6vh,24px) + 28px)}
+/* Chat. Menus: a "Chat" button top right, a fixed-height list under it. Races: the newest lines over the minimap,
+   fading on their own; Enter opens a box there. Names in each player's colour, text in white, @mentions in colour. */
+.chat{position:absolute;top:clamp(14px,2.6vh,24px);right:clamp(14px,3vw,32px);z-index:6;display:flex;flex-direction:column;align-items:flex-end;gap:8px;pointer-events:none;font-size:14px;line-height:1.45}
+.chat>*{pointer-events:auto}
+.chat .pill{position:relative;display:flex;align-items:center;gap:8px;height:32px;padding:0 12px;border-radius:7px;background:rgb(10 12 15/.86);box-shadow:inset 0 0 0 1px rgb(246 241 234/.22),0 8px 20px -10px rgb(0 0 0/.7);backdrop-filter:blur(8px);color:var(--paper);font-size:12.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;transition:background .15s,box-shadow .15s}
+.chat .pill:hover{box-shadow:inset 0 0 0 1px rgb(246 241 234/.45),0 8px 20px -10px rgb(0 0 0/.7)}
+.chat .pill.off span{opacity:.5}
+.chat .pill kbd{font-family:inherit;font-size:10px;font-weight:700;line-height:16px;min-width:16px;padding:0 5px;border-radius:4px;background:rgb(246 241 234/.14);color:rgb(246 241 234/.75);text-align:center;letter-spacing:0}
+.chat .pill em{position:absolute;top:-7px;right:-7px;min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:var(--hot);color:#fff;font-size:11.5px;font-weight:800;font-style:normal;line-height:20px;letter-spacing:0;text-align:center;box-shadow:0 0 0 2px var(--ink)}
+.chat .pill em.at-me{background:#38bdf8;color:#04121c}
+.chat .chat-panel{display:none;flex-direction:column;width:min(400px,calc(100vw - 28px));height:min(520px,calc(100vh - 110px));border-radius:10px;background:rgb(10 12 15/.86);box-shadow:inset 0 0 0 1px rgb(246 241 234/.1);backdrop-filter:blur(12px)}
+.chat.open .chat-panel{display:flex}
+.chat header{display:flex;align-items:center;gap:6px;padding:10px 10px 8px 14px;border-bottom:1px solid rgb(246 241 234/.07)}
+.chat header b{flex:1;font-size:12px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--dim)}
+.chat header button{height:26px;padding:0 9px;border-radius:5px;font-size:12px;color:rgb(246 241 234/.65)}.chat header button:hover{color:var(--paper);background:rgb(246 241 234/.07)}
+.chat header .me{width:26px;padding:0;display:grid;place-items:center}.chat header .me::before{content:"";width:12px;height:12px;border-radius:50%;background:var(--c);box-shadow:0 0 0 2px rgb(246 241 234/.15)}
+.chat header .wipe.armed{background:#e5484d;color:#fff}
+.chat .colors{display:grid;grid-template-columns:repeat(12,1fr);gap:6px;padding:10px 14px;border-bottom:1px solid rgb(246 241 234/.07)}
+.chat .colors button{aspect-ratio:1;border-radius:50%;background:var(--c);transition:transform .12s}.chat .colors button:hover{transform:scale(1.15)}
+.chat .colors button.on{box-shadow:0 0 0 2px var(--ink),0 0 0 4px var(--c)}
+.chat .lines{flex:1;min-height:0;margin:0;padding:8px 14px;list-style:none;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:rgb(246 241 234/.15) transparent}
+.chat .lines li{padding:3px 6px;margin:0 -6px;border-radius:5px;word-break:break-word;color:rgb(246 241 234/.92)}
+.chat .lines li b{font-weight:700}
+.chat .lines li.you{background:rgb(56 189 248/.12)}
+.chat .lines li.empty{padding:28px 0;color:rgb(246 241 234/.45);text-align:center}
+.chat mark.at{background:none;color:var(--c);font-weight:700}.chat mark.at.you{padding:0 3px;border-radius:3px;background:color-mix(in srgb,var(--c) 22%,transparent)}
+.chat form{position:relative;display:flex;gap:8px;padding:8px 10px 10px;border-top:1px solid rgb(246 241 234/.07)}
+.chat form input{flex:1;min-width:0;height:34px;padding:0 12px;border:0;border-radius:6px;background:rgb(246 241 234/.08);color:var(--paper);font-size:14px;outline:none;box-shadow:inset 0 0 0 1px transparent;transition:background .15s,box-shadow .15s}
+.chat form input:focus{background:rgb(246 241 234/.1);box-shadow:inset 0 0 0 1px rgb(246 241 234/.25)}.chat form input::placeholder{color:rgb(246 241 234/.4)}
+.chat .mentions{position:absolute;left:10px;right:10px;bottom:calc(100% - 4px);margin:0;padding:4px;list-style:none;border-radius:8px;background:rgb(18 21 26/.98);box-shadow:inset 0 0 0 1px rgb(246 241 234/.12),0 -10px 24px -12px rgb(0 0 0/.8)}
+.chat .mentions li{padding:6px 10px;border-radius:5px;cursor:pointer;color:rgb(246 241 234/.55)}.chat .mentions li b{color:var(--c);font-weight:700}
+.chat .mentions li.on,.chat .mentions li:hover{background:rgb(246 241 234/.08)}
+.chat form .send{flex:none;height:34px;padding:0 13px;border-radius:6px;background:var(--hot);color:#fff;font-size:13px;font-weight:700;letter-spacing:.04em;transition:opacity .15s,filter .15s}
+.chat form .send:hover:not(:disabled){filter:brightness(1.1)}.chat form .send:disabled{opacity:.35;cursor:default}
+.chat .hint{display:none}
+/* Race: bottom left, over the minimap. Closed it is only the feed (no panel, no button); open it is a small box. */
+.chat.race{top:auto;right:auto;left:30px;bottom:258px;align-items:flex-start}
+.chat.race .pill{display:none}
+.chat.race .chat-panel{display:flex;width:min(380px,calc(100vw - 60px));height:auto;background:none;box-shadow:none;backdrop-filter:none;pointer-events:none}
+.chat.race header,.chat.race .colors{display:none}
+.chat.race:not(.open) form{display:none}
+.chat.race .lines{padding:0;overflow:hidden}
+.chat.race:not(.open) .lines li{text-shadow:0 1px 3px rgb(0 0 0/.9),0 0 10px rgb(0 0 0/.5);animation:chat-feed 9s linear forwards}
+.chat.race:not(.open) .lines li.you{background:rgb(56 189 248/.25);text-shadow:0 1px 3px rgb(0 0 0/.9)}
+.chat.race:not(.open) .lines li.gone{display:none}
+.chat.race:not(.open) .hint{display:block;margin:4px 0 0;font-size:11.5px;color:rgb(246 241 234/.5);text-shadow:0 1px 3px rgb(0 0 0/.8)}
+.chat.race kbd{font:inherit;font-weight:700;padding:0 5px;border-radius:3px;background:rgb(246 241 234/.16)}
+.chat.race.open .chat-panel{background:rgb(10 12 15/.78);backdrop-filter:blur(10px);pointer-events:auto;box-shadow:inset 0 0 0 1px rgb(246 241 234/.1)}
+.chat.race.open .lines{padding:10px 14px 4px;overflow-y:auto;max-height:200px}.chat.race.open form{border-top:0}
+@keyframes chat-feed{0%,85%{opacity:1}100%{opacity:0}}
+@media (max-width:900px),(max-height:620px){.chat.race{left:20px;bottom:160px}}
+/* Race invite: top centre, over every screen. Dark card with a warm glow and faint speed stripes; the circuit on
+   the right, drawn in on arrival and lapped by a glowing streak; host, big track name, chips, Join race. */
+.invitation{position:absolute;top:clamp(64px,8vh,88px);left:50%;z-index:8;width:min(440px,calc(100vw - 28px));min-height:196px;transform:translateX(-50%);border-radius:16px;overflow:hidden;color:var(--paper);text-align:left;pointer-events:auto;
+  background:radial-gradient(120% 90% at 100% 0%,rgb(255 90 31/.28),transparent 55%),repeating-linear-gradient(115deg,transparent 0 22px,rgb(246 241 234/.025) 22px 24px),linear-gradient(160deg,rgb(26 29 36/.97),rgb(10 12 15/.97));
+  box-shadow:inset 0 0 0 1px rgb(246 241 234/.1),0 0 0 1px rgb(0 0 0/.4),0 30px 70px -24px rgb(0 0 0/.9),0 0 60px -20px rgb(255 90 31/.45);backdrop-filter:blur(14px)}
+.invitation.in{animation:invite-in .45s cubic-bezier(.2,.9,.25,1.1)}
+.invitation p{margin:0}
+.invitation .inv-art{position:absolute;right:4px;top:6px;width:150px;height:150px;transform:rotate(-8deg);overflow:visible;pointer-events:none}
+.invitation .inv-art path{fill:none;stroke-linejoin:round;stroke-linecap:round}
+.invitation .inv-art .base{stroke:rgb(246 241 234/.16);stroke-width:5;stroke-dasharray:100;animation:invite-draw 1.1s .1s ease-out both}
+.invitation .inv-art .lap{stroke:var(--hot);stroke-width:5;stroke-dasharray:14 86;filter:drop-shadow(0 0 4px rgb(255 90 31/.9)) drop-shadow(0 0 10px rgb(255 90 31/.6));animation:invite-lap 2.6s linear infinite,invite-fade .4s .9s both}
+.invitation .inv-body{position:relative;padding:20px 20px 18px;max-width:310px}
+.invitation .inv-kicker{font-size:11px;font-weight:800;letter-spacing:.2em;text-transform:uppercase;color:var(--hot)}
+.invitation .inv-from{margin-top:12px;font-size:14px;color:rgb(246 241 234/.7);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.invitation .inv-from b{color:var(--paper);font-weight:800}
+.invitation .inv-track{margin-top:2px;font-size:34px;line-height:1;font-weight:850;font-stretch:75%;letter-spacing:-.01em;text-transform:uppercase;text-shadow:0 2px 18px rgb(0 0 0/.5)}
+.invitation .inv-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.invitation .inv-chips span{padding:4px 9px;border-radius:999px;background:rgb(246 241 234/.08);font-size:12px;font-weight:600;color:rgb(246 241 234/.8);font-variant-numeric:tabular-nums}
+.invitation .inv-acts{position:relative;display:grid;grid-template-columns:1fr 1.6fr;gap:10px;padding:0 16px 16px}
+.invitation .yes{position:relative;overflow:hidden;height:52px;padding:0 28px;border-radius:10px;background:linear-gradient(180deg,#ff7a3d,var(--hot));color:#fff;font-size:17px;font-weight:800;letter-spacing:.02em;text-align:center;box-shadow:0 8px 24px -8px rgb(255 90 31/.8),inset 0 1px 0 rgb(255 255 255/.25);transition:transform .12s,filter .15s}
+.invitation .yes:hover{filter:brightness(1.08);transform:translateY(-1px)}.invitation .yes:active{transform:translateY(0)}
+.invitation .yes::after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 30%,rgb(255 255 255/.35) 50%,transparent 70%);transform:translateX(-120%);animation:invite-shine 2.8s 1s ease-in-out infinite}
+.invitation .yes span{position:relative}
+.invitation .no{height:52px;padding:0 16px;border-radius:10px;background:rgb(246 241 234/.07);font-size:15px;font-weight:700;text-align:center;color:rgb(246 241 234/.75);transition:color .15s,background .15s}.invitation .no:hover{color:var(--paper);background:rgb(246 241 234/.13)}
+@keyframes invite-in{from{opacity:0;transform:translate(-50%,-16px) scale(.96)}}
+@keyframes invite-draw{from{stroke-dashoffset:100}to{stroke-dashoffset:0}}
+@keyframes invite-lap{to{stroke-dashoffset:-100}}
+@keyframes invite-fade{from{opacity:0}}
+@keyframes invite-shine{0%{transform:translateX(-120%)}45%,100%{transform:translateX(120%)}}
+@media (prefers-reduced-motion:reduce){.invitation.in,.invitation .inv-art .base,.invitation .inv-art .lap,.invitation .yes::after{animation:none}}
+/* Lobby: the host's invite list, a section like Drivers right under the room code. */
+.lobby .ltop-acts{display:flex;gap:8px}
+.lobby .ltop .ghost.on{background:rgb(246 241 234/.12)}
+.lobby .invite-pick .find{width:100%;height:34px;margin:4px 0 6px;padding:0 12px;border:0;border-radius:6px;background:rgb(246 241 234/.07);color:var(--paper);font-size:13px;outline:none}
+.lobby .invite-pick .find:focus{box-shadow:inset 0 0 0 1px rgb(246 241 234/.25)}
+.lobby .invite-pick ul{margin:0;padding:0;list-style:none;max-height:236px;overflow-y:auto;scrollbar-width:thin}
+.lobby .invite-pick li{display:flex;align-items:center;gap:12px;padding:8px 0;border-bottom:1px solid rgb(246 241 234/.06)}
+.lobby .invite-pick li i{flex:none;display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:color-mix(in srgb,var(--c) 22%,transparent);color:var(--c);font-size:12px;font-weight:800;font-style:normal}
+.lobby .invite-pick li b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px;font-weight:600}
+.lobby .invite-pick .send-invite{flex:none;height:30px;padding:0 14px;border-radius:6px;background:rgb(255 90 31/.14);color:var(--hot);font-size:13px;font-weight:700;text-align:center;transition:background .15s,color .15s}
+.lobby .invite-pick .send-invite:hover{background:var(--hot);color:#fff}
+.lobby .invite-pick .state{flex:none;font-size:13px;color:var(--dim)}.lobby .invite-pick .state.ok{color:#3ddc84}
+.lobby .invite-pick .none{margin:0;padding:10px 0;font-size:13px;color:var(--dim);border:0}

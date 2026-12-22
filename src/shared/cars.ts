@@ -14,8 +14,9 @@ export interface CarSpec {
   nitroThrust: number; // m/s^2
   topSpeed: number; // km/h, governed, before upgrades
   driftAngle: number; // rad, at full lock
-  /** What the garage tells: these stand in for the real values on that page only. The car drives on the real ones. */
-  listed?: Partial<Pick<CarSpec, 'mass' | 'torque' | 'topSpeed' | 'nitroThrust' | 'driveFront'>>;
+  /** What the garage tells: these stand in for the real values on that page only. The car drives on the real ones,
+   *  unless the owner turns its boost off in the admin panel: then it drives on these too. */
+  listed?: Partial<Pick<CarSpec, 'mass' | 'torque' | 'topSpeed' | 'nitroThrust' | 'driveFront' | 'gripFront' | 'gripRear' | 'downforce' | 'drag'>>;
   /** Garage bars, 0..1 */
   stats: { speed: number; acceleration: number; handling: number; drift: number; nitro: number };
   kit: 'gt' | 'street' | 'track';

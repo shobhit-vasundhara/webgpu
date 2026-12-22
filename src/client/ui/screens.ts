@@ -1,5 +1,6 @@
 import { CARS, getCar, MAX_UPGRADE, PAINTS, ROOM_TUNE, tune, type CarSpec, type Paint, type UpgradeKind } from '../../shared/cars';
 import { carClass, FILTERS, ORIGIN, RARITY, rating, showcase } from '../game/showroom';
+import { CHAT_COLORS, colorFor } from '../../shared/chat';
 import { MAX_PLAYERS } from '../../shared/constants';
 import type { PlayerState, RoomState } from '../../shared/protocol';
 import { movement, SERIES, standings as order, type Mode } from '../../shared/series';
@@ -162,14 +163,37 @@ async function copyText(text: string): Promise<boolean> {
 export class LobbyScreen {
   readonly el = h('section.panel.lobby'); private notice = h('p.error', { role: 'alert' }); private last = '';
   private copiedUntil = 0;
+  /** The host's list of online players to invite, and what happened to each invite (by lower-case name). */
+  private picking = false; private invited = new Map<string, { ok: boolean; at: number }>(); private state?: RoomState;
   constructor(private app: App, private me: string, private code: string) {}
   say(t: string) { this.notice.textContent = t; }
+  /** Redraws now, e.g. when the online list changes or an invite is answered. */
+  refresh() { this.last = ''; if (this.state) this.render(this.state); }
+  invitedBack(to: string, ok: boolean) { this.invited.set(to.toLowerCase(), { ok, at: Date.now() }); this.refresh(); }
+  private filter = '';
+  private invitePicker(s: RoomState) {
+    const inRoom = new Set([...s.players.values()].map((p) => (p as PlayerState).name.toLowerCase()));
+    const all = this.app.chat.who.filter((w) => !inRoom.has(w.name.toLowerCase())), f = this.filter.toLowerCase().replace(/\s+/g, '');
+    const people = f ? all.filter((w) => w.name.toLowerCase().replace(/\s+/g, '').includes(f)) : all;
+    const head = h('div.lsec-head', {}, h('h3', {}, 'Invite online players'), h('span.count', {}, String(all.length)));
+    if (!all.length) return h('div.lsec.invite-pick', {}, head, h('p.none', {}, this.app.chat.connected ? 'Nobody else is online right now. Share the code or link instead.' : 'Connecting…'));
+    const search = all.length > 5 && h<HTMLInputElement>('input.find', { type: 'search', placeholder: 'Find a player', value: this.filter, ariaLabel: 'Find a player',
+      oninput: (e: Event) => { this.filter = (e.target as HTMLInputElement).value; this.refresh(); this.el.querySelector<HTMLInputElement>('.invite-pick .find')?.focus(); } });
+    return h('div.lsec.invite-pick', {}, head, search,
+      h('ul', {}, people.length ? people.map((w) => {
+        const r = this.invited.get(w.name.toLowerCase()), fresh = r && Date.now() - r.at < 30000;
+        return h('li', {}, h('i', { style: `--c:${CHAT_COLORS[w.c] ?? CHAT_COLORS[colorFor(w.name)]}` }, w.name.slice(0, 1).toUpperCase()), h('b', {}, w.name),
+          fresh ? h(r.ok ? 'span.state.ok' : 'span.state', {}, r.ok ? 'Invite sent' : 'Went offline')
+            : h('button.send-invite', { onclick: () => { if (this.app.chat.invite(w.name, this.code)) { this.invited.set(w.name.toLowerCase(), { ok: true, at: Date.now() }); this.refresh(); setTimeout(() => this.refresh(), 30500); } } }, 'Invite'));
+      }) : h('li.none', {}, 'No one by that name')));
+  }
+
   render(s: RoomState) {
     // Mid-series (or just after one) the roster doubles as the points table, so it is listed in table order.
     const table = s.rounds > 1 && s.round > 0, midSeries = table && s.round < s.rounds;
     const list = ([...s.players.entries()] as [string, PlayerState][]).sort((a, b) => (table ? b[1].points - a[1].points || b[1].wins - a[1].wins : 0) || a[1].slot - b[1].slot), mine = s.players.get(this.me) as PlayerState | undefined, host = s.host === this.me;
     // Re-render only on change, so focus and hover survive the patch stream.
-    const sig = JSON.stringify([s.host, s.track, s.laps, s.mode, s.rounds, s.round, s.items, s.contact, this.app.lan[0], list.map(([id, p]) => [id, p.name, p.car, p.paint, p.ready, p.connected, p.points, Math.round(p.ping / 10)])]); if (sig === this.last || !mine) return; this.last = sig;
+    const sig = JSON.stringify([this.picking, this.filter, this.app.chat.who.map((w) => w.name + w.c), [...this.invited], s.host, s.track, s.laps, s.mode, s.rounds, s.round, s.items, s.contact, this.app.lan[0], list.map(([id, p]) => [id, p.name, p.car, p.paint, p.ready, p.connected, p.points, Math.round(p.ping / 10)])]); this.state = s; if (sig === this.last || !mine) return; this.last = sig;
     const send = (type: string, v?: unknown) => this.app.lobby.room?.send(type, v), drift = s.mode === 'drift';
     const onOff = (v: boolean, set: (on: boolean) => void) => host ? segmented([[1, 'On'], [0, 'Off']], +v, (n) => set(!!n)) : h('span', {}, v ? 'On' : 'Off');
     const round = s.round >= s.rounds ? 1 : s.round + 1, go = s.rounds > 1 ? `Start round ${round} of ${s.rounds}` : drift ? 'Start drift battle' : 'Start race';
@@ -190,8 +214,10 @@ export class LobbyScreen {
     const sec = (title: string, extra: Node | false | null, ...body: (Node | string | false)[]) => h('div.lsec', {}, h('div.lsec-head', {}, h('h3', {}, title), extra), ...body);
     const open = MAX_PLAYERS - list.length;
     this.el.replaceChildren(h('div.lobby-scroll', {},
-      h('div.ltop', {}, h('button.back', { onclick: () => this.app.leaveRoom() }, 'Leave room'), copy),
+      h('div.ltop', {}, h('button.back', { onclick: () => this.app.leaveRoom() }, 'Leave room'), h('div.ltop-acts', {},
+        host && s.phase === 'lobby' && h(this.picking ? 'button.ghost.on' : 'button.ghost', { ariaExpanded: String(this.picking), onclick: () => { this.picking = !this.picking; this.refresh(); } }, 'Invite players'), copy)),
       h('div.codebar', {}, h('label', {}, 'Room code'), h('strong', {}, this.code), h('p.hint.link', {}, link, home && h('span', {}, ' · works for friends on your Wi-Fi'))),
+      host && this.picking && s.phase === 'lobby' && this.invitePicker(s),
       sec(table ? (midSeries ? `Standings after round ${s.round} of ${s.rounds}` : 'Final standings') : 'Drivers', h('span.count', {}, `${list.length}/${MAX_PLAYERS}`),
         h(table ? 'ol.drivers.series' : 'ol.drivers', {}, list.map(([id, p]) => h(`li${p.connected ? '' : '.off'}${id === this.me ? '.you' : ''}`, {},
           h('i', { style: `background:#${PAINTS.find((x) => x.id === p.paint)!.color.toString(16).padStart(6, '0')}` }),

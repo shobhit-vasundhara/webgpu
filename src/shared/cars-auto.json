@@ -699,22 +699,23 @@
       "rear": 1.69
     },
     "mass": 900,
-    "torque": 520,
+    "torque": 1900,
     "gears": [
-      3.6,
+      3.3,
       2.3,
-      1.65,
-      1.25,
-      1
+      1.7,
+      1.32,
+      1.06,
+      0.88
     ],
     "finalDrive": 3.5,
-    "drag": 0.6,
-    "downforce": 2,
-    "gripFront": 1.78,
-    "gripRear": 1.8,
-    "driveFront": 0,
-    "topSpeed": 180,
-    "nitroThrust": 7.4,
+    "drag": 0.46,
+    "downforce": 3.4,
+    "gripFront": 2.05,
+    "gripRear": 2.1,
+    "driveFront": 0.4,
+    "topSpeed": 390,
+    "nitroThrust": 14,
     "driftAngle": 0.75,
     "stats": {
       "speed": 0.6,
@@ -729,7 +730,17 @@
       -1.4735512733459473
     ],
     "stars": 0,
-    "credit": "“Maruti Suzuki Omni x Outlaw Project” by subink, CC BY 4.0, via Sketchfab and Objaverse. Modified."
+    "credit": "“Maruti Suzuki Omni x Outlaw Project” by subink, CC BY 4.0, via Sketchfab and Objaverse. Modified.",
+    "listed": {
+      "torque": 520,
+      "topSpeed": 180,
+      "nitroThrust": 7.4,
+      "driveFront": 0,
+      "gripFront": 1.78,
+      "gripRear": 1.8,
+      "downforce": 2,
+      "drag": 0.6
+    }
   },
   {
     "id": "fortuner",
@@ -856,7 +867,11 @@
       "torque": 240,
       "topSpeed": 105,
       "nitroThrust": 7.4,
-      "driveFront": 0
+      "driveFront": 0,
+      "gripFront": 1.78,
+      "gripRear": 1.8,
+      "downforce": 2,
+      "drag": 0.6
     }
   }
 ]

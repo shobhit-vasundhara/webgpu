@@ -8,6 +8,8 @@ export const DEFAULT_KEYS: Record<Action, string[]> = {
 };
 export interface Settings {
   name: string; car: string; paint: string;
+  /** Chat name colour, an index into CHAT_COLORS. Unset: one picked from the name. */
+  chatColor?: number;
   quality: QualityName | 'auto';
   units: 'kmh' | 'mph';
   master: number; engine: number; effects: number;
