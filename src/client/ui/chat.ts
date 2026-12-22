@@ -1,7 +1,7 @@
 import { CHAT_COLORS, CHAT_MAX, colorFor, type ChatLine } from '../../shared/chat';
 import type { GlobalChat } from '../net/chat';
 import { online } from '../net/client';
-import { h } from './dom';
+import { h, svg } from './dom';
 
 const clock = (t: number) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 /** In a race a line stays in the feed this long, then fades. */
@@ -150,7 +150,9 @@ export class ChatDock {
     this.list.replaceChildren(...(ls.length || this.inRace ? ls.map((l) => this.line(l)) : [h('li.empty', {}, 'No messages yet. Say hi!')]));
   }
   private drawPill() {
-    this.pill.replaceChildren(h('span', {}, 'Chat'), this.taken(CHAT_KEY) ? '' : h('kbd', {}, 'Y'), this.unread ? h(this.tagged ? 'em.at-me' : 'em', {}, this.tagged ? '@' : this.unread > 99 ? '99+' : String(this.unread)) : '');
+    // A small speech bubble, the word, the shortcut key.
+    const icon = svg('svg', { viewBox: '0 0 20 20', class: 'glyph', ariaHidden: 'true' }, svg('path', { d: 'M4 4.5h12a1.5 1.5 0 0 1 1.5 1.5v6.5a1.5 1.5 0 0 1-1.5 1.5H9l-3.5 3v-3H4a1.5 1.5 0 0 1-1.5-1.5V6A1.5 1.5 0 0 1 4 4.5Z' }));
+    this.pill.replaceChildren(icon, h('span', {}, 'Chat'), this.taken(CHAT_KEY) ? '' : h('kbd', {}, 'Y'), this.unread ? h(this.tagged ? 'em.at-me' : 'em', {}, this.tagged ? '@' : this.unread > 99 ? '99+' : String(this.unread)) : '');
     this.pill.classList.toggle('off', !this.chat.connected);
     this.pill.title = this.taken(CHAT_KEY) ? 'Chat' : 'Chat (Y)';
     this.pill.ariaLabel = this.tagged ? 'Chat, someone mentioned you' : this.unread ? `Chat, ${this.unread} new` : 'Chat';

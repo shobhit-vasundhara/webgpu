@@ -368,17 +368,29 @@ circle.pad{fill:var(--hot)!important}circle.ramp{fill:#ffc23d!important}circle.n
 .admin .boost .seg button{padding:6px 11px;font-size:12.5px;font-weight:700;color:var(--dim)}.admin .boost .seg button.on{background:var(--paper);color:var(--ink)}
 /* The owner's online count sits under the chat pill */
 /* The owner's online count sits top right; the chat button goes under it whenever it shows. Its list opens over the chat. */
-.online-count{top:clamp(14px,2.6vh,24px);right:clamp(14px,3vw,32px);z-index:7;line-height:20px;color:#fff;text-shadow:0 1px 3px rgb(0 0 0/.75),0 0 8px rgb(0 0 0/.35)}
-:has(> .page .online-count:not(:empty)) > .chat:not(.race){top:calc(clamp(14px,2.6vh,24px) + 28px)}
+/* Same row as the chat button, just left of it (the button is a fixed 118 px wide). */
+.online-count{top:calc(clamp(14px,2.6vh,24px) + 5px);right:calc(clamp(14px,3vw,32px) + 128px);z-index:7;color:#fff}
+/* The owner's count: a slanted dark glass tag matching the chat button, with a live green dot. */
+.online-count>span{display:inline-flex;align-items:center;height:26px;padding:0 12px;border-radius:5px;transform:skewX(-12deg);background:rgb(10 12 15/.62);backdrop-filter:blur(8px);box-shadow:inset 0 0 0 1px rgb(246 241 234/.12);font-size:12px;line-height:1;letter-spacing:.04em;font-variant-numeric:tabular-nums}
+.online-count>span::before{content:none}
+.online-count>span>*{transform:skewX(12deg)}.online-count>span>b{font-weight:700}
+.online-count>span>i{width:7px;height:7px;margin-right:8px;border-radius:50%;background:#3ddc84;box-shadow:0 0 0 3px rgb(61 220 132/.18),0 0 8px rgb(61 220 132/.8);animation:live-dot 2s ease-in-out infinite}
+@keyframes live-dot{50%{box-shadow:0 0 0 5px rgb(61 220 132/0),0 0 4px rgb(61 220 132/.5)}}
+@media (prefers-reduced-motion:reduce){.online-count>span>i{animation:none}}
 /* Chat. Menus: a "Chat" button top right, a fixed-height list under it. Races: the newest lines over the minimap,
    fading on their own; Enter opens a box there. Names in each player's colour, text in white, @mentions in colour. */
 .chat{position:absolute;top:clamp(14px,2.6vh,24px);right:clamp(14px,3vw,32px);z-index:6;display:flex;flex-direction:column;align-items:flex-end;gap:8px;pointer-events:none;font-size:14px;line-height:1.45}
 .chat>*{pointer-events:auto}
-.chat .pill{position:relative;display:flex;align-items:center;gap:8px;height:32px;padding:0 12px;border-radius:7px;background:rgb(10 12 15/.86);box-shadow:inset 0 0 0 1px rgb(246 241 234/.22),0 8px 20px -10px rgb(0 0 0/.7);backdrop-filter:blur(8px);color:var(--paper);font-size:12.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;transition:background .15s,box-shadow .15s}
-.chat .pill:hover{box-shadow:inset 0 0 0 1px rgb(246 241 234/.45),0 8px 20px -10px rgb(0 0 0/.7)}
-.chat .pill.off span{opacity:.5}
-.chat .pill kbd{font-family:inherit;font-size:10px;font-weight:700;line-height:16px;min-width:16px;padding:0 5px;border-radius:4px;background:rgb(246 241 234/.14);color:rgb(246 241 234/.75);text-align:center;letter-spacing:0}
-.chat .pill em{position:absolute;top:-7px;right:-7px;min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:var(--hot);color:#fff;font-size:11.5px;font-weight:800;font-style:normal;line-height:20px;letter-spacing:0;text-align:center;box-shadow:0 0 0 2px var(--ink)}
+/* The chat button: a slanted racing tag in the game's orange, a speech bubble, the word and its key. The text inside
+   leans back upright. Same look open or closed. */
+.chat .pill{position:relative;display:flex;align-items:center;justify-content:center;gap:8px;width:118px;height:36px;padding:0 12px;border-radius:6px;transform:skewX(-12deg);background:linear-gradient(135deg,#ff7a3d 0%,var(--hot) 55%,#e2440f 100%);color:#fff;font-size:13px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;box-shadow:0 10px 24px -10px rgb(255 90 31/.75),inset 0 1px 0 rgb(255 255 255/.28),inset 0 -1px 0 rgb(0 0 0/.18);transition:transform .15s,box-shadow .15s,filter .15s}
+.chat .pill>*{transform:skewX(12deg)}
+.chat .pill:hover{filter:brightness(1.07);transform:skewX(-12deg) translateY(-1px);box-shadow:0 14px 28px -10px rgb(255 90 31/.9),inset 0 1px 0 rgb(255 255 255/.28),inset 0 -1px 0 rgb(0 0 0/.18)}
+.chat .pill:active{transform:skewX(-12deg) translateY(0)}
+.chat .pill .glyph{width:17px;height:17px;fill:#fff;flex:none}
+.chat .pill.off{filter:saturate(.35) brightness(.8)}
+.chat .pill kbd{font-family:inherit;font-size:10px;font-weight:800;line-height:18px;min-width:18px;padding:0 5px;border-radius:4px;background:rgb(0 0 0/.22);color:#fff;text-align:center;letter-spacing:0}
+.chat .pill em{position:absolute;top:-8px;right:-8px;min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:#fff;color:var(--hot);font-size:11.5px;font-weight:800;font-style:normal;line-height:20px;letter-spacing:0;text-align:center;box-shadow:0 2px 8px rgb(0 0 0/.35)}
 .chat .pill em.at-me{background:#38bdf8;color:#04121c}
 .chat .chat-panel{display:none;flex-direction:column;width:min(400px,calc(100vw - 28px));height:min(520px,calc(100vh - 110px));border-radius:10px;background:rgb(10 12 15/.86);box-shadow:inset 0 0 0 1px rgb(246 241 234/.1);backdrop-filter:blur(12px)}
 .chat.open .chat-panel{display:flex}
@@ -463,3 +475,10 @@ circle.pad{fill:var(--hot)!important}circle.ramp{fill:#ffc23d!important}circle.n
 .lobby .invite-pick .send-invite:hover{background:var(--hot);color:#fff}
 .lobby .invite-pick .state{flex:none;font-size:13px;color:var(--dim)}.lobby .invite-pick .state.ok{color:#3ddc84}
 .lobby .invite-pick .none{margin:0;padding:10px 0;font-size:13px;color:var(--dim);border:0}
+/* "Name just joined the game": home screen only, bottom centre, a few seconds each. */
+.joins{position:absolute;bottom:clamp(18px,3.5vh,34px);left:50%;z-index:6;display:grid;justify-items:center;gap:8px;transform:translateX(-50%);pointer-events:none}
+.joins .join-toast{display:flex;align-items:center;gap:10px;padding:9px 18px;border-radius:999px;background:rgb(10 12 15/.78);backdrop-filter:blur(10px);box-shadow:inset 0 0 0 1px rgb(246 241 234/.1),0 10px 28px -12px rgb(0 0 0/.7);color:var(--paper);animation:join-in .4s cubic-bezier(.2,.9,.3,1.2) both;transition:opacity .35s,transform .35s}
+.joins .join-toast.out{opacity:0;transform:translateY(8px)}
+.joins .join-toast p{margin:0;font-size:14px;white-space:nowrap}.joins .join-toast b{font-weight:800;color:var(--c)}.joins .join-toast span{margin-left:5px;color:rgb(246 241 234/.75)}
+@keyframes join-in{from{opacity:0;transform:translateY(12px) scale(.96)}}
+@media (prefers-reduced-motion:reduce){.joins .join-toast{animation:none}}

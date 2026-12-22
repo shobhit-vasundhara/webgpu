@@ -1,6 +1,7 @@
 import { GlobalChat } from './net/chat';
 import { ChatDock } from './ui/chat';
 import { InviteCard } from './ui/invite';
+import { JoinToasts } from './ui/joins';
 import { CARS, getCar, type Upgrades } from '../shared/cars';
 import { MAX_CUSTOM_MB } from './car/model';
 import { COUNTDOWN_TICKS, DT, TICK_RATE } from '../shared/constants';
@@ -63,6 +64,7 @@ interface Race { session: Session; view: RaceView; hud: Hud; done: boolean; top:
 export class App {
   readonly settings = loadSettings(); readonly audio = new GameAudio(this.settings); readonly input = new InputSystem(this.settings); readonly lobby = new Lobby();
   readonly chat = new GlobalChat(() => ({ name: this.settings.name, c: this.settings.chatColor })); readonly chatDock = new ChatDock(this.chat, () => this.settings.name, (c) => { this.settings.chatColor = c; this.save(); }, (code) => Object.values(this.settings.keys).some((k) => k.includes(code)));
+  readonly joins = new JoinToasts();
   readonly invite = new InviteCard((code) => this.acceptInvite(code), () => this.lobby.room?.roomId);
   readonly admin = new Admin(); readonly adminPanel = new AdminPanel(this.admin, () => this.settings.car, () => !!this.lobby.room);
   /** A player's own .glb, swapped in locally for their own car only; never saved, never sent to other players. */
@@ -76,7 +78,7 @@ export class App {
   constructor(private canvas: HTMLCanvasElement, private ui: HTMLElement) { presence.name = this.settings.name; }
 
   async boot() {
-    this.ui.append(this.page, this.adminPanel.el, this.chatDock.el, this.invite.el, this.toastEl, this.loading); this.wireInvites(); this.showLoading('Starting engine', 0);
+    this.ui.append(this.page, this.adminPanel.el, this.chatDock.el, this.invite.el, this.joins.el, this.toastEl, this.loading); this.wireInvites(); this.showLoading('Starting engine', 0);
     const q = new URLSearchParams(location.search);
     // Chrome's WebGPU on Windows runs on Dawn/D3D12, which is well behind this game's WebGL2 path on
     // the same hardware; macOS's Metal backend has no such gap, so only Windows needs the fallback.
@@ -210,7 +212,7 @@ export class App {
   }
 
   go(s: Screen, arg = '') {
-    this.screen = s; this.stage?.setShot(SHOT[s]);
+    this.screen = s; this.stage?.setShot(SHOT[s]); if (s !== 'menu') this.joins.clear();
     const el = s === 'menu' ? screens.menu(this) : s === 'solo' ? screens.solo(this) : s === 'online' ? screens.online(this, arg) : s === 'garage' ? screens.garage(this) : s === 'profile' ? screens.profile(this) : s === 'settings' ? screens.settings(this, () => this.go('menu')) : s === 'welcome' ? screens.welcome(this) : s === 'career' ? screens.career(this) : s === 'tracks' ? screens.tracks(this) : this.lobbyScreen!.el;
     this.page.replaceChildren(el); if (this.input.padName) el.querySelector<HTMLElement>('button')?.focus();
   }
@@ -252,7 +254,7 @@ export class App {
     hud.onBeep = (go) => this.audio.beep(go); hud.onLap = () => this.audio.lap();
     view.update(1 / 60, false); await this.engine.warm(this.world!.scene);
     this.race = { session, view, hud, done: false, top: 0, drift: 0, hits: 0, hitAt: 0, style, coach, event, credits: 0, finale: 0, lost: false }; this.paused = false; this.input.enabled = true; this.last = performance.now(); this.retune();
-    this.chatDock.race = true;
+    this.chatDock.race = true; this.joins.clear();
     this.audio.startRace(view.local, view.views); this.page.replaceChildren(hud.el); (document.activeElement as HTMLElement)?.blur?.(); this.hideLoading();
   }
   private endRace() { if (!this.race) return; this.chatDock.race = false; this.page.classList.remove('over'); this.ui.querySelector('.finale')?.remove(); this.audio.stopRace(); this.race.view.dispose(true); this.race.session.dispose(); this.race = undefined; this.paused = false; this.world?.items.setPickups(true); }
@@ -307,8 +309,10 @@ export class App {
   private wireInvites() {
     this.chat.onInvite = (i) => this.invite.show(i);
     this.chat.onInvited = (to, ok) => this.lobbyScreen?.invitedBack(to, ok);
-    this.chat.onWho = () => this.lobbyScreen?.refresh();
+    this.chat.onWho = () => { this.lobbyScreen?.refresh(); this.joins.update(this.chat.who, this.settings.name, this.home()); };
   }
+  /** The home screen, not in a race or a room: the only place join toasts show. */
+  private home() { return this.screen === 'menu' && !this.race && !this.lobby.room && !document.hidden; }
   /** Joins the room an invitation was for, leaving whatever race or room this player is in first. */
   async acceptInvite(code: string) {
     if (this.lobby.room?.roomId === code) return;

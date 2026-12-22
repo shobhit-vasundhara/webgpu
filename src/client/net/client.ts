@@ -29,7 +29,7 @@ export function drawOnline() {
     const list = document.createElement('ul');
     for (const p of players) { const li = document.createElement('li'), b = document.createElement('b'), i = document.createElement('i'); b.textContent = p.name || 'Driver'; i.textContent = `${p.device} · ${p.os}`; li.append(b, i); list.append(li); }
     if (online > players.length) { const li = document.createElement('li'); li.textContent = `+${online - players.length} more`; list.append(li); }
-    const n = document.createElement('span'); n.textContent = `${online} playing`;
+    const n = document.createElement('span'), dot = document.createElement('i'), t = document.createElement('b'); t.textContent = `${online} playing`; n.append(dot, t);
     el.replaceChildren(n, list);
   }
 }
