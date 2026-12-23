@@ -45,12 +45,38 @@ export function buildStructures(track: Track, sky: Float32Array, hf: Heightfield
   const posts: THREE.Matrix4[] = [];
   for (const side of [1, -1]) {
     const flip = (p: ProfilePoint[]) => (side > 0 ? p : p.map(([a, b, c]) => [-a, b, c] as ProfilePoint).reverse());
+    // The open end of a solid wall showed its hollow inside: close it with a flat face across its profile.
+    const cap = (k: number, dir: number, profile: (w: number) => ProfilePoint[]) => {
+      const i = ((k % n) + n) % n, pr = flip(profile(track.wall[i])), sAt = k * track.step;
+      const P = (q: ProfilePoint) => new THREE.Vector3(track.px[i] + track.lx[i] * q[0], track.py[i] + track.bank[i] * q[0] + q[1], track.pz[i] + track.lz[i] * q[0]);
+      const pts = pr.map(P), mid = pts.reduce((m, v) => m.add(v), new THREE.Vector3()).divideScalar(pts.length);
+      const nor = new THREE.Vector3(track.tx[i], track.ty[i], track.tz[i]).normalize().multiplyScalar(dir);
+      const pos: number[] = [], nm: number[] = [], uv: number[] = [], road: number[] = [];
+      const put = (v: THREE.Vector3, q: ProfilePoint | null) => { pos.push(v.x, v.y, v.z); nm.push(nor.x, nor.y, nor.z); uv.push(q ? q[2] : 1, sAt + (q ? q[1] : 0.3)); road.push(sAt, q ? q[0] : 0); };
+      for (let e = 0; e + 1 < pts.length; e++) {
+        const [u, v] = new THREE.Vector3().subVectors(pts[e], mid).cross(new THREE.Vector3().subVectors(pts[e + 1], mid)).dot(nor) >= 0 ? [e, e + 1] : [e + 1, e];
+        put(mid, null); put(pts[u], pr[u]); put(pts[v], pr[v]);
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(nm, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.setAttribute('road', new THREE.Float32BufferAttribute(road, 2));
+      return withSky(geo, track, sky);
+    };
     const run = (want: Kind, mat: THREE.Material, profile: (w: number) => ProfilePoint[], smooth = false) => {
-      for (const r of ranges(track, (i) => barrier(i, side) === want)) for (const [a, b] of chunks(r))
-      {
-        const geo = withSky(sweep(track, a, b, (i) => flip(profile(track.wall[i])), { smooth }), track, sky);
-        if (night && mat === marked) { const r = geo.getAttribute('road'); geo.setAttribute('bend', new THREE.BufferAttribute(new Float32Array(r.count).map((_, j) => bend[Math.round(r.getX(j) / track.step + n) % n]), 1)); }
-        add(geo, mat);
+      // The W-beam is thin, double-sided steel: as a shadow caster it shaded itself in speckles and laid a shimmering
+      // strip on the road that crawled as the shadow map moved. Its posts still cast.
+      const cast = mat !== steel, solid = want === 'jersey' || want === 'parapet' && mat !== steel;
+      for (const r of ranges(track, (i) => barrier(i, side) === want)) {
+        for (const [a, b] of chunks(r)) {
+          const geo = withSky(sweep(track, a, b, (i) => flip(profile(track.wall[i])), { smooth }), track, sky);
+          if (night && mat === marked) { const r = geo.getAttribute('road'); geo.setAttribute('bend', new THREE.BufferAttribute(new Float32Array(r.count).map((_, j) => bend[Math.round(r.getX(j) / track.step + n) % n]), 1)); }
+          add(geo, mat, cast);
+        }
+        if (solid && r[1] - r[0] < n) for (const [k, d] of [[r[0], -1], [r[1], 1]] as const) {
+          const geo = cap(k, d, profile);
+          if (night && mat === marked) geo.setAttribute('bend', new THREE.BufferAttribute(new Float32Array(geo.getAttribute('road').count), 1));
+          add(geo, mat, false);
+        }
       }
     };
     // W-beam: the real two-wave section, facing the road.

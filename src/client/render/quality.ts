@@ -21,13 +21,22 @@ export interface Quality {
   area: number; // metres: static scenery is joined into one draw per material and square of this size
   carRange: number; // metres within which a car is drawn with every material
 }
-/** Read while materials are built. Follows the active tier, except `sparse`: set once at start on Windows, where every
- *  draw costs far more, it leaves out the houses, crowds and other scenery beyond the barriers. What the cars can touch
- *  and what a driver steers by stays the same. */
+/** Read while materials and scenery are built; follows the active tier. `sparse` leaves out the houses, crowds and other
+ *  scenery beyond the barriers. What the cars can touch and what a driver steers by stays the same. */
 export const detail = { lite: false, carRange: 16, name: 'medium' as QualityName, sparse: false };
 export const onWindows = () => /win/i.test((navigator as any).userAgentData?.platform ?? navigator.platform ?? navigator.userAgent);
-/** ?scenery=light and ?scenery=full override the choice, to compare the two on one machine. */
-export function chooseScenery() { const s = new URLSearchParams(location.search).get('scenery'); detail.sparse = s ? s === 'light' : onWindows(); }
+/** Makes a tier the active one for everything that reads `detail`, and tells the page's styles: blurring what lies behind
+ *  a panel makes the browser copy and filter the whole 3D picture every frame, which weak graphics cannot spare. */
+export function activate(q: Quality) {
+  detail.lite = q.lite; detail.carRange = q.carRange; detail.name = q.name; detail.sparse = lightScenery(q);
+  document.documentElement.classList.toggle('light', q.lite);
+}
+/** Light scenery on Windows, where every draw costs far more, but only up to Medium: a machine that Auto or its owner puts
+ *  on High or above is strong enough for all of it. ?scenery=light and ?scenery=full compare the two on one machine. */
+function lightScenery(q: Quality) {
+  const s = new URLSearchParams(location.search).get('scenery');
+  return s ? s === 'light' : onWindows() && !['high', 'ultra', 'real', 'real-max'].includes(q.name);
+}
 /** The tiers this page offers, lightest first. The /ultra page replaces the list with its own (src/ultra). */
 export const ladder: { names: QualityName[]; labels: string[] } = { names: ['lite', 'low', 'medium', 'high', 'ultra'], labels: ['Lite', 'Low', 'Medium', 'High', 'Ultra'] };
 export const QUALITY: Record<QualityName, Quality> = {

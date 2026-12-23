@@ -14,7 +14,8 @@ import { MeshoptDecoder } from 'meshoptimizer';
 import draco3d from 'draco3dgltf';
 import { readFile, writeFile, mkdir, rename, rm, copyFile, readdir, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { basename, dirname, join } from 'node:path';
 
 await MeshoptDecoder.ready;
@@ -71,32 +72,80 @@ function wheels(tris, half, len) {
     }
     cands.sort((a, b) => b.n - a.n);
     // A tyre has tread all the way round; a bumper or a fender that happens to agree does not.
-    let best = null;
-    for (const c of cands.slice(0, 40)) {
-      if (best && c.n * 1 < best.score) break;
+    const cover = (c) => {
       const y0 = low + c.r, bins = new Set();
       for (const t of T) {
         const dy = t.c[1] - y0, dz = t.c[2] - c.z, d = Math.hypot(dy, dz); if (Math.abs(d - c.r) > c.r * 0.07 || Math.abs(t.n[0]) > 0.3) continue;
         if (Math.abs((t.n[1] * dy + t.n[2] * dz) / d) < 0.8) continue;
         bins.add(Math.floor(((Math.atan2(dy, dz) + Math.PI) / (2 * Math.PI)) * 24));
       }
-      const score = c.n * (bins.size / 24) ** 2; if (!best || score > best.score) best = { ...c, score, cover: bins.size };
+      return bins.size;
+    };
+    let best = null;
+    for (const c of cands.slice(0, 40)) {
+      if (best && c.n * 1 < best.score) break;
+      const bins = cover(c), score = c.n * (bins / 24) ** 2; if (!best || score > best.score) best = { ...c, score, cover: bins };
     }
     if (!best) throw new Error('could not find a wheel');
+    // Most models have the tyre as a piece of its own: then its box gives radius, axle and width exactly. The vote above
+    // can settle on a rim lip (350Z, NSX) or land well off the axle (Nano), and only decides when there is no such piece.
+    const tyre = roundPiece(tris, best, low, k);
+    if (tyre) { for (const sx of [1, -1]) out.push({ side: sx, end: sz, y: tyre.y, z: tyre.z, r: tyre.r, x0: sx > 0 ? tyre.x0 : -tyre.x1, x1: sx > 0 ? tyre.x1 : -tyre.x0, votes: best.n, cover: 24, exact: true }); continue; }
     const { r, z: hz } = best, y0 = low + r;
-    for (const sx of [1, -1]) {
-      // The tyre's width: tread faces on that circle, on this side.
-      const xs = T.filter((t) => t.c[0] * sx > 0 && t.c[1] > y0 && Math.abs(Math.hypot(t.c[1] - y0, t.c[2] - hz) - r) < r * 0.05 && Math.abs(t.n[0]) < 0.3).map((t) => t.c[0] * sx); // upper half: the floor is not tread
-      xs.sort((a, b) => a - b); const inner = xs[Math.floor(xs.length * 0.05)] ?? half * 0.6, outer = xs[Math.ceil(xs.length * 0.98) - 1] ?? half;
-      out.push({ side: sx, end: sz, y: y0, z: hz, r, x0: sx > 0 ? inner - 0.02 * k : -outer - 0.02 * k, x1: sx > 0 ? outer + 0.02 * k : -inner + 0.02 * k, votes: best.n, cover: best.cover });
+    // The tyre's width: tread faces on that circle (upper half: the floor is not tread), both sides mirrored onto +x and
+    // weighted by area. The tread is the dense band furthest out; suspension arms, inner wheel tubs and fender liners that
+    // also happen to sit on the circle are thinner and further in. Both sides get the same band, so the car stays square.
+    const BIN = 0.01 * k, hist = new Map();
+    for (const t of T) {
+      if (t.c[1] <= y0 || Math.abs(t.n[0]) >= 0.3 || Math.abs(Math.hypot(t.c[1] - y0, t.c[2] - hz) - r) >= r * 0.05) continue;
+      // Spread over the face's whole span across the car: a low-poly tyre's tread is a few faces as wide as the tyre.
+      const xs = t.v.map((p) => Math.abs(p[0])), lo = Math.floor(Math.min(...xs) / BIN), hi = Math.floor(Math.max(...xs) / BIN);
+      for (let b = lo; b <= hi; b++) hist.set(b, (hist.get(b) ?? 0) + t.a / (hi - lo + 1));
     }
+    const bins = [...hist.keys()].sort((a, b) => b - a), peak = Math.max(...hist.values());
+    let outer = bins[0], inner = outer, gap = 0;
+    for (const b of bins) { if (hist.get(b) >= peak * 0.12) break; outer = b - 1; } // stray specks outside the tyre
+    inner = outer;
+    for (let b = outer; b > outer - 0.5 * k / BIN; b--) {
+      if ((hist.get(b) ?? 0) >= peak * 0.06) { inner = b; gap = 0; } else if (++gap * BIN > 0.025 * k) break;
+    }
+    let xo = (outer + 1) * BIN, xi = inner * BIN;
+    if (!Number.isFinite(xo)) { xo = half; xi = half * 0.6; }
+    xi = Math.min(xo - 0.14 * k, Math.max(xi, xo - 0.42 * k)); // real tyres: 14 to 42 cm across
+    for (const sx of [1, -1]) out.push({ side: sx, end: sz, y: y0, z: hz, r, x0: sx > 0 ? xi - 0.02 * k : -xo - 0.02 * k, x1: sx > 0 ? xo + 0.02 * k : -xi + 0.02 * k, votes: best.n, cover: best.cover });
+  }
+  // One end found and the other not: look again there for a tyre of about the same size, further from a vote that missed.
+  const known = out.find((w) => w.exact);
+  if (known) for (const w of out.filter((q) => !q.exact)) {
+    const tyre = roundPiece(tris, { r: known.r * 0.92, z: w.z }, w.y - w.r, k, 0.4);
+    if (tyre) Object.assign(w, { y: tyre.y, z: tyre.z, r: tyre.r, x0: w.side > 0 ? tyre.x0 : -tyre.x1, x1: w.side > 0 ? tyre.x1 : -tyre.x0, exact: true });
   }
   return out;
 }
+/** The tyre near a voted axle: the largest connected piece on the car's left that is a full circle seen from the side. */
+function roundPiece(tris, near, low, k, reach = 0.25) {
+  const ids = new Map(), up = [], pts = [], find = (a) => { while (up[a] !== a) a = up[a] = up[up[a]]; return a; };
+  for (const t of tris) {
+    if (!t.v.some((p) => p[0] > 0.2 * k && p[1] < 0.95 * k && Math.abs(p[2] - near.z) < 0.9 * k)) continue;
+    const i = t.v.map((p) => { const key = `${t.node}|${t.mat}|${Math.round((p[0] / k) * 2000)},${Math.round((p[1] / k) * 2000)},${Math.round((p[2] / k) * 2000)}`; let n = ids.get(key); if (n === undefined) { ids.set(key, (n = up.length)); up.push(n); pts.push(p); } return n; });
+    up[find(i[1])] = find(i[0]); up[find(i[2])] = find(i[0]);
+  }
+  const pieces = new Map(); pts.forEach((p, i) => { const r = find(i), l = pieces.get(r); if (l) l.push(p); else pieces.set(r, [p]); });
+  let best = null;
+  for (const l of pieces.values()) {
+    if (l.length < 24) continue;
+    const [x0, x1] = span(l, (p) => p[0]), [y0, y1] = span(l, (p) => p[1]), [z0, z1] = span(l, (p) => p[2]), r = (y1 - y0 + z1 - z0) / 4, y = (y0 + y1) / 2, z = (z0 + z1) / 2;
+    if (x0 < 0.1 * k || x1 - x0 < 0.08 * k || x1 - x0 > 0.65 * k || Math.abs(y1 - y0 - (z1 - z0)) > r * 0.1) continue;
+    if (r < near.r * 0.95 || r > near.r * 1.6 || r > 0.7 * k || Math.abs(z - near.z) > reach * k || y0 > low + 0.06 * k) continue;
+    const round = new Set(); for (const p of l) if (Math.hypot(p[1] - y, p[2] - z) > r * 0.88) round.add(Math.floor(((Math.atan2(p[1] - y, p[2] - z) + Math.PI) / (2 * Math.PI)) * 15.999));
+    if (round.size === 16 && (!best || r > best.r)) best = { r, y, z, x0, x1 };
+  }
+  return best;
+}
 /** Triangles with centre and unit normal, for wheels(). */
-const faces = (list) => list.map((v) => {
+const faces = (list) => list.map(({ v, mat, node }) => {
   const e = [0, 1, 2].map((k) => v[1][k] - v[0][k]), f = [0, 1, 2].map((k) => v[2][k] - v[0][k]), n = [e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]], l = Math.hypot(...n) || 1;
-  return { v, c: [0, 1, 2].map((k) => (v[0][k] + v[1][k] + v[2][k]) / 3), n: n.map((x) => x / l) };
+  return { v, mat, node, c: [0, 1, 2].map((k) => (v[0][k] + v[1][k] + v[2][k]) / 3), n: n.map((x) => x / l), a: l / 2 };
 });
 
 /** min and max of f over a list too long for Math.min(...list). */
@@ -135,10 +184,10 @@ async function measure(src, over) {
   let scale = over.scale;
   if (!scale) {
     if (len0 > 3.2 && len0 < 6.2) scale = 1;
-    else { const k = 4.5 / len0, w = wheels(faces(tris.map((t) => t.v.map((p) => turned(p, rot).map((x) => x * k)))), half0 * k, len0 * k); scale = (k * 2.7) / Math.abs(w[0].z - w[2].z); } // a typical wheelbase
+    else { const k = 4.5 / len0, w = wheels(faces(tris.map((t) => ({ ...t, v: t.v.map((p) => turned(p, rot).map((x) => x * k)) }))), half0 * k, len0 * k); scale = (k * 2.7) / Math.abs(w[0].z - w[2].z); } // a typical wheelbase
   }
   const sp = pts.map((p) => p.map((x) => x * scale)), half = half0 * scale, len = len0 * scale;
-  const w = wheels(faces(tris.map((t) => t.v.map((p) => turned(p, rot).map((x) => x * scale)))), half, len), zMid = (w[0].z + w[1].z + w[2].z + w[3].z) / 4;
+  const w = wheels(faces(tris.map((t) => ({ ...t, v: t.v.map((p) => turned(p, rot).map((x) => x * scale)) }))), half, len), zMid = (w[0].z + w[1].z + w[2].z + w[3].z) / 4;
   for (const x of w) x.z -= zMid;
   // Materials: glass and plates by name (or clear untextured film high on the car); the largest remaining surface is the paint.
   const area = new Map(), centreY = new Map(), side = new Map();
@@ -162,8 +211,8 @@ async function measure(src, over) {
   const mid = [(lo[0] + hi[0]) / 2, lo[1], (lo[2] + hi[2]) / 2]; turnPoint({ rot }, mid);
   // wheelInset: the tyre's inner face, metres from the middle, when a wide arch or brake drew body panels into the wheel.
   // rearLikeFront: the rear tyres were measured off the body; give them the front tyres' size and track.
-  if (over.rearLikeFront) for (const t of w) if (t.end < 0) { const f = w.find((q) => q.end > 0 && q.side === t.side); Object.assign(t, { r: f.r, y: f.y, x0: f.x0, x1: f.x1 }); }
-  if (over.wheelInset) for (const t of w) { if (t.side > 0) t.x0 = Math.max(t.x0, over.wheelInset); else t.x1 = Math.min(t.x1, -over.wheelInset); }
+  if (over.rearLikeFront) for (const t of w) if (t.end < 0 && !t.exact) { const f = w.find((q) => q.end > 0 && q.side === t.side); Object.assign(t, { r: f.r, y: f.y, x0: f.x0, x1: f.x1 }); }
+  if (over.wheelInset) for (const t of w) if (!t.exact) { if (t.side > 0) t.x0 = Math.max(t.x0, over.wheelInset); else t.x1 = Math.min(t.x1, -over.wheelInset); }
   return {
     doc, info: { scale, rot, x: -mid[0] * scale, y: -mid[1] * scale, z: -mid[2] * scale - zMid, wheels: w, glass: over.glass ?? glass, drop: over.drop ?? [...drop, ...ground], exhaust, paint, ...(over.paintable ? { paintable: true } : {}) },
   };
@@ -188,6 +237,7 @@ async function built(id) {
   return { hull: { halfWidth: +Math.max(-b.min[0], b.max[0]).toFixed(2), front: +b.max[2].toFixed(2), rear: +(-b.min[2]).toFixed(2) }, exhaust };
 }
 
+let saving = Promise.resolve();
 async function add(id, src, over, extras) {
   console.log(`[cars] ${id}: measuring`);
   const { info } = await measure(src, over);
@@ -195,7 +245,7 @@ async function add(id, src, over, extras) {
   await writeFile(`assets-src/cars/auto/${id}.json`, JSON.stringify(info, null, 2) + '\n');
   console.log(`[cars] ${id}: scale ${info.scale.toFixed(3)}, ${info.rot} quarter turns, tyres r ${info.wheels.map((w) => w.r.toFixed(2)).join('/')}, paint "${info.paint}", glass ${JSON.stringify(info.glass)}`);
   console.log(`[cars] ${id}: building levels of detail`);
-  execFileSync('node', ['tools/build-real-cars.mjs', id], { stdio: ['ignore', 'inherit', 'inherit'] });
+  for (const tool of ['build-real-cars', 'build-light-cars']) console.log((await promisify(execFile)('node', [`tools/${tool}.mjs`, id], { maxBuffer: 1 << 26 })).stdout.trim());
   const { hull, exhaust } = await built(id);
   const wb = Math.abs(info.wheels[0].z - info.wheels[2].z), big = hull.front + hull.rear;
   const spec = {
@@ -208,13 +258,14 @@ async function add(id, src, over, extras) {
   };
   for (const [k, v] of Object.entries(over)) if (!['rot', 'flip', 'scale', 'paint', 'glass', 'drop', 'id', 'paintable', 'factoryPaint', 'wheelInset', 'rearLikeFront'].includes(k)) spec[k] = v;
   if (over.paintable) { spec.livery = false; if (over.factoryPaint) spec.paint = over.factoryPaint; }
-  const list = (await registry()).filter((c) => c.id !== id); list.push(spec); await save(list);
+  // One at a time: several cars may be building at once. A rebuilt car keeps its place in the list.
+  await (saving = saving.then(async () => { const list = await registry(), at = list.findIndex((c) => c.id === id); if (at < 0) list.push(spec); else list[at] = spec; await save(list); }));
   console.log(`[cars] ${id}: added as “${spec.name}” (${hull.front + hull.rear} m long)`);
 }
 
 const args = process.argv.slice(2);
 if (args[0] === '--measure') { // dry run: what an import would decide
-  for (const f of args.slice(1)) { const { info } = await measure(f, {}); console.log(basename(f), JSON.stringify({ ...info, wheels: info.wheels.map((w) => Object.fromEntries(Object.entries(w).map(([k, v]) => [k, +v.toFixed(3)]))) })); }
+  for (const f of args.slice(1)) { const { info } = await measure(f, JSON.parse(await readFile(f.replace(/\.glb$/i, '.override.json'), 'utf8').catch(() => '{}'))); console.log(basename(f), JSON.stringify({ ...info, wheels: info.wheels.map((w) => Object.fromEntries(Object.entries(w).map(([k, v]) => [k, typeof v === 'number' ? +v.toFixed(3) : v]))) })); }
 } else if (args[0] === '--remove') {
   for (const id of args.slice(1)) {
     await save((await registry()).filter((c) => c.id !== id));
@@ -222,11 +273,12 @@ if (args[0] === '--measure') { // dry run: what an import would decide
     console.log(`[cars] ${id}: removed`);
   }
 } else if (args[0] === '--rebuild') {
-  for (const id of args.slice(1)) {
-    const src = `assets-src/cars/${id}.glb`, over = JSON.parse(await readFile(`assets-src/cars/${id}.override.json`, 'utf8').catch(() => '{}'));
+  const queue = args.slice(1);
+  await Promise.all([0, 1, 2, 3].map(async () => { while (queue.length) {
+    const id = queue.shift(), src = `assets-src/cars/${id}.glb`, over = JSON.parse(await readFile(`assets-src/cars/${id}.override.json`, 'utf8').catch(() => '{}'));
     const extras = (await io.read(src)).getRoot().getAsset().extras ?? {};
-    await add(id, src, over, extras);
-  }
+    await add(id, src, over, extras).catch((e) => { console.error(`[cars] ${id} failed: ${e.message}`); process.exitCode = 1; });
+  } }));
 } else {
   const files = (await Promise.all((args.length ? args : ['cars-inbox']).map(async (a) => (await stat(a)).isDirectory() ? (await readdir(a)).filter((f) => /\.glb$/i.test(f)).map((f) => join(a, f)) : [a]))).flat();
   if (!files.length) console.log('[cars] nothing in cars-inbox');

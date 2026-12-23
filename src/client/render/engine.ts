@@ -6,7 +6,8 @@ import { fxaa } from 'three/addons/tsl/display/FXAANode.js';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { extras } from './extras';
 import { oneUpload } from './uploads';
-import { detail, ladder, QUALITY, type Quality, type QualityName } from './quality';
+import './matte';
+import { activate, ladder, QUALITY, type Quality, type QualityName } from './quality';
 
 /** Owns the renderer, and the post-processing chain. Knows nothing about the game. */
 export class Engine {
@@ -27,7 +28,7 @@ export class Engine {
   private nodes: { dispose(): void }[] = [];
 
   constructor(readonly canvas: HTMLCanvasElement, quality: QualityName, forceWebGL: boolean) {
-    this.quality = QUALITY[quality]; detail.lite = this.quality.lite; detail.carRange = this.quality.carRange; detail.name = this.quality.name;
+    this.quality = QUALITY[quality]; activate(this.quality);
     this.renderer = new THREE.WebGPURenderer({ canvas, antialias: false, forceWebGL, powerPreference: 'high-performance', trackTimestamp: new URLSearchParams(location.search).has('gputime') });
   }
 
@@ -48,7 +49,7 @@ export class Engine {
   }
 
   setQuality(name: QualityName) {
-    this.quality = QUALITY[name]; detail.lite = this.quality.lite; detail.carRange = this.quality.carRange; detail.name = this.quality.name;
+    this.quality = QUALITY[name]; activate(this.quality);
     this.late = 0; this.ema = 16; this.built = undefined;
     this.resize();
   }
@@ -213,6 +214,8 @@ export class Engine {
     const g = this.gpu, gpu = this.backend === 'WebGPU';
     if (/swiftshader|llvmpipe|basic render|software/.test(g)) return 'lite';
     if (/intel/.test(g)) return /\barc\b|xe-hpg|xe-2|xe-3/.test(g) ? 'medium' : /iris.*xe|gen-12/.test(g) && navigator.hardwareConcurrency > 4 ? 'low' : 'lite';
+    // Old Radeons in Macs: one was measured at 14 frames a second on Medium. Measuring raises it if a card can do more.
+    if (/polaris/.test(g) && !gpu) return 'low';
     if (/mali|adreno|qualcomm|powervr|img-/.test(g) || navigator.hardwareConcurrency <= 4) return 'low';
     // AMD integrated graphics (Ryzen APUs) share memory bandwidth with the CPU, like Intel's.
     if (Engine.integrated(g) && /amd|radeon|ati/.test(g)) return 'low';
@@ -221,24 +224,53 @@ export class Engine {
   }
 
   /** Milliseconds per finished frame: the median, waiting for the GPU rather than the display. */
-  async measure(scene: THREE.Scene, frames = 6, settle = 0) {
+  async measure(scene: THREE.Scene, frames = 15, settle = 0) {
     const b = this.renderer.backend as unknown as { device?: GPUDevice; gl?: WebGL2RenderingContext }, frame = (this.renderer as any)._nodes?.nodeFrame;
     const wait = async () => { if (b.device) await b.device.queue.onSubmittedWorkDone(); else b.gl?.readPixels(0, 0, 1, 1, b.gl.RGBA, b.gl.UNSIGNED_BYTE, new Uint8Array(4)); };
+    // Into a picture of its own, as drawing to the page can wait for the display.
+    const size = this.renderer.getDrawingBufferSize(new THREE.Vector2()), off = new THREE.RenderTarget(size.x, size.y, { depthBuffer: false }), before = this.renderer.getRenderTarget();
     // Passes render once per node frame, so each draw needs a new one.
-    const draw = () => { frame?.update(); this.draw(scene); };
+    const draw = () => { frame?.update(); this.renderer.setRenderTarget(off); try { this.draw(scene); } finally { this.renderer.setRenderTarget(before); } };
     // Drivers finish compiling on first use, above all on Windows, so the first frames say nothing about the hardware.
     const from = performance.now(); do { draw(); await wait(); } while (performance.now() - from < settle);
     const times: number[] = [];
-    for (let i = 0; i < frames; i++) { const t = performance.now(); draw(); await wait(); times.push(performance.now() - t); }
-    return times.sort((a, b) => a - b)[frames >> 1];
+    // Several frames for each wait. The word that the GPU is done can come in steps of one display refresh: timed singly,
+    // every frame of a fast machine read about 16 ms, and it was sent down to the light tiers on its first visit.
+    const batch = frames < 6 ? 1 : 5;
+    for (let i = 0; i < frames; i += batch) { const t = performance.now(); for (let k = 0; k < batch; k++) draw(); await wait(); times.push((performance.now() - t) / batch); }
+    off.dispose();
+    return times.sort((a, b) => a - b)[times.length >> 1];
+  }
+
+  /** Times the picture as it is and with one part changed at a time, to find what a slow machine is slow at. */
+  async costs(scene: THREE.Scene, step: (what: string) => void) {
+    const before = this.quality, scale = this.scale, auto = this.auto, out: Record<string, number> = {};
+    const use = (q: Quality) => { this.quality = q; this.built = undefined; this.resize(); };
+    const time = async (what: string) => { step(what); await new Promise((r) => setTimeout(r, 30)); out[what] = +(await this.measure(scene, 10, 250)).toFixed(1); };
+    const base = this.quality;
+    try {
+      use(base); await time('as is');
+      use({ ...base, bloom: false }); await time('no glow'); use(base);
+      this.auto = true; this.scale = 0.5; this.resize(); await time('quarter of the pixels'); this.scale = scale; this.auto = auto; this.resize();
+      const lights: THREE.Object3D[] = []; scene.traverse((o) => { if ((o as THREE.DirectionalLight).isDirectionalLight && o.castShadow) lights.push(o); });
+      const maps = lights.map((l) => (l as THREE.DirectionalLight).shadow);
+      // The map is kept but not redrawn: this is the cost of drawing into it.
+      for (const m of maps) m.autoUpdate = false; await time('shadow map not redrawn'); for (const m of maps) m.autoUpdate = true;
+      const parts = scene.children.filter((o) => o.visible && !(o as THREE.Light).isLight);
+      for (const [i, o] of parts.entries()) { o.visible = false; await time(`without ${i} ${o.name || o.type} ${((o as THREE.Mesh).material as THREE.Material | undefined)?.name ?? ''}`.trim()); o.visible = true; }
+      for (const o of parts) o.visible = false; await time('empty scene'); for (const o of parts) o.visible = true;
+    } finally { this.scale = scale; this.auto = auto; use(before); }
+    return out;
   }
 
   private late = 0; private ema = 16;
+  /** Recent frame time, ms, smoothed. */
+  get pace() { return this.ema; }
   /** True once when frames have stayed well behind for several seconds, so the next race should use a lighter tier. The
    *  running race is never touched: changing resolution mid-race blurred the picture and stalled while every render
    *  target was rebuilt. */
   struggling(frameMs: number, budget = 1000 / 60): boolean {
-    if (!this.auto || frameMs > 1000) return false; // longer gaps are hidden tabs, not slow frames
+    if (frameMs > 1000) return false; // longer gaps are hidden tabs, not slow frames
     this.ema += (Math.min(frameMs, 250) - this.ema) * Math.min(0.3, frameMs / 250);
     this.late = this.ema > budget * 1.38 ? this.late + frameMs : 0;
     if (this.late < 6000) return false;

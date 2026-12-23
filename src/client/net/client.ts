@@ -14,9 +14,9 @@ export function serverUrl() {
 /** Players online now, or -1 until the server answers and for everyone but the owner. The home screen shows it in any `.online-count` element. */
 export let online = -1;
 /** Who is online, for the tooltip on the count. */
-export let players: { name: string; device: string; os: string }[] = [];
-/** The app sets this so the count can list this player by name. */
-export const presence = { name: '' };
+export let players: { name: string; device: string; os: string; s?: string }[] = [];
+/** The app sets this so the count can list this player by name, and where they are. */
+export const presence = { name: '', s: 'menu' as 'menu' | 'lobby' | 'race' };
 // One id per browser, kept across reloads and shared by its tabs, so a device counts once.
 const me = (() => { const k = 'apex-horizon:device'; try { let v = localStorage.getItem(k); if (!v || !/^[a-z0-9]{8,16}$/.test(v)) { v = Math.random().toString(36).slice(2, 12).padEnd(10, '0'); localStorage.setItem(k, v); } return v; } catch { return Math.random().toString(36).slice(2, 12).padEnd(10, '0'); } })();
 const ua = navigator.userAgent;
@@ -27,7 +27,7 @@ export function drawOnline() {
   for (const el of document.querySelectorAll<HTMLElement>('.online-count')) {
     if (online < 0) { el.replaceChildren(); continue; }
     const list = document.createElement('ul');
-    for (const p of players) { const li = document.createElement('li'), b = document.createElement('b'), i = document.createElement('i'); b.textContent = p.name || 'Driver'; i.textContent = `${p.device} · ${p.os}`; li.append(b, i); list.append(li); }
+    for (const p of players) { const li = document.createElement('li'), b = document.createElement('b'), i = document.createElement('i'); b.textContent = p.name || 'Driver'; i.textContent = `${p.device} · ${p.os}`; const st = document.createElement('em'); st.className = `ps ps-${p.s ?? 'menu'}`; st.textContent = p.s === 'race' ? 'In race' : p.s === 'lobby' ? 'In lobby' : 'Menu'; li.append(b, st, i); list.append(li); }
     if (online > players.length) { const li = document.createElement('li'); li.textContent = `+${online - players.length} more`; list.append(li); }
     const n = document.createElement('span'), dot = document.createElement('i'), t = document.createElement('b'); t.textContent = `${online} playing`; n.append(dot, t);
     el.replaceChildren(n, list);
@@ -38,7 +38,7 @@ const show = drawOnline;
 export function pingNow() { void ping(); }
 async function ping() {
   if (document.hidden) return;
-  const q = new URLSearchParams({ id: me, name: presence.name, device, os });
+  const q = new URLSearchParams({ id: me, name: presence.name, device, os, s: presence.s });
   try { const r = await (await fetch(`${serverUrl()}/online?${q}`, { cache: 'no-store' })).json(); online = r.n; players = r.list ?? []; } catch { online = -1; players = []; }
   show();
 }

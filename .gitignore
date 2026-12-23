@@ -9,3 +9,9 @@ cars-inbox/*.glb
 cars-inbox/*.json
 cars-inbox/failed/*
 !cars-inbox/failed/.gitkeep
+
+# performance reports sent by players (F8 in game)
+logs/
+
+# secrets: API keys such as GIPHY_KEY
+.env

@@ -2,8 +2,9 @@ import { GlobalChat } from './net/chat';
 import { ChatDock } from './ui/chat';
 import { InviteCard } from './ui/invite';
 import { JoinToasts } from './ui/joins';
+import { PerfRecorder } from './game/perf-record'; import { gpuCheck } from './game/gpu-check';
 import { CARS, getCar, type Upgrades } from '../shared/cars';
-import { MAX_CUSTOM_MB } from './car/model';
+import { CarModel, MAX_CUSTOM_MB } from './car/model';
 import { COUNTDOWN_TICKS, DT, TICK_RATE } from '../shared/constants';
 import type { PlayerState, RoomState } from '../shared/protocol';
 import { initPhysics } from '../shared/sim';
@@ -18,11 +19,11 @@ import { LocalSession, type Session } from './game/session';
 import { loadSettings, saveSettings } from './game/settings';
 import { Stage, type Shot } from './game/stage';
 import { askName } from './ui/name-gate';
-import { joinError, Lobby, presence, type RaceRoomClient } from './net/client';
+import { joinError, Lobby, pingNow, presence, type RaceRoomClient } from './net/client';
 import { NetSession } from './net/session';
 import { Assets } from './render/assets';
 import { Engine } from './render/engine';
-import { ladder, chooseScenery, onWindows } from './render/quality';
+import { ladder, onWindows } from './render/quality';
 import { AdminPanel } from './ui/admin';
 import { clock, h } from './ui/dom';
 import { finale } from './ui/finale';
@@ -58,12 +59,13 @@ export type Screen ='menu' | 'solo' | 'online' | 'garage' | 'profile' | 'setting
 const SHOT: Record<Screen, Shot> = { menu: 'menu', solo: 'side', online: 'lobby', garage: 'garage', profile: 'side', settings: 'menu', lobby: 'lobby', welcome: 'garage', career: 'side', tracks: 'fly' };
 /** How long the finale has the screen before the results open, seconds. */
 const FINALE = 4.6;
+const STEADY = 30; // frames a second, on hardware that cannot hold 60
 interface Race { session: Session; view: RaceView; hud: Hud; done: boolean; top: number; drift: number; hits: number; hitAt: number; style: Style; coach?: Coach; event?: CareerEvent; credits: number; finale: number; lost: boolean }
 
 /** Game flow: boot, menus, races. Subsystems never talk to each other directly; they meet here. */
 export class App {
   readonly settings = loadSettings(); readonly audio = new GameAudio(this.settings); readonly input = new InputSystem(this.settings); readonly lobby = new Lobby();
-  readonly chat = new GlobalChat(() => ({ name: this.settings.name, c: this.settings.chatColor })); readonly chatDock = new ChatDock(this.chat, () => this.settings.name, (c) => { this.settings.chatColor = c; this.save(); }, (code) => Object.values(this.settings.keys).some((k) => k.includes(code)));
+  readonly chat = new GlobalChat(() => ({ name: this.settings.name, c: this.settings.chatColor, s: this.status() })); readonly chatDock = new ChatDock(this.chat, () => this.settings.name, (code) => Object.values(this.settings.keys).some((k) => k.includes(code)));
   readonly joins = new JoinToasts();
   readonly invite = new InviteCard((code) => this.acceptInvite(code), () => this.lobby.room?.roomId);
   readonly admin = new Admin(); readonly adminPanel = new AdminPanel(this.admin, () => this.settings.car, () => !!this.lobby.room);
@@ -72,23 +74,26 @@ export class App {
   engine!: Engine; event?: CareerEvent; lan: string[] = []; track = DEFAULT_TRACK; rivals = 5; difficulty = 0.75;
   /** Quick race only: drift swaps out rivals for an open style-score goal, on whatever track is picked. */
   mode: 'race' | 'drift' = 'race';
-  private assets!: Assets; private world?: World; private worldQuality = ''; private stage?: Stage; private race?: Race; private lobbyScreen?: screens.LobbyScreen; private perf!: Perf;
+  private assets!: Assets; private world?: World; private worldQuality = ''; private stage?: Stage; private race?: Race; private lobbyScreen?: screens.LobbyScreen; private perf!: Perf; private recorder!: PerfRecorder;
   private last = 0; private paused = false; private loading = h('div.loading'); screen: Screen = 'menu'; private page = h('div.page'); private toastEl = h('div.toast', { role: 'status' }); private raceNo = -1; private connected = true; private busy: Promise<void> = Promise.resolve();
 
-  constructor(private canvas: HTMLCanvasElement, private ui: HTMLElement) { presence.name = this.settings.name; }
+  constructor(private canvas: HTMLCanvasElement, private ui: HTMLElement) { presence.name = this.settings.name; setInterval(() => this.placeCheck(), 1000); }
 
   async boot() {
     this.ui.append(this.page, this.adminPanel.el, this.chatDock.el, this.invite.el, this.joins.el, this.toastEl, this.loading); this.wireInvites(); this.showLoading('Starting engine', 0);
     const q = new URLSearchParams(location.search);
     // Chrome's WebGPU on Windows runs on Dawn/D3D12, which is well behind this game's WebGL2 path on
     // the same hardware; macOS's Metal backend has no such gap, so only Windows needs the fallback.
-    const windows = onWindows(); chooseScenery();
+    const windows = onWindows();
     this.engine = new Engine(this.canvas, this.settings.quality === 'auto' ? ladder.names[Math.min(1, ladder.names.length - 1)] : this.settings.quality, q.has('webgl') || (windows && !q.has('webgpu')));
     await Promise.all([this.engine.init(), initPhysics(), document.fonts.load('800 20px "Saira Variable"').catch(() => null)]);
     const auto = this.settings.quality === 'auto', known = this.settings.tier?.gpu === this.gpuKey; if (!known) this.settings.tier = undefined;
     this.engine.auto = auto; this.engine.scale = this.settings.tier?.scale ?? 1; this.engine.setQuality(auto ? this.settings.tier?.name ?? this.engine.guess() : this.engine.quality.name);
     this.assets = new Assets(this.engine.renderer, () => this.engine.quality.anisotropy); this.assets.onProgress = (f) => { if (this.loading.classList.contains('on')) this.showLoading('Loading world', f * 0.8); }; // never opens the screen by itself
+    this.chatDock.onMention = () => this.audio.ping();
     this.perf = new Perf(this.engine); this.ui.append(this.perf.el); this.wire();
+    this.recorder = new PerfRecorder(this.engine, () => { const r = this.race; return { screen: r ? 'race' : this.screen, track: this.track, race: !!r, online: !!r?.session.online, speed: r?.view.local.car.tel.speed ?? 0, cars: r?.session.sim.cars.length ?? 0, quality: this.engine.quality.name, fpsCap: this.settings.fpsCap, physicsMs: r?.session.physicsMs ?? 0, chosen: this.settings.quality, tier: this.settings.tier, scale: this.engine.scale }; }, () => this.settings.name);
+    this.ui.append(this.recorder.el);
     await this.openWorld(this.track); if (auto && !known) await this.calibrate();
     const code = q.get('room'), resumed = await this.lobby.resume();
     if (resumed) this.enterRoom(resumed); else if (code) this.go('online', code.toUpperCase().slice(0, 5)); else this.go(this.settings.onboarded ? 'menu' : 'welcome');
@@ -99,14 +104,27 @@ export class App {
     if (/^(localhost|127\.)/.test(location.hostname)) void fetch('/health').then((r) => r.json()).then((j) => { this.lan = j.lan ?? []; }).catch(() => undefined);
     this.hideLoading(); this.last = performance.now(); this.engine.renderer.setAnimationLoop(() => this.frame()); void this.fetchCars();
     this.hardwareTip(windows);
+    if (q.has('gpucheck')) { this.tuning = true; const { quality, tier } = this.settings; void gpuCheck(this.engine, async (n) => {
+      this.settings.quality = n; this.engine.setQuality(n); await this.openWorld(this.track); this.hideLoading(); return this.world!.scene;
+    }, this.settings.name, (t) => this.toast(t, true)).finally(async () => {
+      this.settings.quality = quality; this.settings.tier = tier; this.engine.auto = quality === 'auto'; this.engine.scale = tier?.scale ?? 1; this.engine.setQuality(quality === 'auto' ? tier?.name ?? this.engine.guess() : quality);
+      await this.openWorld(this.track); this.hideLoading(); this.tuning = false;
+    }); }
   }
 
-  /** Loads the other cars quietly in the menus, so the garage switches at once. */
+  /** Loads the other cars quietly in the menus, so the garage switches at once. All of them come to 140 MB to download
+   *  and unpack, too much for a weak machine: there only the garage's next and previous car are fetched ahead. */
   private async fetchCars() {
+    if (this.frugal) return;
     for (const model of new Set(CARS.map((c) => c.model))) for (const lod of [0, 1, 2]) {
       while (this.race) await new Promise((r) => setTimeout(r, 1000));
       await this.assets.model(`/assets/car/${model === 'concept' ? '' : `${model}/`}lod${lod}.glb`).catch(() => undefined);
     }
+  }
+  private get frugal() { return this.engine.quality.lite || ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8) <= 4; }
+  private fetchBeside(car: string) {
+    if (!this.frugal) return; const i = CARS.findIndex((c) => c.id === car);
+    for (const k of [1, -1]) for (const f of CarModel.files(CARS[(i + k + CARS.length) % CARS.length].model, true)) void this.assets.model(f).catch(() => undefined);
   }
   /** One-time advice when the browser renders on weak or no graphics hardware, the commonest cause of lag on Windows laptops. */
   private hardwareTip(windows: boolean) {
@@ -118,18 +136,33 @@ export class App {
     setTimeout(() => this.toast(msg, true), 1500);
   }
   /** The number changes when tiers or their measurement change, so that every machine is measured afresh. */
-  private get gpuKey() { return `2 ${this.engine.backend} ${this.engine.gpu}`; }
+  private get gpuKey() { return `4 ${this.engine.backend} ${this.engine.gpu}`; }
+  /** Measures again from the menus, behind the loading screen: when Auto is switched on, and once a visit when the menu
+   *  itself stays slow, so a machine that got too heavy a tier is not left on it. Never during a race or in a room.
+   *  `seen` is the frame time the player was actually getting, ms. */
+  private tuning = false; private retuned = false;
+  private async remeasure(seen = 0) {
+    if (this.race || this.lobby.room || this.tuning) return;
+    this.tuning = true; this.showLoading('Tuning graphics to this computer', 0.4);
+    try { await new Promise((r) => setTimeout(r, 40)); await this.openWorld(this.track); await this.calibrate(seen); }
+    catch (e) { console.error(e); } finally { this.tuning = false; this.hideLoading(); }
+  }
   /** First visit on this hardware: time real frames and settle on a tier before the first race, not during it. */
-  private async calibrate() {
+  private async calibrate(seen = 0) {
+    // A race costs more than this one parked car: rivals, smoke, sparks and the dashboard.
     const order = ladder.names, top = order.indexOf(this.engine.guess()) + 1, time = () => this.engine.measure(this.world!.scene, 15, 400);
     const use = async (i: number) => { this.settings.tier = { gpu: this.gpuKey, name: order[i] }; this.engine.setQuality(order[i]); await this.openWorld(this.track); return time(); };
     let at = order.indexOf(this.engine.quality.name), ms = await time();
+    // Frames this slow on screen are believed over a quick measurement. Milder cases can be a browser saving power.
+    if (seen > 45) ms = Math.max(ms, seen);
     // A card this quick deserves the next tier, if it keeps the pace there.
     if (ms < 5 && at < top && at < order.length - 2) { const more = await use(at + 1); if (more < 10) { at++; ms = more; } else ms = await use(at); }
     for (let tries = 0; ms > 14.5 && at > 0 && tries < 3; tries++) ms = await use((at = Math.max(0, at - (ms > 30 ? 2 : 1))));
     // Still slow on the lightest tier: fewer pixels, decided now so that no race changes resolution.
     const scale = at === 0 && ms > 14.5 ? Math.max(0.7, Math.sqrt(13 / ms)) : 1;
-    this.settings.tier = { gpu: this.gpuKey, name: order[at], scale }; this.engine.scale = scale; this.engine.resize(); this.save();
+    this.engine.scale = scale; this.engine.resize(); if (scale < 1) ms = await time();
+    // Too slow for a smooth 60 even so: an even 30 feels far better than a rate that jumps between 25 and 50.
+    this.settings.tier = { gpu: this.gpuKey, name: order[at], scale, cap: at === 0 && ms > 20 ? STEADY : undefined }; this.save();
   }
 
   /** The player's own values on the car being driven and its camera. */
@@ -198,9 +231,9 @@ export class App {
     }
   }
   async setTrack(id: string) { if (id === this.track && this.world?.track.def.id === id) return; await this.openWorld(id); this.hideLoading(); }
-  applyQuality() { const q = this.settings.quality; this.engine.auto = q === 'auto'; this.engine.scale = 1; if (q === 'auto') this.settings.tier = undefined; this.engine.setQuality(q === 'auto' ? this.engine.guess() : q); }
+  applyQuality() { const q = this.settings.quality; this.engine.auto = q === 'auto'; this.engine.scale = 1; if (q === 'auto') this.settings.tier = undefined; this.engine.setQuality(q === 'auto' ? this.engine.guess() : q); if (q === 'auto') void this.remeasure(); }
   save() { saveSettings(this.settings); this.chat.sync(); presence.name = this.settings.name; }
-  saveCar() { this.save(); this.adminPanel.follow(); void this.stage?.show(this.settings.car, this.settings.paint); this.lobby.room?.send('car', { car: this.settings.car, paint: this.settings.paint, tune: this.admin.overrides(this.settings.car) }); }
+  saveCar() { this.save(); this.fetchBeside(this.settings.car); this.adminPanel.follow(); void this.stage?.show(this.settings.car, this.settings.paint); this.lobby.room?.send('car', { car: this.settings.car, paint: this.settings.paint, tune: this.admin.overrides(this.settings.car) }); }
   /** Local-only: everyone else, and the server, still see the stock car for this slot. */
   async setCustomCar(file: File | null) {
     this.customCarError = '';
@@ -312,6 +345,11 @@ export class App {
     this.chat.onWho = () => { this.lobbyScreen?.refresh(); this.joins.update(this.chat.who, this.settings.name, this.home()); };
   }
   /** The home screen, not in a race or a room: the only place join toasts show. */
+  /** Where this player is, for the online list and the chat: racing, in a friends lobby, or on the menus. */
+  status(): 'menu' | 'lobby' | 'race' { return this.race ? 'race' : this.lobby.room ? 'lobby' : 'menu'; }
+  /** Tells the server at once when the player's place changed; checked every second, sent only on a change. */
+  private place = 'menu';
+  private placeCheck() { const s = this.status(); if (s === this.place) return; this.place = presence.s = s; this.chat.sync(); pingNow(); }
   private home() { return this.screen === 'menu' && !this.race && !this.lobby.room && !document.hidden; }
   /** Joins the room an invitation was for, leaving whatever race or room this player is in first. */
   async acceptInvite(code: string) {
@@ -374,12 +412,15 @@ export class App {
   // --- Frame ---------------------------------------------------------------
   /** Display refresh interval, as the median of recent animation-frame gaps; frames skipped by the cap still count. */
   private vsync = 1000 / 60; private gaps: number[] = []; private rawLast = 0; private waited = 0;
+  private advised = false;
+  /** The player's own limit, or the steady rate chosen for slow hardware before the race. */
+  private get cap() { return this.settings.fpsCap || (this.settings.quality === 'auto' && this.settings.tier?.cap) || 0; }
   /** True when this animation frame should be skipped to honour the frame-rate cap. Skips whole display
    *  refreshes, so a 60 cap on a 144 Hz screen renders every second refresh (72) instead of an uneven 2-3-2-3. */
   private capped(): boolean {
     const t = performance.now(), gap = t - this.rawLast; this.rawLast = t;
     if (gap > 2 && gap < 60) { this.gaps.push(gap); if (this.gaps.length > 48) this.gaps.shift(); if (this.gaps.length % 12 === 0) { const g = [...this.gaps].sort((a, b) => a - b); this.vsync = g[g.length >> 1]; } }
-    const cap = this.settings.fpsCap; if (!cap) return false;
+    const cap = this.cap; if (!cap) return false;
     const every = Math.max(1, Math.floor(1000 / this.vsync / cap + 0.25));
     if (++this.waited < every) return true;
     this.waited = 0; return false;
@@ -417,14 +458,19 @@ export class App {
     } else this.stage?.update(dt);
     // Colour drains from the picture while a lost race sinks in. Done here, as a filter on the page would cost a full-screen pass.
     const grey = this.engine.fx.grey; grey.value += ((r?.lost && now < r.finale ? 0.85 : 0) - grey.value) * Math.min(1, dt * 6);
-    if (this.world) this.engine.render(this.world.scene);
+    if (this.world && !this.tuning) this.engine.render(this.world.scene);
     const cpu = performance.now() - now;
-    this.perf.frame(ms, cpu, r?.session, this.lobby.rtt);
-    const cap = this.settings.fpsCap, target = cap ? Math.max(1000 / 60, 1000 / cap) : 1000 / 60;
-    if (r && !this.paused && this.settings.quality === 'auto' && this.engine.struggling(ms, target)) {
+    this.perf.frame(ms, cpu, r?.session, this.lobby.rtt); this.recorder.frame(ms, cpu);
+    const cap = this.cap, target = cap ? Math.max(1000 / 60, 1000 / cap) : 1000 / 60;
+    if (this.settings.quality !== 'auto') {
+      if (!this.tuning && !this.advised && this.engine.struggling(ms, target)) { this.advised = true; this.toast('These graphics are too heavy for this computer. Settings, Quality, Auto finds what it can run smoothly.', true); }
+    } else if (!r) {
+      const seen = this.engine.pace;
+      if (!this.tuning && !this.retuned && !this.lobby.room && !this.loading.classList.contains('on') && this.engine.struggling(ms, target)) { this.retuned = true; if (!this.settings.tier?.cap) void this.remeasure(seen); }
+    } else if (!this.paused && this.engine.struggling(ms, target)) {
       // Switching now would recompile every shader mid-corner, so the lighter tier waits for the next race.
       const order = ladder.names, n = order.indexOf(this.engine.quality.name);
-      if (n > 0 || this.engine.scale > 0.71) { this.settings.tier = n > 0 ? { gpu: this.gpuKey, name: order[n - 1] } : { gpu: this.gpuKey, name: order[0], scale: Math.max(0.7, this.engine.scale * 0.85) }; this.save(); this.toast('Graphics will be lighter from the next race'); }
+      if (n > 0 || this.engine.scale > 0.71 || !this.settings.tier?.cap) { this.settings.tier = n > 0 ? { gpu: this.gpuKey, name: order[n - 1] } : this.engine.scale > 0.71 ? { gpu: this.gpuKey, name: order[0], scale: Math.max(0.7, this.engine.scale * 0.85), cap: this.settings.tier?.cap } : { gpu: this.gpuKey, name: order[0], scale: this.engine.scale, cap: STEADY }; this.save(); this.toast('Graphics will be lighter from the next race'); }
     }
   }
 }

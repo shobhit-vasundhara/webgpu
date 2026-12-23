@@ -43,7 +43,7 @@ export class LocalSession implements Session {
     // An F1 car races F1 cars on a grand prix circuit.
     for (let i = 0; i < rivals; i++) {
       const car = add({ id: i + 1, name: NAMES[i], car: this.sim.track.def.theme === 'circuit' && getCar(me.car).id === 'mcl35' ? 'mcl35' : CARS[i % CARS.length].id, paint: paints[i % paints.length].id, human: false }, i);
-      this.ai.push(new AiDriver(car, line, difficulty - i * 0.09, ((i % 3) - 1) * 0.9));
+      this.ai.push(new AiDriver(car, line, difficulty - i * 0.05, ((i % 3) - 1) * 0.9));
     }
   }
   driveSelf = false;

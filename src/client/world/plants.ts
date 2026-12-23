@@ -65,10 +65,11 @@ export async function plantMesh(assets: Assets, name: string, spots: PlantSpot[]
   // Bias upward: canopies scatter light, so raw leaf normals look too harsh.
   const nw = normalize(R.mul(nt.x).add(vec3(0, 1, 0).mul(nt.y.add(0.45))).add(F.mul(nt.z)));
   m.normalNode = cameraViewMatrix.mul(vec4(nw, 0)).xyz.normalize();
-  m.aoNode = uv().y.mul(0.6).add(0.4);
+  // The light tiers have no leaf normals to catch the sun with, and left as dark as this trees became black cut-outs.
+  m.aoNode = detail.lite ? uv().y.mul(0.4).add(0.7) : uv().y.mul(0.6).add(0.4);
   // Light through the leaves: plants between the camera and the sun glow, strongest at the top, instead of going flat and dark.
   const flat = new THREE.Vector2(sun.x, sun.z).normalize(), behind = smoothstep(-0.2, 1, vDir.x.mul(-flat.x).add(vDir.y.mul(-flat.y)));
-  m.emissiveNode = c.rgb.mul(vec3(1.0, 1.05, 0.55)).mul(behind.mul(0.3).add(0.07)).mul(uv().y.mul(0.7).add(0.3));
+  m.emissiveNode = c.rgb.mul(vec3(1.0, 1.05, 0.55)).mul(behind.mul(0.3).add(detail.lite ? 0.2 : 0.07)).mul(uv().y.mul(0.7).add(0.3));
   const group = new THREE.Group(); if (bush) group.userData.reach = BUSH_REACH;
   for (const list of cells.values()) { const mesh = new THREE.Mesh(patch(list), m); mesh.castShadow = true; mesh.receiveShadow = false; mesh.matrixAutoUpdate = false; group.add(mesh); }
   await extras.on?.plants({ name, spots, assets, group, material: m, height: meta.height, tint, lush, sun });

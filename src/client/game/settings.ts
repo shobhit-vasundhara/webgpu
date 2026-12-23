@@ -29,7 +29,7 @@ export interface Settings {
   races: number; wins: number; onboarded: boolean; /** Asked for a driver name once (answered or skipped). */ named?: boolean; /** Seconds with the game open and on screen. */ playTime?: number; stars: Record<string, number>;
   credits: number; upgrades: Upgrades;
   /** Tier that Auto settled on for this graphics hardware. */
-  tier?: { gpu: string; name: QualityName; scale?: number };
+  tier?: { gpu: string; name: QualityName; scale?: number; /** Steady frame rate for hardware that cannot keep a fast one. */ cap?: number };
   version: number;
 }
 const KEY = 'apex-horizon:settings';

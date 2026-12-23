@@ -1,0 +1,1 @@
+{"name": "Neon Wraith", "tagline": "Night-city runner. Glows before it goes", "mass": 1350, "torque": 950, "topSpeed": 280, "downforce": 3, "driveFront": 0.2, "stats": {"speed": 0.93, "acceleration": 0.94, "handling": 0.9, "drift": 0.85, "nitro": 1}, "credit": "“Cyberpunk car” by 3d_Bob, CC BY 4.0, via Sketchfab and Objaverse. Modified.", "id": "neonwraith", "flip": true}

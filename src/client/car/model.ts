@@ -127,6 +127,7 @@ function release(o: THREE.Object3D, textures = false) {
   });
 }
 const FORE = new THREE.Vector3(0, 0, 1), SIDE = new THREE.Vector3(1, 0, 0), LEAN = new THREE.Quaternion(), LIFT = new THREE.Quaternion();
+const SHOWCASE = 1.8; // times the scene's reflections, on the parked car only
 const WHEELS = ['WheelFrontL', 'WheelFrontR', 'WheelRearL', 'WheelRearR'];
 
 /** The visible car: three levels of detail, live wheels, lights and exhaust. Origin is on the ground between the wheels. */
@@ -147,7 +148,7 @@ export class CarModel {
   private flames = new THREE.Group();
   /** Where the exhausts end, in the chassis frame. */
   exhausts: THREE.Vector3[] = [];
-  private shadow: THREE.Mesh;
+  private shadow: THREE.Mesh; private ground = uniform(0.5);
   /** Wings and the like, built for this one car. */
   private aero: THREE.Group;
   /** An imported model, read afresh for every car made from it. */
@@ -157,11 +158,18 @@ export class CarModel {
   /** `showroom`: the detailed body on every tier, for the menu, the garage and the player's own car in a race, so it looks
    *  the same everywhere. One such car costs little. */
   static async create(assets: Assets, carId: string, paint: string, showroom = false) {
-    const { model } = getCar(carId), dir = model === 'concept' ? '' : `${model}/`;
-    const lods = await Promise.all((showroom ? [0, 2] : detail.lite ? [1, 2] : [0, 1, 2]).map((i) => assets.model(`/assets/car/${dir}lod${i}.glb`)));
+    const { model } = getCar(carId);
+    const lods = await Promise.all(CarModel.files(model, showroom).map((f) => assets.model(f)));
     const scenes = lods.map((l) => l.scene);
     // The simplest body still casts the shadow: the detailed one in every shadow pass cost a third of the frame rate.
     return showroom ? new CarModel([scenes[0]], getCar(carId), paint, scenes[1]) : new CarModel(scenes, getCar(carId), paint);
+  }
+
+  /** What a car is made from on the active tier. Weak machines show the player's car from `light.glb`: the same parts,
+   *  materials and artwork with a third of the triangles (tools/build-light-cars.mjs). */
+  static files(model: string, showroom: boolean) {
+    const dir = `/assets/car/${model === 'concept' ? '' : `${model}/`}`;
+    return (showroom ? [detail.lite ? 'light' : 'lod0', 'lod2'] : detail.lite ? ['lod1', 'lod2', 'mini'] : ['lod0', 'lod1', 'lod2']).map((f) => `${dir}${f}.glb`);
   }
 
   /** A player's own .glb, kept to a single level of detail. Wheel spin/steer only works if meshes follow the game's WheelFrontL/R, WheelRearL/R naming; paint swatches only tint a material named "Paint 1". Neither is required to drive. */
@@ -184,8 +192,8 @@ export class CarModel {
     // The nearest level keeps every material; the rest are one mesh per moving part (far.ts), and the farthest is a
     // single mesh with its wheels standing still. The lightest tier uses the one-mesh form up close too.
     const last = sources.length - 1, flat = sources.length > 1 && sources.every((s, i) => (i === 0 && !detail.lite) || plain(s));
-    const plan: { src: THREE.Group; dist: number; form: 'full' | 'parts' | 'whole' }[] = !flat ? sources.map((src, i) => ({ src, dist: (detail.lite ? [0, 14] : [0, 16, 60])[i] ?? 60, form: 'full' }))
-      : detail.lite ? [{ src: sources[0], dist: 0, form: 'parts' }, { src: sources[last], dist: 14, form: 'parts' }, { src: sources[last], dist: 45, form: 'whole' }]
+    const plan: { src: THREE.Group; dist: number; form: 'full' | 'parts' | 'whole' }[] = !flat ? sources.map((src, i) => ({ src, dist: (detail.lite ? [0, 14, 30] : [0, 16, 60])[i] ?? 60, form: 'full' }))
+      : detail.lite ? [{ src: sources[0], dist: 0, form: 'parts' }, { src: sources[Math.min(1, last)], dist: 14, form: 'parts' }, { src: sources[last], dist: 30, form: 'whole' }]
         : [{ src: sources[0], dist: 0, form: 'full' }, { src: sources[1], dist: detail.carRange, form: 'parts' }, { src: sources[last], dist: 60, form: 'whole' }];
     const far = flat ? farMaterial(this.paintAt(positionGeometry), this.brake, this.head, this.sky, (c) => this.lampGlow(c.mul(1.2), 0.3)) : undefined;
     if (far) this.materials.set('far', far);
@@ -224,6 +232,19 @@ export class CarModel {
   hero() {
     this.root.traverse((o) => { const l = o as THREE.LOD; if (l.isLOD) l.levels.forEach((v, i) => { if (i) v.distance = Math.max(v.distance, i * 60); }); });
     return this;
+  }
+
+  /** On weak graphics the scenery is lit by a formula, which cannot be mirrored. A car covers few pixels and lives by its
+   *  reflections, so it keeps the real sky. */
+  mirror(scene: THREE.Scene, times = 1) {
+    if (!scene.environment) return;
+    this.materials.forEach((x) => { const m = x as THREE.MeshStandardNodeMaterial; if (!m.isMeshStandardNodeMaterial) return; m.envMap = scene.environment; m.envMapIntensity = scene.environmentIntensity * times; m.needsUpdate = true; });
+  }
+
+  /** The parked car by day: brighter reflections, as the low sun leaves the side facing the viewer in its own shade, and
+   *  a firmer shadow beneath. Lamps did the same for the paint but lit the road too, and the car seemed to float on it. */
+  showcase(scene: THREE.Scene) {
+    this.ground.value = 0.75; this.mirror(scene, SHOWCASE);
   }
 
   setPaint(id: string) {
@@ -328,54 +349,65 @@ export class CarModel {
     return m;
   }
 
-  /** Nitro out of the exhausts. `flame` is how hard it burns and `warm` how unclean: rich orange when it lights and when it
-   *  dies, clear blue with standing shock rings in between. Everything is shaped in the shaders, from two thin shells per
-   *  pipe, a glow on the bumper and one pool of light on the road; no real lights, which would cost every surface. */
+  /** Nitro out of the exhausts. `flame` is how hard it burns, `warm` how unclean (rich orange as it lights and as it dies,
+   *  clear blue in between). Per pipe: a narrow white-hot jet with a row of sharp shock
+   *  diamonds, a thin blue-violet flame round it that tapers to a point and a glow on the pipe; one faint pool of light
+   *  on the road. All shaped in shaders, no real lights. */
   private buildFlames(rear: number) {
-    const { flame, warm } = this, beat = sin(time.mul(71)).mul(0.07).add(sin(time.mul(43)).mul(0.06)).add(0.9);
+    const { flame, warm } = this, beat = sin(time.mul(71)).mul(0.06).add(sin(time.mul(43)).mul(0.05)).add(0.92);
     const hue = smoothstep(0.35, 0.6, warm); // quickly from orange to blue: half of each is pink
-    const shell = (length: number, radius: (l: number) => number, core: boolean) => {
-      const geo = new THREE.LatheGeometry(Array.from({ length: 19 }, (_, i) => new THREE.Vector2(Math.max(0.001, radius(i / 18)), (i / 18) * length)), 14).rotateX(-Math.PI / 2);
-      const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false });
-      const l = uv().y, licks = grain(vec3(positionLocal.x.mul(core ? 18 : 11), positionLocal.y.mul(core ? 18 : 11), l.mul(3.2).sub(time.mul(core ? 21 : 13)))).mul(0.5).add(0.5);
-      // Steady at the pipe and whipping about toward the tip; fatter and longer while it burns rich.
-      const whip = l.mul(l).mul(0.05), wide = warm.mul(0.9).mul(l.mul(2.2).min(1)).add(1);
-      m.positionNode = vec3(positionLocal.x.mul(wide).add(sin(time.mul(37).sub(l.mul(6))).mul(whip)), positionLocal.y.mul(wide).add(sin(time.mul(29).sub(l.mul(5))).mul(whip)), positionLocal.z.mul(flame.mul(0.75).add(0.25)).mul(warm.mul(0.45).add(1)).mul(beat));
-      // Thin where the shell is seen edge on, so that it reads as glowing gas and not as a cone.
-      const body = smoothstep(0.02, 0.42, normalView.dot(positionViewDirection).abs());
-      if (core) {
-        const rings = pow(sin(l.mul(27).add(1.2)).mul(0.5).add(0.5), 5).mul(smoothstep(0.8, 0.15, l));
-        const clean = mix(tslColor(0xcfe6ff).mul(3.2), tslColor(0x2f5bff).mul(2.2), smoothstep(0, 0.55, l)).add(tslColor(0xeaf4ff).mul(rings.mul(6)));
-        m.colorNode = mix(clean, mix(tslColor(0xfff0c8).mul(3.4), tslColor(0xff8a2a).mul(2.4), smoothstep(0.1, 0.7, l)), hue).mul(beat);
-        m.opacityNode = smoothstep(1, 0.35, l.add(licks.mul(0.3))).mul(body).mul(flame);
-      } else {
-        const clean = mix(tslColor(0x3f6bff).mul(1.1), tslColor(0x8a4dff).mul(0.9), smoothstep(0.2, 0.9, l));
-        m.colorNode = mix(clean, mix(tslColor(0xffa63a).mul(1.9), tslColor(0xff3d10).mul(1.3), smoothstep(0.15, 0.85, l)), hue);
-        m.opacityNode = smoothstep(0.95, 0.2, l.add(licks.mul(0.55)).sub(0.15)).mul(smoothstep(0, 0.08, l)).mul(licks.mul(0.7).add(0.35)).mul(body).mul(0.7).mul(flame);
-      }
-      return { geo, m };
-    };
-    const core = shell(1.15, (l) => (0.04 + 0.024 * Math.sin(Math.min(1, l * 2.2) * Math.PI / 2)) * Math.pow(1 - l, 0.6) * (1 + 0.16 * Math.cos(l * 27 + 1.2) * (1 - l)), true);
-    const plume = shell(1.9, (l) => (0.055 + 0.085 * Math.sin(Math.min(1, l * 2.6) * Math.PI / 2)) * Math.pow(1 - l, 0.55), false);
-    const light = (w: number, d: number, power: number, lie: boolean) => {
-      const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false });
-      const r = uv().sub(0.5).length().mul(2), fall = smoothstep(1, 0, r);
-      m.colorNode = mix(tslColor(0x4f8cff), tslColor(0xff9a3c).mul(1.2), hue).mul(beat).mul(power); m.opacityNode = fall.mul(fall).mul(flame);
+    const material = () => new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false });
+    const lathe = (length: number, radius: (l: number) => number) => new THREE.LatheGeometry(Array.from({ length: 33 }, (_, i) => new THREE.Vector2(Math.max(0.001, radius(i / 32)), (i / 32) * length)), 16).rotateX(-Math.PI / 2);
+    // Thin where a shell is seen edge on, so that it reads as glowing gas and not as a cone.
+    const body = smoothstep(0.02, 0.45, normalView.dot(positionViewDirection).abs());
+    // Real flame never holds still: its length jumps about twenty times a second, unevenly along it, and the gas is see-through at its edges, bright only where you look through the most of it.
+    const flick = grain(vec3(time.mul(21), positionLocal.z.mul(0.8), 2.3)).mul(0.5).add(0.5) as any; // eslint-disable-line @typescript-eslint/no-explicit-any
+    const stretch = (k: number): any => positionLocal.z.mul(flame.mul(0.7).add(0.3)).mul(warm.mul(k).add(1)).mul(flick.mul(0.6).add(0.62));
+    const thick = pow(body, 1.7);
+    // The jet: white at the pipe, then cyan and blue, with two faint shock diamonds; short, the flame does the rest.
+    const DIAMONDS = 3, jet = (l: number) => 0.042 * Math.pow(1 - l, 0.55) * (1 - 0.22 * Math.pow(Math.max(0, Math.cos(Math.pow(l, 0.85) * Math.PI * DIAMONDS)), 6) * (1 - l));
+    const core = { geo: lathe(0.6, jet), m: material() };
+    {
+      const l = uv().y, m = core.m, licks = grain(vec3(positionLocal.x.mul(30), positionLocal.y.mul(30), l.mul(5).sub(time.mul(31)))).mul(0.5).add(0.5);
+      m.positionNode = vec3(positionLocal.x.mul(warm.mul(0.6).add(1)), positionLocal.y.mul(warm.mul(0.6).add(1)), stretch(0.35));
+      const shock = pow(sin(pow(l, 0.85).mul(Math.PI * DIAMONDS).add(Math.PI / 2)).abs(), 16).mul(smoothstep(0.7, 0.1, l));
+      const clean = mix(mix(tslColor(0xffffff).mul(3.2), tslColor(0x8fe6ff).mul(2.2), smoothstep(0, 0.3, l)), tslColor(0x3355ff).mul(1.6), smoothstep(0.3, 1, l)).add(tslColor(0xeaf7ff).mul(shock.mul(2.5)));
+      m.colorNode = mix(clean, mix(tslColor(0xfff3d0).mul(3.2), tslColor(0xff7a1f).mul(2.2), smoothstep(0.1, 0.7, l)), hue).mul(flick.mul(0.35).add(0.8));
+      m.opacityNode = smoothstep(1, 0.3, l.add(licks.mul(0.35))).mul(thick).mul(flame);
+    }
+    // The flame round it: a ragged blue tongue, violet further out with a warm tip, torn by turbulence.
+    const sheath = { geo: lathe(1.25, (l) => (0.05 + 0.055 * Math.sin(Math.min(1, l * 2.6) * Math.PI / 2)) * Math.pow(1 - l, 0.8)), m: material() };
+    {
+      const l = uv().y, m = sheath.m, licks = grain(vec3(positionLocal.x.mul(16), positionLocal.y.mul(16), l.mul(4.5).sub(time.mul(23)))).mul(0.5).add(0.5);
+      const whip = l.mul(l).mul(0.06), wide: any = warm.mul(1.1).mul(l.mul(2.2).min(1)).add(1).mul(licks.mul(0.5).add(0.75));
+      m.positionNode = (vec3 as any)(positionLocal.x.mul(wide).add(sin(time.mul(41).sub(l.mul(8))).mul(whip)), positionLocal.y.mul(wide).add(sin(time.mul(33).sub(l.mul(7))).mul(whip)), stretch(0.6));
+      const clean = mix(mix(tslColor(0x4a7dff).mul(1.4), tslColor(0x8a46ff).mul(0.9), smoothstep(0.1, 0.6, l)), tslColor(0xff7a5a).mul(0.8), smoothstep(0.55, 1, l));
+      m.colorNode = mix(clean, mix(tslColor(0xffae42).mul(2), tslColor(0xff3a0e).mul(1.3), smoothstep(0.1, 0.8, l)), hue);
+      m.opacityNode = smoothstep(0.85, 0.2, l.add(licks.mul(0.5)).sub(0.1)).mul(smoothstep(0, 0.05, l)).mul(licks.mul(0.9).add(0.15)).mul(thick).mul(0.6).mul(flame);
+    }
+    const glow = (w: number, d: number, power: number, lie: boolean) => {
+      const m = material(), r = uv().sub(0.5).length().mul(2), fall = smoothstep(1, 0, r);
+      m.colorNode = mix(tslColor(0x6fd8ff), tslColor(0xff9a3c).mul(1.2), hue).mul(beat).mul(power); m.opacityNode = fall.mul(fall).mul(fall).mul(flame);
       if (lie) { m.polygonOffset = true; m.polygonOffsetFactor = -3; m.polygonOffsetUnits = -3; }
       return { geo: lie ? new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2) : new THREE.PlaneGeometry(w, d), m };
     };
-    const halo = light(0.75, 0.75, 1.1, false), pool = light(2.8, 3.6, 0.17, true);
+    const halo = glow(0.42, 0.42, 1.6, false), pool = glow(2, 3, 0.14, true);
     const put = (p: { geo: THREE.BufferGeometry; m: THREE.Material }, x: number, y: number, z: number, order: number, roll = 0) => { const mesh = new THREE.Mesh(p.geo, p.m); mesh.position.set(x, y, z); mesh.rotation.z = roll; mesh.renderOrder = order; this.flames.add(mesh); };
-    this.exhausts.forEach((e, i) => { put(plume, e.x, e.y, e.z, 5, i * 2.1); put(core, e.x, e.y, e.z, 5, i * 2.1); put(halo, e.x, e.y, e.z - 0.06, 5); }); // rolled, so that two pipes never flicker alike
-    put(pool, 0, 0.035, rear - 0.75, 2);
+    this.exhausts.forEach((e, i) => { put(sheath, e.x, e.y, e.z, 5, i * 2.1); put(core, e.x, e.y, e.z, 5, i * 2.1); put(halo, e.x, e.y, e.z - 0.04, 5); }); // rolled, so that two pipes never flicker alike
+    put(pool, 0, 0.035, rear - 0.6, 2);
   }
 
   /** Soft contact shadow: cheap ambient occlusion under the floor. */
   private groundShadow() {
     const m = new THREE.MeshBasicNodeMaterial({ color: 0, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
     const d = uv().sub(0.5).abs().mul(2);
-    m.opacityNode = smoothstep(1, 0.5, d.x).mul(smoothstep(1, 0.62, d.y)).mul(0.78);
-    const s = new THREE.Mesh(new THREE.PlaneGeometry(2.9, 5.2).rotateX(-Math.PI / 2), m);
+    // A soft, rounded pool just under the floor: the sun casts the real shadow. Stronger and wider, it stacked on the cast
+    // shadow and read as a black slab around the car.
+    const r = d.x.mul(d.x).add(d.y.mul(d.y)).sqrt();
+    // Lite casts no shadow at all, so there this pool is what holds the car to the road: wider, and dark to the sills.
+    const only = detail.name === 'lite';
+    m.opacityNode = (only ? smoothstep(1, 0.5, d.x).mul(smoothstep(1, 0.62, d.y)).mul(1.1).min(0.95) : smoothstep(1, 0.35, r).mul(smoothstep(1, 0.55, d.x))).mul(this.ground);
+    const s = new THREE.Mesh((only ? new THREE.PlaneGeometry(3, 5.5) : new THREE.PlaneGeometry(2.6, 4.9)).rotateX(-Math.PI / 2), m);
     s.position.set(0, 0.025, 0.2); s.renderOrder = 1; return s;
   }
 
@@ -386,6 +418,12 @@ export class CarModel {
     this.frame.quaternion.copy(q).multiply(LIFT.setFromAxisAngle(SIDE, -lift));
     this.frame.position.copy(axle).negate().applyQuaternion(LIFT).add(axle); this.frame.position.y -= edge;
     this.frame.position.applyQuaternion(q); this.frame.position.y += edge; this.frame.updateMatrix();
+  }
+  /** Cars only, for show: leans the body (not the wheels) on its springs, radians: roll positive to its left, pitch
+   *  positive nose up. Pivots low between the axles, so the body rolls over its wheels rather than about its roof. */
+  tilt(roll: number, pitch: number) {
+    this.chassis.rotation.set(-pitch, 0, roll);
+    this.chassis.position.set(-Math.sin(roll) * TILT_PIVOT, (1 - Math.cos(roll)) * TILT_PIVOT, Math.sin(pitch) * TILT_PIVOT);
   }
   /** A point of the machine, in place, to where its pose has put it. */
   posed(p: THREE.Vector3) { return this.frame === this.root ? p : p.applyMatrix4(this.frame.matrix); }
@@ -412,6 +450,9 @@ export class CarModel {
     this.root.removeFromParent();
   }
 }
+
+/** Height of the body's lean pivot above the car frame's origin, metres (the roll centre of a road car). */
+const TILT_PIVOT = 0.35;
 
 /** One merged low-detail mesh casts the shadow for every level of detail: a single draw per cascade. */
 const proxies = new Map<string, THREE.BufferGeometry>();

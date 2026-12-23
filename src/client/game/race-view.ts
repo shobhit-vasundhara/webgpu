@@ -27,6 +27,7 @@ export class RaceView {
     session.sim.cars.forEach((c) => {
       const i = session.racers.findIndex((r) => r.id === c.id);
       if (world.reflects) reflected(models[i].root);
+      if (world.scene.environmentNode) models[i].mirror(world.scene);
       if (c.id === session.localId) models[i].hero();
       world.scene.add(models[i].root); v.views.push(new CarView(c, models[i]));
     });

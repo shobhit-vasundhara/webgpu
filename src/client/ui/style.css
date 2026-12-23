@@ -9,6 +9,8 @@ h1{font-size:clamp(38px,5vw,64px);line-height:.95;font-weight:800;font-stretch:8
 header p{margin:8px 0 0;color:var(--dim);font-size:17px}
 .logo b{display:block;font-weight:850;font-stretch:75%;font-size:clamp(56px,8.5vw,124px);line-height:.8;letter-spacing:-.03em}.logo b+b{color:var(--hot)}
 .menu,.panel{position:absolute;inset:0 auto 0 0;display:flex;flex-direction:column;pointer-events:auto;animation:in .4s cubic-bezier(.2,.8,.2,1)}
+/* Lite and Low graphics: nothing blurs the 3D picture behind it (render/quality.ts). */
+.light *{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
 @keyframes fade{from{opacity:0}}
 @keyframes in{from{opacity:0;transform:translateX(-14px) scale(.985)}}
 .menu{padding:clamp(24px,6vh,64px) clamp(24px,5vw,80px);width:min(900px,100%);justify-content:space-between;background:linear-gradient(90deg,rgb(10 12 15/.66),rgb(10 12 15/.42) 40%,rgb(10 12 15/.12) 78%,transparent);pointer-events:none}
@@ -397,11 +399,7 @@ circle.pad{fill:var(--hot)!important}circle.ramp{fill:#ffc23d!important}circle.n
 .chat header{display:flex;align-items:center;gap:6px;padding:10px 10px 8px 14px;border-bottom:1px solid rgb(246 241 234/.07)}
 .chat header b{flex:1;font-size:12px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--dim)}
 .chat header button{height:26px;padding:0 9px;border-radius:5px;font-size:12px;color:rgb(246 241 234/.65)}.chat header button:hover{color:var(--paper);background:rgb(246 241 234/.07)}
-.chat header .me{width:26px;padding:0;display:grid;place-items:center}.chat header .me::before{content:"";width:12px;height:12px;border-radius:50%;background:var(--c);box-shadow:0 0 0 2px rgb(246 241 234/.15)}
 .chat header .wipe.armed{background:#e5484d;color:#fff}
-.chat .colors{display:grid;grid-template-columns:repeat(12,1fr);gap:6px;padding:10px 14px;border-bottom:1px solid rgb(246 241 234/.07)}
-.chat .colors button{aspect-ratio:1;border-radius:50%;background:var(--c);transition:transform .12s}.chat .colors button:hover{transform:scale(1.15)}
-.chat .colors button.on{box-shadow:0 0 0 2px var(--ink),0 0 0 4px var(--c)}
 .chat .lines{flex:1;min-height:0;margin:0;padding:8px 14px;list-style:none;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:rgb(246 241 234/.15) transparent}
 .chat .lines li{padding:3px 6px;margin:0 -6px;border-radius:5px;word-break:break-word;color:rgb(246 241 234/.92)}
 .chat .lines li b{font-weight:700}
@@ -482,3 +480,70 @@ circle.pad{fill:var(--hot)!important}circle.ramp{fill:#ffc23d!important}circle.n
 .joins .join-toast p{margin:0;font-size:14px;white-space:nowrap}.joins .join-toast b{font-weight:800;color:var(--c)}.joins .join-toast span{margin-left:5px;color:rgb(246 241 234/.75)}
 @keyframes join-in{from{opacity:0;transform:translateY(12px) scale(.96)}}
 @media (prefers-reduced-motion:reduce){.joins .join-toast{animation:none}}
+/* Performance recording badge (F8): small, bottom right, above everything. */
+.perf-rec{position:absolute;right:12px;bottom:12px;z-index:50;padding:6px 10px;border-radius:6px;background:rgb(10 12 15/.85);color:#ff6b6b;font:600 12px/1.2 system-ui,sans-serif;pointer-events:none}
+/* Online list: name, a status chip (racing, in a lobby, on the menus), then the device. */
+.online-count li{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:10px;min-width:240px}
+.online-count li b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.online-count li .ps{margin:0;display:inline-flex;align-items:center;gap:5px;height:18px;padding:0 7px;border-radius:9px;font:700 10px/1 system-ui,sans-serif;font-style:normal;letter-spacing:.05em;text-transform:uppercase;background:rgb(255 255 255/.07);color:rgb(255 255 255/.55)}
+.online-count li .ps::before{content:'';width:6px;height:6px;border-radius:50%;background:currentColor}
+.online-count li .ps-race{background:rgb(255 90 31/.16);color:#ff8a4c}
+.online-count li .ps-lobby{background:rgb(56 189 248/.14);color:#5cc8f5}
+.online-count li i{text-align:right}
+/* Chat GIFs: a GIF button beside the box, the GIF itself under its line, a small tag in the race feed. */
+.chat form .gif-btn{flex:none;height:34px;padding:0 10px;border-radius:6px;background:rgb(246 241 234/.08);color:rgb(246 241 234/.75);font-size:11px;font-weight:800;letter-spacing:.08em;transition:background .15s,color .15s}
+.chat form .gif-btn:hover,.chat form .gif-btn.on{background:rgb(246 241 234/.14);color:#fff}
+.chat .chat-gif{position:relative;display:block;width:fit-content;max-width:100%;margin:6px 0 2px;border-radius:8px;overflow:hidden;background:linear-gradient(100deg,rgb(246 241 234/.05) 30%,rgb(246 241 234/.1) 50%,rgb(246 241 234/.05) 70%) 0 0/300% 100%;animation:gif-wait 1.2s linear infinite;min-width:120px;min-height:90px}
+.chat .chat-gif.ready{min-width:0;min-height:0;animation:none;background:none}
+.chat .chat-gif img{display:block;max-width:min(100%,260px);max-height:190px;object-fit:contain;opacity:0;transform:scale(.97);transition:opacity .3s,transform .3s}
+.chat .chat-gif.ready img{opacity:1;transform:none}
+.chat .chat-gif .x{position:absolute;top:6px;right:6px;display:grid;place-items:center;width:22px;height:22px;border-radius:50%;background:rgb(10 12 15/.72);color:#fff;font-size:11px;opacity:0;transition:opacity .15s}
+.chat .chat-gif:hover .x,.chat .chat-gif .x:focus-visible{opacity:1}
+.chat .chat-gif.broken{min-height:0;padding:8px 12px;animation:none;background:rgb(246 241 234/.06);color:rgb(246 241 234/.5);font-size:12px}
+@keyframes gif-wait{to{background-position:-300% 0}}
+.chat .gif-closed{display:block;margin-top:4px;padding:3px 8px;border-radius:5px;background:rgb(246 241 234/.06);color:rgb(246 241 234/.5);font-size:11px}
+.chat .gif-closed:hover{color:#fff}
+.chat .gif-tag{display:inline-block;margin-left:4px;padding:1px 6px;border-radius:4px;background:rgb(246 241 234/.14);font-size:10px;font-weight:800;font-style:normal;letter-spacing:.08em}
+/* Where a player is, beside their name in @ suggestions and the invite list. */
+.ps{display:inline-flex;align-items:center;gap:4px;margin-left:8px;padding:2px 7px;border-radius:9px;font-size:9.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;vertical-align:2px;background:rgb(255 255 255/.07);color:rgb(255 255 255/.55)}
+.ps::before{content:'';width:5px;height:5px;border-radius:50%;background:currentColor}
+.ps.ps-race{background:rgb(255 90 31/.16);color:#ff8a4c}.ps.ps-lobby{background:rgb(56 189 248/.14);color:#5cc8f5}
+/* GIF picker: opens above the message box, two packed columns of moving previews. */
+.chat .gif-pick{position:absolute;left:10px;right:10px;bottom:calc(100% - 4px);display:flex;flex-direction:column;gap:8px;height:340px;padding:10px;border-radius:10px;background:rgb(18 21 26/.98);box-shadow:inset 0 0 0 1px rgb(246 241 234/.1),0 18px 40px -12px rgb(0 0 0/.7);animation:gif-pick-in .18s ease-out}
+@keyframes gif-pick-in{from{opacity:0;transform:translateY(6px)}}
+.chat .gif-pick .gif-find{flex:none;height:34px;padding:0 12px;border:0;border-radius:6px;background:rgb(246 241 234/.08);color:var(--paper);font-size:13px;outline:none}
+.chat .gif-pick .gif-find:focus{box-shadow:inset 0 0 0 1px rgb(246 241 234/.25)}
+.chat .gif-grid{flex:1;min-height:0;display:flex;gap:6px;align-items:flex-start;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:rgb(246 241 234/.15) transparent}
+.chat .gif-col{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px}
+.chat .gif-tile{display:block;width:100%;padding:0;border-radius:6px;overflow:hidden;background:rgb(246 241 234/.06);transition:transform .12s,box-shadow .12s}
+.chat .gif-tile img{display:block;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .25s}
+.chat .gif-tile.ready img{opacity:1}
+.chat .gif-tile:hover,.chat .gif-tile:focus-visible{transform:scale(1.03);box-shadow:0 0 0 2px var(--hot);outline:none}
+.chat .gif-note{flex:1;margin:auto;padding:30px 10px;text-align:center;font-size:13px;color:rgb(246 241 234/.5)}
+.chat .gif-credit{flex:none;margin:0;text-align:right;font-size:10px;letter-spacing:.06em;color:rgb(246 241 234/.45)}.chat .gif-credit b{color:#fff;font-weight:800}
+
+/* Mention card: under the Chat button when someone tags you; reply from it or open the chat. */
+.chat .mention-card{width:320px;padding:12px 12px 12px 14px;border-radius:10px;background:rgb(16 19 24/.94);backdrop-filter:blur(12px);box-shadow:inset 0 0 0 1px rgb(56 189 248/.35),0 18px 44px -14px rgb(0 0 0/.75),0 0 28px -8px rgb(56 189 248/.35);color:var(--paper)}
+.chat .mention-card.in{animation:mention-in .4s cubic-bezier(.2,.9,.25,1.15)}
+@keyframes mention-in{from{opacity:0;transform:translateY(-10px) scale(.96)}}
+.chat .mention-card header{display:flex;align-items:center;gap:10px;font-size:13px;color:rgb(246 241 234/.7)}
+.chat .mention-card header{padding:0;border:0;text-transform:none;letter-spacing:0}
+.chat .mention-card .who{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px;line-height:1.2}
+.chat .mention-card .who b{flex:none;letter-spacing:0;text-transform:none;font-weight:800;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}
+.chat .mention-card .who small{font-size:11px;color:rgb(246 241 234/.55)}
+.chat .mention-card header b{font-weight:800}
+.chat .mention-card .at-icon{flex:none;display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:#38bdf8;color:#06121c;font-size:15px;font-weight:900;font-style:normal;animation:mention-ring 1.6s ease-out 2}
+@keyframes mention-ring{0%{box-shadow:0 0 0 0 rgb(56 189 248/.6)}100%{box-shadow:0 0 0 10px rgb(56 189 248/0)}}
+.chat .mention-card .more{flex:none;padding:1px 6px;border-radius:8px;background:rgb(56 189 248/.18);color:#7dd3fc;font-size:11px;font-weight:700}
+.chat .mention-card .x{flex:none;width:24px;height:24px;padding:0;border-radius:50%;color:rgb(246 241 234/.5);font-size:11px}.chat .mention-card .x:hover{background:rgb(246 241 234/.08);color:#fff}
+.chat .mention-card .body{display:block;width:100%;margin:8px 0 10px;padding:0;text-align:left;font-size:14px;line-height:1.4;color:var(--paper);word-break:break-word;cursor:pointer}
+.chat .mention-card .body>span{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.chat .mention-card .body img{display:block;max-width:140px;max-height:100px;margin-top:6px;border-radius:6px}
+.chat .mention-card .reply{display:flex;gap:6px;padding:0;border:0}
+.chat .mention-card .reply input{flex:1;min-width:0;height:32px;padding:0 10px;border:0;border-radius:6px;background:rgb(246 241 234/.08);color:var(--paper);font-size:13px;outline:none}
+.chat .mention-card .reply input:focus{box-shadow:inset 0 0 0 1px rgb(56 189 248/.5)}
+.chat .mention-card .reply button{flex:none;height:32px;padding:0 12px;border-radius:6px;background:#38bdf8;color:#06121c;font-size:12px;font-weight:800}
+.chat .mention-card .reply button:hover{filter:brightness(1.08)}
+.chat.open .mention-card,.chat.race .mention-card{display:none}
+/* Taller chat panel. */
+.chat .chat-panel{height:min(720px,calc(100vh - 86px))}

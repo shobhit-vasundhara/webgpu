@@ -35,6 +35,8 @@ export class RacingLine {
 export class AiDriver {
   private lane = 0;
   private stuck = 0;
+  /** Where on the road this car started, across it, and how far along: the grid box it keeps until the field strings out. */
+  private gridLat = NaN; private gridAt = 0;
   constructor(readonly car: SimCar, readonly line: RacingLine, /** 0..1 */ readonly skill: number, private bias = 0) {}
 
   drive(sim: RaceSim, leaderDistance: number): DriverInput {
@@ -58,8 +60,24 @@ export class AiDriver {
     }
     this.lane += (lane - this.lane) * 0.04;
 
+    // Room for a car alongside: never steer into a rival level with us, ease away from it instead. Without this the
+    // whole field would squeeze onto the one racing line and into each other.
+    let room = 0;
+    for (const o of sim.cars) {
+      if (o === car) continue;
+      const t = o.body.translation(), dx = t.x - p.x, dz = t.z - p.z;
+      const ahead = dx * f.x + dz * f.z, side = dx * l.x + dz * l.z;
+      if (Math.abs(ahead) < 5.5 && Math.abs(side) < 3.6) room -= Math.sign(side || 1) * (3.6 - Math.abs(side)) * (1 - Math.abs(ahead) / 5.5);
+    }
+    // Off the line, each car holds its grid box and drifts toward the racing line over the first few hundred metres,
+    // as a real field does: from the lights to the first corner they race side by side, then string out.
+    const here = (p.x - track.px[i]) * track.lx[i] + (p.z - track.pz[i]) * track.lz[i];
+    if (Number.isNaN(this.gridLat)) { this.gridLat = here; this.gridAt = sim.distance(car); }
+    const merge = clamp01((sim.distance(car) - this.gridAt - 120) / 380);
+
     const look = 7 + v * 0.34, j = (i + Math.round(look / track.step)) % n;
-    const lim = track.def.halfWidth - 1.4, lat = clamp(line.offset[j] + this.lane, -lim, lim);
+    const lim = track.def.halfWidth - 1.4;
+    const lat = clamp(this.gridLat + (line.offset[j] + this.lane - this.gridLat) * merge * merge * (3 - 2 * merge) + room * 1.3, -lim, lim);
     const tx = track.px[j] + track.lx[j] * lat - p.x, tz = track.pz[j] + track.lz[j] * lat - p.z;
     const angle = Math.atan2(tx * l.x + tz * l.z, tx * f.x + tz * f.z);
     // Pure pursuit, expressed against the lock available at this speed.
@@ -69,7 +87,7 @@ export class AiDriver {
 
     // Gentle catch-up: keeps the field together without teleporting speed.
     const gap = leaderDistance - sim.distance(car);
-    const pace = (0.84 + 0.13 * this.skill) * (1 + clamp(gap / 1500, -0.07, 0.06));
+    const pace = (0.9 + 0.1 * this.skill) * (1 + clamp(gap / 1500, -0.07, 0.06));
     const target = Math.min(line.speed[(i + 2) % n], line.speed[(i + 6) % n]) * pace;
     const err = target - v;
     const straight = Math.min(line.speed[(i + 25) % n], line.speed[(i + 50) % n]) > v * 1.08;

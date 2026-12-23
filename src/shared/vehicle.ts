@@ -75,6 +75,8 @@ const BRAKE = 27;
 const RELEASE = 14;
 /** Share of the speed a real tyre would scrub off in a bend that the player gets back on the throttle. */
 const KEEP_SPEED = 0.4;
+/** How much of the load moved by braking, power and cornering is left out of side grip: 0 all of it counts, 1 none. */
+const LOAD_EVEN = 0.7;
 /** A player's spin: one full turn. A knockout: two, and it takes longer. Seconds. */
 export const SPIN_TIME = 0.9, OUT_TIME = 1.3;
 /** Slowest speed a spin starts from, m/s, and the wait before the next one. */
@@ -121,6 +123,8 @@ export function inertia(mass: number): Vec3 {
 const surf = newSurface();
 /** Contact begins this far before the barrier, so a car leaning on it stays in touch instead of tapping it. */
 const SKIN = 0.03;
+/** How a car that meets a barrier nose-in is turned to run along it: per second of the angle left, and at most rad/s. */
+const WALL_ALIGN = 5, WALL_YAW = 2.4;
 
 /** Counts a timer down one tick. The last half tick counts as none: a snapshot rounds timers to 32 bits, and a rewound race
  *  must still end them on the same tick. */
@@ -289,6 +293,7 @@ export function stepVehicle(body: RigidBody, st: VehicleState, spec: TunedSpec, 
   const sag = (m * GRAVITY) / 4 / k;
   const anchorY = BODY.wheelRadius - BODY.comHeight + REST - sag;
   const loads = [0, 0, 0, 0], comps = [0, 0, 0, 0];
+  const staticLoad = (m * g) / 4;
   const rs: Vec3[] = [];
   let grounded = 0;
   for (let i = 0; i < 4; i++) {
@@ -358,7 +363,9 @@ export function stepVehicle(body: RigidBody, st: VehicleState, spec: TunedSpec, 
       fx = clamp(fx, -fxMax, fxMax);
       // Lateral: slip-angle curve inside the friction circle, with a stiction clamp at walking pace.
       const alpha = Math.atan2(b, Math.max(Math.abs(a), 2.5));
-      let fy = -tyreCurve(alpha) * cap;
+      // Side grip follows the load on the tyre only in part. Fully, the nose dive of every brake piled grip on the front and
+      // took it off the rear, and a tap of the brake swung the car round much further than the same tap off it.
+      let fy = -tyreCurve(alpha) * mu * lerp(load, staticLoad, LOAD_EVEN);
       // While drifting, steering meters how hard the tyres pull the car around the bend.
       fy *= lerp(1, 0.82 + 0.2 * clamp(st.steer * st.drift, -1, 1), st.slide);
       // Friction circle, softened: full braking or drive still leaves most of the side grip, so a player can brake
@@ -456,7 +463,9 @@ export function stepVehicle(body: RigidBody, st: VehicleState, spec: TunedSpec, 
       want -= beta * RELEASE * free; gain = lerp(gain, 11, free);
       // Braking lifts the rear and hands the front more bite than the car can use, which used to swing the tail round on
       // its own. Holding the yaw firmly to what the wheel asks for keeps a braked corner a corner.
-      steady = clamp01(brake * 1.5) * clamp01((speed - 8) / 10); gain = lerp(gain, 18, steady);
+      // Only the authority rises, never the gain: a firmer gain made the same key tap turn the car half as far again
+      // under braking as off it, so a turn could not be judged.
+      steady = clamp01(brake * 1.5) * clamp01((speed - 8) / 10);
       // Stability control outside a drift: once the tail swings past about 10 degrees, steer the yaw back against
       // the slide, harder the further it goes. Snap oversteer from a lift, a brake or a quick left-right flick then
       // never turns into a spin; a deliberate drift (handbrake or brake tap) is a different state and is left alone.
@@ -464,9 +473,9 @@ export function stepVehicle(body: RigidBody, st: VehicleState, spec: TunedSpec, 
       const swing = clamp01((Math.abs(beta) - lerp(0.17, 0.085, clamp01((speed - 30) / 40))) * 5);
       if (swing > 0 && speed > 8) { want -= beta * 3.5 * swing; gain = Math.max(gain, lerp(3.2, 8, swing)); }
     }
-    if (lean) { want = lerp(want, vLong * here.bend * facing + clamp(along * 8, -4, 4), lean); gain = lerp(gain, 14, lean); }
+    if (lean) { want = lerp(want, vLong * here.bend * facing + clamp(along * WALL_ALIGN, -WALL_YAW, WALL_YAW), lean); gain = lerp(gain, 10, lean); }
     // More authority at speed: a light, high-grip car could out-torque the old fixed limit and overshoot its yaw.
-    const lim = Math.max(st.drift ? 26 : lerp(14, 28, clamp01((speed - 30) / 40)), lean * 60, steady * 50);
+    const lim = Math.max(st.drift ? 26 : lerp(14, 28, clamp01((speed - 30) / 40)), lean * 36, steady * 50);
     const t = clamp((want - r) * gain, -lim, lim) * I.y * Math.max(lean * 0.6, Math.min(1, speed / 5));
     T.x += up.x * t; T.y += up.y * t; T.z += up.z * t;
     // Drifting should reward, not punish: a powered slide may only slow the car gently, and settles at a speed it can
@@ -544,8 +553,10 @@ function barriers(body: RigidBody, spec: TunedSpec, st: VehicleState, track: Tra
     // A steady slide: no kick, so no left-right shudder however long the player leans on the wall.
     const err = alignTurn(f, ax, az).turn;
     const nose = f.x * nx + f.z * nz; // below 0 the nose points into the wall
+    // Gentler than it was (8 per second, up to 4 rad/s, half of it each tick): a hit at an angle used to whip the car
+    // straight in a single jerk, which read as a bounce or a spin rather than a scrape.
     if (hv > 1 && nose < 0.02 && !st.spin) {
-      wy = lerp(wy, clamp(err * 8, -4, 4), 0.5);
+      wy = lerp(wy, clamp(err * WALL_ALIGN, -WALL_YAW, WALL_YAW), 0.3);
     }
     body.setLinvel(vec(vx, v.y, vz), true); body.setAngvel(vec(w.x, wy, w.z), true);
   }

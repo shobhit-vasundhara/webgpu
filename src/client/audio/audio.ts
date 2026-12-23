@@ -119,6 +119,8 @@ export class GameAudio {
     g.gain.setValueAtTime(vol, c.currentTime); g.gain.exponentialRampToValueAtTime(0.001, c.currentTime + len); o.connect(g).connect(this.fx); o.start(); o.stop(c.currentTime + len);
   }
   ui(kind: 'move' | 'select' | 'back') { if (kind === 'move') this.tone(1500, 0.03, 0.035, 'triangle'); else if (kind === 'select') { this.tone(620, 0.09, 0.12, 'triangle', 980); } else this.tone(640, 0.09, 0.09, 'triangle', 380); }
+  /** Someone tagged the player in the chat: two soft rising notes, the second a moment after the first. */
+  ping() { this.tone(1320, 0.16, 0.07, 'sine'); const c = this.ctx; if (c) setTimeout(() => this.tone(1760, 0.22, 0.06, 'sine'), 110); }
   beep(go: boolean) { this.tone(go ? 1040 : 520, go ? 0.7 : 0.2, 0.28, 'square'); this.tone(go ? 1560 : 780, go ? 0.7 : 0.2, 0.12, 'sine'); }
   pickup(pad: boolean) { if (pad) { this.tone(180, 0.5, 0.2, 'sawtooth', 900); } else { this.tone(900, 0.1, 0.14, 'triangle', 1400); setTimeout(() => this.tone(1500, 0.16, 0.12, 'triangle', 2100), 70); } }
   knock() { this.burst(0.35, 1100, 0.9, 'lowpass'); this.tone(80, 0.28, 0.5, 'sine', 32); }

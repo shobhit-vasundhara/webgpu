@@ -1,5 +1,5 @@
 import { Room, matchMaker, type AuthContext, type Client } from '@colyseus/core';
-import { CHAT_MAX, cleanColor, type ChatInvite, type ChatLine, type ChatWho } from '../shared/chat';
+import { CHAT_MAX, cleanColor, cleanStatus, type ChatStatus, type ChatInvite, type ChatLine, type ChatWho } from '../shared/chat';
 import { MAX_PLAYERS } from '../shared/constants';
 import { TRACKS } from '../shared/tracks';
 import { logPlayer, word } from './log';
@@ -8,7 +8,7 @@ import { logPlayer, word } from './log';
 const history: ChatLine[] = [];
 let seq = 0;
 
-interface Who { name: string; c: number; ip?: string; said: number[]; invited: number[]; direct: boolean }
+interface Who { name: string; c: number; s: ChatStatus; ip?: string; said: number[]; invited: number[]; direct: boolean }
 
 /** One chat for everyone who has the game open, whatever screen or race they are in. Every tab joins it on load.
  *  Text is plain: clients show it as text, never as markup. Each player may send 5 lines per 10 s. */
@@ -22,10 +22,10 @@ export class ChatRoom extends Room {
     this.onMessage('say', (c: Client, v: unknown) => this.say(c, v));
     this.onMessage('clear', (c: Client) => this.clear(c));
     this.onMessage('invite', (c: Client, v: { to?: unknown; room?: unknown }) => this.invite(c, v));
-    // The player's name and colour, after a change in their profile or in the chat.
-    this.onMessage('me', (c: Client, v: { name?: unknown; c?: unknown }) => {
+    // The player's name, colour and where they are (menus, lobby, race), after any of them changes.
+    this.onMessage('me', (c: Client, v: { name?: unknown; c?: unknown; s?: unknown }) => {
       const w = this.who.get(c.sessionId); if (!w) return;
-      const n = word(v?.name, 16); if (n) w.name = n; w.c = cleanColor(v?.c, w.name); this.roll();
+      const n = word(v?.name, 16); if (n) w.name = n; w.c = cleanColor(v?.c, w.name); w.s = cleanStatus(v?.s); this.roll();
     });
   }
   /** `direct`: this very machine, not through the host's proxy. Same rule as the owner's online count. */
@@ -33,9 +33,9 @@ export class ChatRoom extends Room {
     const proxied = ['x-real-ip', 'x-forwarded-for', 'x-client-ip'].some((k) => ctx.headers.get(k));
     return { ip: ctx.ip, direct: !proxied && /^(::1|(::ffff:)?127\.0\.0\.1)$/.test(ctx.ip ?? '') };
   }
-  onJoin(c: Client, o: { name?: unknown; c?: unknown }, auth?: { ip?: string; direct?: boolean }) {
+  onJoin(c: Client, o: { name?: unknown; c?: unknown; s?: unknown }, auth?: { ip?: string; direct?: boolean }) {
     const name = word(o?.name, 16) || 'Driver';
-    this.who.set(c.sessionId, { name, c: cleanColor(o?.c, name), ip: auth?.ip, said: [], invited: [], direct: !!auth?.direct });
+    this.who.set(c.sessionId, { name, c: cleanColor(o?.c, name), s: cleanStatus(o?.s), ip: auth?.ip, said: [], invited: [], direct: !!auth?.direct });
     c.send('history', history); this.roll();
   }
   onLeave(c: Client) { this.who.delete(c.sessionId); this.roll(); }
@@ -57,13 +57,15 @@ export class ChatRoom extends Room {
     c.send('invited', { to, ok });
     if (ok) logPlayer('invite', w.name, w.ip, `to ${to}, room ${code}`);
   }
-  /** Who has the chat open, one entry per name, for @ suggestions. Sent at most every 2 s. */
+  /** Who has the chat open, one entry per name with where they are, for @ suggestions and invites. */
   private rolling = false;
   private roll() {
     if (this.rolling) return; this.rolling = true;
     this.clock.setTimeout(() => {
       this.rolling = false; const seen = new Map<string, ChatWho>();
-      for (const w of this.who.values()) if (!seen.has(w.name.toLowerCase())) seen.set(w.name.toLowerCase(), { name: w.name, c: w.c });
+      // One entry per name; with tabs in different places, the busiest one counts (race, then lobby).
+      const rank = { menu: 0, lobby: 1, race: 2 };
+      for (const w of this.who.values()) { const k = w.name.toLowerCase(), had = seen.get(k); if (!had || rank[w.s] > rank[had.s]) seen.set(k, { name: w.name, c: w.c, s: w.s }); }
       this.broadcast('who', [...seen.values()].slice(0, 300));
     }, 400);
   }

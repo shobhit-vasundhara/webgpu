@@ -44,6 +44,13 @@ const S: Record<string, Showcase> = {
   swift: { brand: 'Maruti Suzuki', model: 'Swift', origin: 'india', rarity: 'street', year: 2018 },
   fortuner: { brand: 'Toyota', model: 'Fortuner Legender', origin: 'india', rarity: 'street', year: 2021 },
   ae86: { brand: 'Toyota', model: 'AE86 Panda', origin: 'jdm', rarity: 'tuner', year: 1986 },
+  bolide: { brand: 'Bugatti', model: 'Bolide', origin: 'euro', rarity: 'hyper', year: 2024 },
+  lambovgt: { brand: 'Lamborghini', model: 'V12 Vision GT', origin: 'euro', rarity: 'hyper', year: 2019 },
+  senna: { brand: 'McLaren', model: 'Senna', origin: 'euro', rarity: 'hyper', year: 2018 },
+  p918: { brand: 'Porsche', model: '918 Spyder', origin: 'euro', rarity: 'hyper', year: 2015 },
+  amfuture: { brand: 'Aston Martin', model: 'DB11 “Blower”', origin: 'euro', rarity: 'icon', year: 2017 },
+  neonwraith: { brand: 'Apex Works', model: 'Neon Wraith', origin: 'usa', rarity: 'icon', year: 2077 },
+  futura: { brand: 'Apex Works', model: 'Futura GT', origin: 'euro', rarity: 'icon', year: 2050 },
 };
 
 /** A car dropped in later has no entry: its first word is taken as the maker. */

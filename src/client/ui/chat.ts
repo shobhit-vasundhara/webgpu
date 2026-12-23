@@ -1,5 +1,5 @@
-import { CHAT_COLORS, CHAT_MAX, colorFor, type ChatLine } from '../../shared/chat';
-import type { GlobalChat } from '../net/chat';
+import { CHAT_COLORS, CHAT_MAX, colorFor, gifOf, type ChatLine, type ChatStatus } from '../../shared/chat';
+import type { GifHit, GlobalChat } from '../net/chat';
 import { online } from '../net/client';
 import { h, svg } from './dom';
 
@@ -11,10 +11,14 @@ const CHAT_KEY = 'KeyY';
 const colorOf = (c: number | undefined, name: string) => CHAT_COLORS[c ?? colorFor(name)] ?? CHAT_COLORS[colorFor(name)];
 /** A letter or digit, which an @name must not run into. */
 const WORDY = /[\p{L}\p{N}_]/u;
+/** A mention card stays this long, unless the pointer or the reply box holds it. */
+const ALERT_MS = 9000;
+/** A short word for where a player is; nothing for the menus. */
+export const statusWord = (s?: ChatStatus) => (s === 'race' ? 'In race' : s === 'lobby' ? 'In lobby' : '');
 
 /** The global chat. On menus: a "Chat" button top right that opens the list with a box to write in. In a race: the
  *  newest lines show over the minimap and fade; Enter opens the box, Enter sends and goes back to driving.
- *  Every player has a name colour, picked from the palette by the dot in the header. Typing @ suggests who is online;
+ *  Every player's name has its own colour, from their name. Typing @ suggests who is online;
  *  a line that names this player stands out. Text is always shown as text. */
 export class ChatDock {
   readonly el = h('aside.chat', { ariaLabel: 'Chat' });
@@ -24,25 +28,42 @@ export class ChatDock {
   private tags = h('ul.mentions', { hidden: true, role: 'listbox', ariaLabel: 'Mention someone' });
   private picks: string[] = []; private pickAt = 0;
   private send = h<HTMLButtonElement>('button.send', { type: 'submit', disabled: true }, 'Send');
+  private gifBtn = h<HTMLButtonElement>('button.gif-btn', { type: 'button', title: 'Send a GIF', ariaLabel: 'Send a GIF', ariaExpanded: 'false', onclick: () => this.pickGifs() }, 'GIF');
+  // The GIF picker: a search box, a grid of moving previews (trending until something is typed), GIPHY's credit.
+  private find = h<HTMLInputElement>('input.gif-find', { type: 'search', placeholder: 'Search GIPHY', ariaLabel: 'Search GIFs', autocomplete: 'off' });
+  private grid = h('div.gif-grid', { role: 'list' });
+  private picker = h('div.gif-pick', { hidden: true }, this.find, this.grid, h('p.gif-credit', {}, 'Powered by ', h('b', {}, 'GIPHY')));
+  private findWait = 0; private asked = '';
+  // A card under the Chat button when someone tags this player while the chat is closed, with a box to reply from it.
+  private alert = h('div.mention-card', { hidden: true, role: 'status' });
+  private alertTimer = 0; private alertHeld = false; private alertCount = 0;
+  private titleFlash = 0; private title = document.title;
+  /** Someone mentioned this player: the app plays a sound. */
+  onMention?: () => void;
+  /** GIFs this player closed, by line id: closing one hides it here only. */
+  private closed = new Set<number>();
   private pill = h<HTMLButtonElement>('button.pill', { ariaExpanded: 'false', onclick: () => this.toggle() });
   private hint = h('p.hint', {}, h('kbd', {}, 'Enter'), ' or ', h('kbd', {}, 'Y'), ' to chat');
-  private swatch = h<HTMLButtonElement>('button.me', { ariaLabel: 'Your name colour', title: 'Your name colour', onclick: () => this.colors.toggleAttribute('hidden') });
-  private colors = h('div.colors', { hidden: true, role: 'group', ariaLabel: 'Pick your name colour' });
   private panel: HTMLElement;
   /** Owner only (same rule as the online count). Asks once more before it wipes the chat for everyone. */
   private wipe = h<HTMLButtonElement>('button.wipe', { hidden: true, onclick: () => this.wipeClick() }, 'Clear');
   private armed = 0;
 
-  constructor(private chat: GlobalChat, private me: () => string, private setColor: (c: number) => void, private taken: (code: string) => boolean = () => false) {
-    const form = h<HTMLFormElement>('form', { onsubmit: (e: Event) => { e.preventDefault(); this.submit(); } }, this.tags, this.input, this.send);
+  constructor(private chat: GlobalChat, private me: () => string, private taken: (code: string) => boolean = () => false) {
+    const form = h<HTMLFormElement>('form', { onsubmit: (e: Event) => { e.preventDefault(); this.submit(); } }, this.tags, this.picker, this.gifBtn, this.input, this.send);
+    this.find.addEventListener('input', () => { clearTimeout(this.findWait); this.findWait = window.setTimeout(() => void this.searchGifs(), 350); });
+    this.find.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.code === 'Escape') { e.preventDefault(); this.pickGifs(false); this.input.focus(); } });
+    this.find.addEventListener('keyup', (e) => e.stopPropagation());
     this.input.addEventListener('keydown', (e) => this.key(e));
     this.input.addEventListener('keyup', (e) => e.stopPropagation());
     this.input.addEventListener('input', () => { this.suggest(); this.send.disabled = !this.input.value.trim(); });
     this.input.addEventListener('blur', () => setTimeout(() => this.closeTags(), 150));
     this.panel = h('div.chat-panel', {},
-      h('header', {}, h('b', {}, 'Chat'), this.swatch, this.wipe, h('button.close', { ariaLabel: 'Close chat', onclick: () => this.toggle(false) }, '✕')),
-      this.colors, this.list, form, this.hint);
-    this.el.append(this.pill, this.panel);
+      h('header', {}, h('b', {}, 'Chat'), this.wipe, h('button.close', { ariaLabel: 'Close chat', onclick: () => this.toggle(false) }, '✕')),
+      this.list, form, this.hint);
+    this.el.append(this.pill, this.panel, this.alert);
+    this.alert.addEventListener('pointerenter', () => { this.alertHeld = true; this.armAlert(); });
+    this.alert.addEventListener('pointerleave', () => { if (!this.alert.contains(document.activeElement)) { this.alertHeld = false; this.armAlert(); } });
     // Shortcuts: Y opens the chat on any screen (unless the player put a control on Y); in a race Enter does too.
     addEventListener('keydown', (e) => {
       if (this.open || this.el.hidden || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -52,17 +73,17 @@ export class ChatDock {
       e.preventDefault(); e.stopPropagation(); this.toggle(true);
     }, true);
     chat.onChange = (fresh) => this.update(fresh);
-    chat.onSlow = () => { this.input.value = ''; this.input.placeholder = 'Too fast, wait a moment'; setTimeout(() => (this.input.placeholder = 'Message, @ to mention'), 3000); };
-    this.drawColors(); this.draw(); this.drawPill();
+    chat.onSlow = () => { this.input.value = ''; this.note('Too fast, wait a moment'); };
+    this.draw(); this.drawPill();
   }
 
   /** Races show the chat as a fading feed over the minimap instead of the button. */
-  set race(v: boolean) { this.inRace = v; this.toggle(false); this.el.classList.toggle('race', v); this.draw(); }
+  set race(v: boolean) { this.inRace = v; this.toggle(false); this.dismiss(); this.el.classList.toggle('race', v); this.draw(); }
 
   toggle(v = !this.open) {
     this.open = v; this.el.classList.toggle('open', v); this.pill.ariaExpanded = String(v);
-    if (v) { this.unread = 0; this.tagged = false; this.wipe.hidden = this.inRace || online < 0 || !this.chat.connected; this.draw(); this.list.scrollTop = this.list.scrollHeight; requestAnimationFrame(() => this.input.focus()); }
-    else { this.disarm(); this.closeTags(); this.colors.hidden = true; this.input.value = ''; this.send.disabled = true; if (this.el.contains(document.activeElement)) (document.activeElement as HTMLElement).blur(); this.draw(); }
+    if (v) { this.dismiss(); this.unread = 0; this.tagged = false; this.wipe.hidden = this.inRace || online < 0 || !this.chat.connected; this.draw(); this.list.scrollTop = this.list.scrollHeight; requestAnimationFrame(() => this.input.focus()); }
+    else { this.disarm(); this.closeTags(); this.pickGifs(false); this.input.value = ''; this.send.disabled = true; if (this.el.contains(document.activeElement)) (document.activeElement as HTMLElement).blur(); this.draw(); }
     this.drawPill();
   }
 
@@ -75,6 +96,60 @@ export class ChatDock {
     }
     if (e.code === 'Escape') { e.preventDefault(); this.toggle(false); }
   }
+  private note(t: string) { this.input.placeholder = t; setTimeout(() => (this.input.placeholder = 'Message, @ to mention'), 3000); }
+  private pickGifs(v = !!this.picker.hidden) {
+    this.picker.hidden = !v; this.gifBtn.ariaExpanded = String(v); this.gifBtn.classList.toggle('on', v);
+    if (v) { this.closeTags(); this.find.value = ''; this.asked = '\u0000'; void this.searchGifs(); requestAnimationFrame(() => this.find.focus()); }
+  }
+  private async searchGifs() {
+    const q = this.find.value.trim(); if (q === this.asked) return; this.asked = q;
+    this.grid.replaceChildren(h('p.gif-note', {}, 'Loading…'));
+    const r = await this.chat.gifs(q); if (q !== this.asked || this.picker.hidden) return;
+    if (r === 'off') { this.grid.replaceChildren(h('p.gif-note', {}, 'GIF search is not set up on this server yet.')); return; }
+    if (r === 'error') { this.grid.replaceChildren(h('p.gif-note', {}, 'Could not reach GIPHY. Try again.')); return; }
+    if (!r.length) { this.grid.replaceChildren(h('p.gif-note', {}, `No GIFs for "${q}"`)); return; }
+    // Two columns, each GIF into the shorter one, so the grid packs without gaps.
+    const cols = [h('div.gif-col'), h('div.gif-col')], tall = [0, 0];
+    for (const g of r) { const k = tall[0] <= tall[1] ? 0 : 1; tall[k] += g.h / g.w; cols[k].append(this.gifTile(g)); }
+    this.grid.replaceChildren(...cols); this.grid.scrollTop = 0;
+  }
+  private gifTile(g: GifHit) {
+    const img = h<HTMLImageElement>('img', { alt: g.title || 'GIF', loading: 'lazy', decoding: 'async', referrerPolicy: 'no-referrer', draggable: false });
+    const b = h<HTMLButtonElement>('button.gif-tile', { type: 'button', title: g.title || 'GIF', role: 'listitem', style: `aspect-ratio:${g.w}/${g.h}`, onclick: () => { if (this.chat.sendGif(g.id)) { this.pickGifs(false); if (this.inRace) this.toggle(false); else this.input.focus(); } } }, img);
+    img.onload = () => b.classList.add('ready'); img.src = g.preview;
+    return b;
+  }
+
+  /** Shows the mention card for a line that tags this player; a second mention while it is up updates it. */
+  private mentioned(l: ChatLine) {
+    this.alertCount = this.alert.hidden ? 1 : this.alertCount + 1;
+    const gif = gifOf(l.text), rest = gif ? l.text.replace(gif.link, '').trim() : l.text, name = l.name;
+    const reply = h<HTMLInputElement>('input', { type: 'text', maxLength: CHAT_MAX, placeholder: `Reply to ${name}`, ariaLabel: `Reply to ${name}`, autocomplete: 'off' });
+    reply.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.code === 'Escape') { e.preventDefault(); this.dismiss(); } });
+    reply.addEventListener('keyup', (e) => e.stopPropagation());
+    reply.addEventListener('focus', () => { this.alertHeld = true; clearTimeout(this.alertTimer); });
+    reply.addEventListener('blur', () => { this.alertHeld = false; this.armAlert(); });
+    const send = () => { const t = reply.value.trim(); if (t && this.chat.say(`@${name} ${t}`.slice(0, CHAT_MAX))) this.dismiss(); };
+    this.alert.replaceChildren(
+      h('header', {}, h('em.at-icon', {}, '@'), h('span.who', {}, h('b', { style: `color:${colorOf(l.c, name)}` }, name), h('small', {}, 'mentioned you')), this.alertCount > 1 ? h('small.more', {}, `+${this.alertCount - 1}`) : '',
+        h('button.x', { type: 'button', ariaLabel: 'Dismiss', onclick: () => this.dismiss() }, '✕')),
+      h('button.body', { type: 'button', title: 'Open chat', onclick: () => { this.dismiss(); this.toggle(true); } }, h('span', {}, ...this.text(rest || 'sent a GIF')), gif ? h('img', { src: gif.src, alt: 'GIF', referrerPolicy: 'no-referrer', loading: 'lazy' }) : ''),
+      h('form.reply', { onsubmit: (e: Event) => { e.preventDefault(); send(); } }, reply, h('button', { type: 'submit' }, 'Reply'))); 
+    this.alert.hidden = false; this.alert.classList.remove('in'); void this.alert.offsetWidth; this.alert.classList.add('in');
+    this.armAlert(); this.onMention?.();
+    if (document.hidden) this.flashTitle(`@ ${name} mentioned you`);
+  }
+  private armAlert() { clearTimeout(this.alertTimer); this.alert.classList.toggle('held', this.alertHeld); if (!this.alertHeld) this.alertTimer = window.setTimeout(() => this.dismiss(), ALERT_MS); }
+  private dismiss() { clearTimeout(this.alertTimer); this.alert.hidden = true; this.alertHeld = false; this.alertCount = 0; if (this.alert.contains(document.activeElement)) (document.activeElement as HTMLElement).blur(); }
+  /** While the game is in the background, the tab title takes turns with who mentioned this player. */
+  private flashTitle(t: string) {
+    if (!this.titleFlash) this.title = document.title;
+    clearInterval(this.titleFlash); let on = false;
+    this.titleFlash = window.setInterval(() => { on = !on; document.title = on ? t : this.title; }, 1200);
+    const stop = () => { if (document.hidden) return; clearInterval(this.titleFlash); this.titleFlash = 0; document.title = this.title; document.removeEventListener('visibilitychange', stop); };
+    document.addEventListener('visibilitychange', stop);
+  }
+
   private submit() {
     const text = this.input.value, sent = this.chat.say(text); if (sent) this.input.value = ''; this.send.disabled = !this.input.value.trim();
     this.closeTags();
@@ -96,7 +171,7 @@ export class ChatDock {
   }
   private drawTags() {
     this.tags.hidden = !this.picks.length;
-    this.tags.replaceChildren(...this.picks.map((n, i) => h(i === this.pickAt ? 'li.on' : 'li', { role: 'option', ariaSelected: String(i === this.pickAt), style: `--c:${this.colorFor(n)}`, onmousedown: (e: Event) => { e.preventDefault(); this.take(n); } }, '@', h('b', {}, n))));
+    this.tags.replaceChildren(...this.picks.map((n, i) => h(i === this.pickAt ? 'li.on' : 'li', { role: 'option', ariaSelected: String(i === this.pickAt), style: `--c:${this.colorFor(n)}`, onmousedown: (e: Event) => { e.preventDefault(); this.take(n); } }, '@', h('b', {}, n), this.statusChip(n))));
   }
   private take(name: string) {
     const q = this.query(); if (!q) return;
@@ -104,14 +179,10 @@ export class ChatDock {
     this.input.value = (v.slice(0, q.at) + put + v.slice(end)).slice(0, CHAT_MAX); this.send.disabled = false;
     const at = Math.min(q.at + put.length, CHAT_MAX); this.input.setSelectionRange(at, at); this.closeTags(); this.input.focus();
   }
+  /** A small chip saying a player is racing or in a lobby, or nothing. */
+  private statusChip(name: string) { const s = this.chat.who.find((w) => w.name.toLowerCase() === name.toLowerCase())?.s, t = statusWord(s); return t ? h(`small.ps.ps-${s}`, {}, t) : ''; }
   private closeTags() { this.picks = []; this.tags.hidden = true; }
 
-  private drawColors() {
-    const mine = this.chat.color;
-    this.swatch.style.setProperty('--c', CHAT_COLORS[mine]);
-    this.colors.replaceChildren(...CHAT_COLORS.map((c, i) => h(i === mine ? 'button.on' : 'button', { style: `--c:${c}`, ariaLabel: `Colour ${i + 1}`, ariaPressed: String(i === mine),
-      onclick: () => { this.setColor(i); this.drawColors(); this.draw(); this.colors.hidden = true; this.input.focus(); } })));
-  }
   private wipeClick() {
     if (!this.armed) { this.wipe.textContent = 'Clear for everyone?'; this.wipe.classList.add('armed'); this.armed = window.setTimeout(() => this.disarm(), 3000); return; }
     this.chat.clear(); this.disarm();
@@ -140,10 +211,21 @@ export class ChatDock {
 
   private line(l: ChatLine) {
     const cls = `li${l.name === this.me() ? '.mine' : ''}${l.name !== this.me() && this.mentionsMe(l) ? '.you' : ''}`;
-    const li = h(cls, { title: clock(l.t) }, h('b', { style: `color:${colorOf(l.c, l.name)}` }, l.name), ' ', h('span', {}, ...this.text(l.text)));
+    const gif = gifOf(l.text), rest = gif ? l.text.replace(gif.link, '').trim() : l.text, feed = this.inRace && !this.open;
+    const li = h(cls, { title: clock(l.t) }, h('b', { style: `color:${colorOf(l.c, l.name)}` }, l.name), ' ', h('span', {}, ...this.text(rest)), gif && feed ? h('em.gif-tag', {}, 'GIF') : '');
+    if (gif && !feed) li.append(this.closed.has(l.id) ? h('button.gif-closed', { type: 'button', onclick: () => { this.closed.delete(l.id); li.replaceWith(this.line(l)); } }, 'GIF hidden · show') : this.gif(l, gif.src));
     // The race feed lets each line fade on its own; an open chat keeps them all.
     if (this.inRace && !this.open) { const left = FEED_MS - (Date.now() - l.t); if (left <= 0) li.classList.add('gone'); else li.style.animationDelay = `${-(FEED_MS - left)}ms`; }
     return li;
+  }
+  /** An animated GIF in the chat: fades in once loaded, a ✕ hides it (for this player only), a broken one says so. */
+  private gif(l: ChatLine, src: string) {
+    const img = h<HTMLImageElement>('img', { alt: 'GIF', loading: 'lazy', decoding: 'async', referrerPolicy: 'no-referrer', draggable: false });
+    const box = h('figure.chat-gif', {}, img, h('button.x', { type: 'button', ariaLabel: 'Hide GIF', title: 'Hide GIF', onclick: () => { this.closed.add(l.id); box.closest('li')?.replaceWith(this.line(l)); } }, '✕'));
+    img.onload = () => { const end = this.list.scrollHeight - this.list.scrollTop - this.list.clientHeight < img.clientHeight + 60; box.classList.add('ready'); if (end) this.list.scrollTop = this.list.scrollHeight; };
+    img.onerror = () => { box.classList.add('broken'); box.replaceChildren(h('span', {}, 'GIF could not load')); };
+    img.src = src;
+    return box;
   }
   private draw() {
     const ls = this.inRace && !this.open ? this.chat.lines.slice(-5) : this.chat.lines;
@@ -161,13 +243,13 @@ export class ChatDock {
   private update(fresh?: ChatLine) {
     if (this.open) this.wipe.hidden = this.inRace || online < 0 || !this.chat.connected;
     if (!this.chat.lines.length) { this.unread = 0; this.tagged = false; }
-    if (fresh && !this.inRace && !this.open && fresh.name !== this.me()) { this.unread++; if (this.mentionsMe(fresh)) this.tagged = true; }
+    if (fresh && !this.inRace && !this.open && fresh.name !== this.me()) { this.unread++; if (this.mentionsMe(fresh)) { this.tagged = true; if (!this.el.hidden) this.mentioned(fresh); } }
     const end = this.list.scrollHeight - this.list.scrollTop - this.list.clientHeight < 40;
     if (fresh && (this.open || this.inRace) && !this.list.querySelector('.empty')) {
       this.list.append(this.line(fresh)); const max = this.inRace && !this.open ? 5 : 60;
       while (this.list.children.length > max) this.list.firstElementChild!.remove();
     } else this.draw();
     if (this.open && (end || fresh?.name === this.me())) this.list.scrollTop = this.list.scrollHeight;
-    this.drawColors(); this.drawPill();
+    this.drawPill();
   }
 }

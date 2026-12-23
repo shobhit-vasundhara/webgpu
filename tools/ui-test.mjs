@@ -7,7 +7,7 @@ p.on('console', (m) => { if (['error', 'warning'].includes(m.type())) console.lo
 p.on('pageerror', (e) => console.log('PAGEERROR', e.stack?.slice(0, 600)));
 const shot = (n) => p.screenshot({ path: `${dir}/ui_${n}.jpg`, type: 'jpeg', quality: 85 }), click = (t) => p.getByRole('button', { name: t }).first().click();
 await p.addInitScript(() => { const k = 'apex-horizon:settings', s = JSON.parse(localStorage.getItem(k) ?? '{}'); if (!/^Claude Bot/.test(s.name ?? '')) localStorage.setItem(k, JSON.stringify({ ...s, name: 'Claude Bot UI' })); }); // test players never use a default name
-await p.goto(url); await p.waitForSelector('.welcome', { timeout: 60000 }); await click('Azure paint'); await click('Lots'); await p.waitForTimeout(2000); await shot('welcome');
+await p.goto(url); await p.waitForSelector('.welcome', { timeout: 60000 }); await click('Azure paint'); await p.waitForTimeout(2000); await shot('welcome');
 await click('Start first race'); await p.waitForSelector('.hud', { timeout: 60000 }); await p.waitForTimeout(1200); await shot('brief'); await p.waitForTimeout(3500); await p.keyboard.down('KeyW');
 const seen = new Set(), pops = new Set(), t0 = Date.now(); let n = 0;
 while (!(await p.$('.results')) && Date.now() - t0 < 150000) {
@@ -21,4 +21,6 @@ await click('All events'); await p.waitForSelector('.career'); await p.waitForTi
 await click('Tracks'); await p.waitForTimeout(3500); await shot('tracks'); await p.locator('.atlas .track').nth(2).click(); await p.waitForFunction(() => document.querySelector('.atlas h1')?.textContent === 'Falken Pass', null, { timeout: 30000 }); await p.waitForTimeout(6000); await shot('tracks2'); await click('Back');
 await click('Garage'); await p.waitForTimeout(1500); await shot('garage'); await click('Back');
 await click('Play with friends'); await p.waitForTimeout(600); await shot('online'); await click('Create room'); await p.waitForSelector('.codebar'); await p.waitForTimeout(800); await shot('lobby'); console.log('invite:', await p.textContent('.link'));
-await click('Start race'); await p.waitForSelector('.hud', { timeout: 40000 }); await p.waitForTimeout(9000); await shot('room_race'); console.log('room grid:', await p.evaluate(() => document.querySelectorAll('.board li').length)); await b.close();
+// Racing in a room takes two players: tools/mp-test.mjs covers that.
+if (!(await p.getByRole('button', { name: 'Waiting for friends to join' }).isDisabled())) throw Error('a room must not start with one player');
+await click('Leave room'); await p.waitForSelector('.menu'); console.log('all screens passed'); await b.close();

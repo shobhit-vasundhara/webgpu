@@ -143,7 +143,7 @@ function streetLight(track: Track, s: any, lat: any, night: boolean): any {
 }
 
 function asphaltMaterial(track: Track, o: RoadOptions) {
-  const m = new THREE.MeshStandardNodeMaterial({ metalness: 0 });
+  const m = new THREE.MeshStandardNodeMaterial({ metalness: 0 }); m.userData.sheen = true;
   const r: any = attribute('road', 'vec2'), sky: any = attribute('sky', 'float');
   const s = r.x, lat = r.y, hw = track.def.halfWidth, uvw = vec2(lat, s).mul(0.22);
   const far = smoothstep(25, 140, positionView.z.negate());

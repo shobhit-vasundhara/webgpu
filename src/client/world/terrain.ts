@@ -18,7 +18,7 @@ export function buildTerrain(hf: Heightfield, look: TerrainLook): THREE.Group {
       top = Math.max(top, H(cx + x, cz + z)); near = Math.min(near, Math.abs(hf.dist[(cz + z) * hf.n + cx + x]));
     }
     if (top < -7) continue; // open sea
-    const step = near > 420 ? 4 : near > 170 ? 2 : 1;
+    const step = detail.lite ? (near > 170 ? 4 : near > 60 ? 2 : 1) : near > 420 ? 4 : near > 170 ? 2 : 1;
     const nx = Math.ceil(w / step), nz = Math.ceil(d / step);
     const pos: number[] = [], nor: number[] = [], idx: number[] = [];
     const put = (gx: number, gz: number, drop = 0) => {
@@ -71,7 +71,7 @@ function terrainMaterial(l: TerrainLook) {
   const p = positionWorld, n = normalWorld.normalize(), dist = positionView.z.negate();
   const far = smoothstep(60, 320, dist);
   const broad = grain(p.xz.mul(0.011)).mul(0.5).add(0.5), fine = grain(p.xz.mul(0.07)).mul(0.5).add(0.5);
-  const tiled = (t: THREE.Texture, s: number): any => detail.lite ? texture(t, p.xz.mul(s * 0.5)).rgb : mix(texture(t, p.xz.mul(s)).rgb, texture(t, p.xz.mul(s * 0.19)).rgb, far.mul(0.65).add(0.15));
+  const tiled = (t: THREE.Texture, s: number): any => mix(texture(t, p.xz.mul(s)).rgb, texture(t, p.xz.mul(s * 0.19)).rgb, far.mul(0.65).add(0.15));
   const w3 = n.abs().pow(vec3(5)), w = w3.div(w3.x.add(w3.y).add(w3.z));
   const tri = (t: THREE.Texture, s: number): any => detail.lite ? texture(t, vec2(p.x.add(p.z), p.y.add(p.x.mul(0.3))).mul(s)).rgb : texture(t, p.zy.mul(s)).rgb.mul(w.x).add(texture(t, p.xz.mul(s)).rgb.mul(w.y)).add(texture(t, p.xy.mul(s)).rgb.mul(w.z));
 

@@ -194,11 +194,16 @@ function turn(car, p) {
  *  the triangles inside each measured tyre; the largest body material keeps its artwork as the livery. */
 function autoCar(a) {
   const glass = new Set(a.glass), drop = new Set(a.drop), exhaust = new Set(a.exhaust);
-  return { scale: a.scale, rot: a.rot, x: a.x, y: a.y, z: a.z, tri: true, palette: true, square: true, part: (node, mat, { c, rgb }) => {
+  // axles: the hubs sit on the measured axles. Taking them from the middle of the cut-out tyre put them off centre
+  // whenever a fender or a wishbone came along, and the wheel then wobbled round the wrong point.
+  return { scale: a.scale, rot: a.rot, x: a.x, y: a.y, z: a.z, tri: true, palette: true, square: true, axles: a.wheels, part: (node, mat, { c, rgb, v, fit }) => {
     if (drop.has(mat)) return null;
     for (const w of a.wheels) {
-      const d = Math.hypot(c[1] - w.y, c[2] - w.z);
-      if (d < w.r * 1.03 && c[0] > w.x0 && c[0] < w.x1) return ['spin', d > w.r * 0.86 || (d > w.r * 0.6 && rgb[0] + rgb[1] + rgb[2] < 270) ? 'Tire' : undefined];
+      // A piece that crosses the tyre's edge (one mesh for the whole car) is sorted triangle by triangle: middle inside
+      // the tyre and no corner far outside it.
+      const near = (p) => Math.hypot(p[1] - w.y, p[2] - w.z) < w.r * (w.exact ? 1.02 : 1.2) && p[0] > w.x0 - 0.03 && p[0] < w.x1 + 0.03;
+      const d = Math.hypot(c[1] - w.y, c[2] - w.z), mine = fit === undefined || fit === -1 ? d < w.r * 1.03 && c[0] > w.x0 && c[0] < w.x1 && v.every(near) : a.wheels[fit] === w;
+      if (mine) return ['spin', d > w.r * 0.86 || (d > w.r * 0.6 && rgb[0] + rgb[1] + rgb[2] < 270) ? 'Tire' : undefined];
     }
     if (glass.has(mat)) return ['body', 'Glass Dark'];
     if (exhaust.has(mat)) return ['body', 'Exhaust'];
@@ -289,6 +294,18 @@ for (const [id, car] of Object.entries(CARS)) if (!process.argv[2] || process.ar
       return { pos, nor: nor.map((x) => x / l), uv: U ? U.getElement(i, []) : [0, 0] };
     };
     const count = I ? I.getCount() : P.getCount();
+    // axles: which measured tyre each connected piece of this mesh fits inside (-1: none). A tyre, rim or brake disc is
+    // usually a piece of its own and spins whole, sidewall bulge and all; an arm or panel reaching out of the tyre stays.
+    let fits = null;
+    if (car.axles) {
+      const n = P.getCount(), at = Array.from({ length: n }, (_, i) => v(i).pos), up = Int32Array.from({ length: n }, (_, i) => i), weld = new Map();
+      const find = (a) => { while (up[a] !== a) a = up[a] = up[up[a]]; return a; }, join = (a, b) => { a = find(a); b = find(b); if (a !== b) up[b] = a; };
+      at.forEach((q, i) => { const k = q.map((x) => Math.round(x * 2000)).join(','), j = weld.get(k); if (j === undefined) weld.set(k, i); else join(j, i); });
+      for (let i = 0; i + 2 < count; i += 3) { const a = I ? I.getScalar(i) : i; join(a, I ? I.getScalar(i + 1) : i + 1); join(a, I ? I.getScalar(i + 2) : i + 2); }
+      const room = (q, w) => Math.hypot(q[1] - w.y, q[2] - w.z) < w.r * 1.04 && q[0] > w.x0 - 0.06 && q[0] < w.x1 + 0.06, home = new Map();
+      at.forEach((q, i) => { const r = find(i), cur = home.get(r); if (cur === -1) return; const w = cur === undefined ? car.axles.findIndex((w) => room(q, w)) : room(q, car.axles[cur]) ? cur : -1; home.set(r, w); });
+      fits = (i) => home.get(find(i));
+    }
     for (let i = 0; i < count; i += 3) {
       const t = [0, 1, 2].map((k) => v(I ? I.getScalar(i + k) : i + k)); if (det < 0) t.reverse();
       if (!t[0].nor) { const [A, B, C] = t.map((q) => q.pos), u = [0, 1, 2].map((k) => B[k] - A[k]), w = [0, 1, 2].map((k) => C[k] - A[k]), c = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]], l = Math.hypot(...c) || 1; const o = [0, 1, 2].map((k) => (A[k] + B[k] + C[k]) / 3 - [0, 0.6, 0][k]);
@@ -301,7 +318,7 @@ for (const [id, car] of Object.entries(CARS)) if (!process.argv[2] || process.ar
       let to = whole, rgb = base;
       if (car.tri) {
         if (tex) rgb = tex((t[0].uv[0] + t[1].uv[0] + t[2].uv[0]) / 3, (t[0].uv[1] + t[1].uv[1] + t[2].uv[1]) / 3);
-        to = car.part(node, src.getName(), { c: [0, 1, 2].map((k) => (t[0].pos[k] + t[1].pos[k] + t[2].pos[k]) / 3), rgb }); if (!to) continue;
+        to = car.part(node, src.getName(), { c: [0, 1, 2].map((k) => (t[0].pos[k] + t[1].pos[k] + t[2].pos[k]) / 3), rgb, v: t.map((q) => q.pos), fit: fits?.(I ? I.getScalar(i) : i) }); if (!to) continue;
       }
       const name = typeof to[1] === 'function' ? to[1]((t[0].pos[1] + t[1].pos[1] + t[2].pos[1]) / 3, z) : to[1] ?? src.getName();
       if (car.everted && name === 'Tire') { t.reverse(); for (const q of t) q.nor = q.nor.map((x) => -x); } // the source's tyres face inward
@@ -322,6 +339,7 @@ for (const [id, car] of Object.entries(CARS)) if (!process.argv[2] || process.ar
     hubs[c.group.split('_')[0]] = { at, yaw, r: (hi[1] - lo[1]) / 2 };
   }
   if (car.bike) for (const k of ['Front', 'Rear']) hubs[`Wheel${k}R`] = hubs[`Wheel${k}L`];
+  if (car.axles) for (const w of car.axles) { const k = `Wheel${w.end > 0 ? 'Front' : 'Rear'}${w.side > 0 ? 'L' : 'R'}`; if (hubs[k]) Object.assign(hubs[k], { at: [(w.x0 + w.x1) / 2, w.y, w.z], yaw: 0 }); }
   // A printed livery has no plain colour to fall back on far away, so its artwork is sampled here and painted onto the
   // simplified body's vertices below. Without it every liveried car turned dark grey past 16 m.
   const ink = [];
@@ -334,6 +352,8 @@ for (const [id, car] of Object.entries(CARS)) if (!process.argv[2] || process.ar
   }
   const mean = (k) => (hubs[`Wheel${k}L`].at[2] + hubs[`Wheel${k}R`].at[2]) / 2, shift = MID - (mean('Front') + mean('Rear')) / 2;
   for (const k of ['Front', 'Rear']) { const l = hubs[`Wheel${k}L`], r = hubs[`Wheel${k}R`], x = (l.at[0] - r.at[0]) / 2, y = (l.at[1] + r.at[1]) / 2, z = mean(k); l.home = [x, y, z]; r.home = [-x, y, z]; }
+  // Some sources stand with a tyre a centimetre or two off the floor, or in it: set each one down on the road.
+  if (car.axles) for (const w of car.axles) { const h = hubs[`Wheel${w.end > 0 ? 'Front' : 'Rear'}${w.side > 0 ? 'L' : 'R'}`]; if (w.exact && h && Math.abs(w.y - w.r) < 0.04) h.home[1] = w.r; }
   if (!lod.far) console.log(id, 'shift', shift.toFixed(3), Object.entries(hubs).map(([k, h]) => `${k} ${h.at.map((x) => x.toFixed(3))} r${h.r.toFixed(3)} yaw ${(h.yaw * 57.3).toFixed(1)}`).join(' | '));
   for (const n of root.listNodes()) n.dispose();
   for (const m of root.listMeshes()) m.dispose();

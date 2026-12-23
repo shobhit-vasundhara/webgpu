@@ -5,6 +5,7 @@ import { rng } from '../../shared/math';
 import type { Track, TrackTheme } from '../../shared/track';
 import type { Assets } from '../render/assets';
 import { extras } from '../render/extras';
+import { FadeShadowNode } from '../render/fade-shadow';
 import type { Quality } from '../render/quality';
 import { createSky, type SkyOptions } from '../render/sky';
 import { Heightfield } from './heightfield';
@@ -14,7 +15,7 @@ import { buildBalloons } from './balloon';
 import { buildCity } from './city';
 import { buildCircuit, circuitKeepOut } from './circuit';
 import { ItemsView } from './items';
-import { mergeStatic, Reach } from './merge';
+import { mergeStatic, Reach, splitInstances } from './merge';
 import { buildOcean } from './ocean';
 import { plantMesh, type PlantSpot } from './plants';
 import { buildPaths, buildRoad, skyVisibility } from './road';
@@ -85,8 +86,9 @@ export async function buildWorld(track: Track, renderer: THREE.WebGPURenderer, a
   await breathe();
   const hf = new Heightfield(track), vis = skyVisibility(track);
   await breathe();
-  scene.add(sky.mesh);
+  scene.add(sky.mesh); if (q.lite) sky.mesh.renderOrder = 2; // last, so only the sky in view is worked out
   scene.environment = sky.env; scene.environmentIntensity = look.env;
+  if (q.lite) scene.environmentNode = sky.soft(); // scenery only: cars still mirror the real sky (CarModel.mirror)
   scene.fog = new THREE.FogExp2(look.fog, look.fogDensity);
 
   const dir = sky.sunDir.clone(); dir.y = Math.max(dir.y, look.sunHeight); dir.normalize();
@@ -95,17 +97,23 @@ export async function buildWorld(track: Track, renderer: THREE.WebGPURenderer, a
   sun.castShadow = q.cascades > 0;
   sun.shadow.mapSize.set(q.shadowSize, q.shadowSize);
   sun.shadow.camera.near = 1; sun.shadow.camera.far = 900;
-  sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.04; sun.shadow.radius = 2;
+  sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.04; sun.shadow.radius = q.shadowSize >= 2048 ? 3 : 2;
+  // Shade, not black: the sky still lights what the sun cannot reach. At full strength a shadowed road went near black,
+  // and the car's own shadow read as a hole in the road.
+  sun.shadow.intensity = look.night ? 0.62 : 0.76;
   let csm: CSMShadowNode | undefined;
   if (q.cascades > 1) {
     csm = new CSMShadowNode(sun, { cascades: q.cascades, maxFar: q.shadowFar, mode: 'practical', lightMargin: 160 });
-    csm.fade = true;
+    csm.fade = true; // the last cascade thins out toward shadowFar instead of ending on a line
     (sun.shadow as any).shadowNode = csm;
-  } else {
+  } else if (q.cascades === 1) {
     Object.assign(sun.shadow.camera, { left: -q.shadowFar / 2, right: q.shadowFar / 2, top: q.shadowFar / 2, bottom: -q.shadowFar / 2 });
+    (sun.shadow as any).shadowNode = new FadeShadowNode(sun);
   }
+  // Light space, for snapping the single map to whole texels as it follows the camera.
+  const fromLight = new THREE.Matrix4().lookAt(new THREE.Vector3(), dir.clone().negate(), new THREE.Vector3(0, 1, 0)), toLight = fromLight.clone().invert();
 
-  scene.add(buildTerrain(hf, { ground, rock, low, groundTint: look.groundTint, rockTint: look.rockTint, lowLine: look.lowLine, lowBlend: look.lowBlend, snow: track.def.theme === 'mountain', dry: track.def.theme === 'circuit' }));
+  const land = buildTerrain(hf, { ground, rock, low, groundTint: look.groundTint, rockTint: look.rockTint, lowLine: look.lowLine, lowBlend: look.lowBlend, snow: track.def.theme === 'mountain', dry: track.def.theme === 'circuit' }); land.name = 'land'; scene.add(land);
   await breathe();
   let reflection: any;
   if (track.def.theme === 'city' && q.reflections) {
@@ -118,16 +126,18 @@ export async function buildWorld(track: Track, renderer: THREE.WebGPURenderer, a
   }
   const circuit = track.def.theme === 'circuit', verge = circuit ? { grass: ground, gravel: await assets.pbr('gravel_floor_02'), grassTint: look.groundTint } : undefined;
   const roadLook = { verge, reflection, asphalt, shoulder, tint: look.asphaltTint, shoulderTint: look.shoulderTint, centreLine: look.centreLine, circuit, night: look.night, halfWidth: track.def.halfWidth };
-  scene.add(buildRoad(track, vis, roadLook));
+  const road = buildRoad(track, vis, roadLook); road.name = 'road'; scene.add(road);
   if (track.paths.length) scene.add(buildPaths(track, roadLook));
   const items = new ItemsView(track, look.night); scene.add(items.group);
-  const structures = buildStructures(track, vis, hf, concrete, look.night); scene.add(structures);
+  const structures = buildStructures(track, vis, hf, concrete, look.night); scene.add(structures); if (q.lite) splitInstances(structures, 300);
   await breathe();
   if (reflection) reflected(structures);
   if (track.def.theme === 'city') { const city = buildCity(track, hf, look.night); if (reflection) reflected(city); scene.add(city);
     const spots: PlantSpot[] = city.userData.trees; if (spots.length) { const trees = await plantMesh(assets, 'broad_a', spots, look.night ? 0x8f9a86 : 0xd8e0c8, dir); trees.traverse((o) => { o.castShadow = false; }); trees.userData.reach = 420; scene.add(trees); } }
   if (circuit) scene.add(buildCircuit(track, vis, concrete, hf));
-  if (track.def.theme === 'coast') { scene.add(buildOcean(hf, dir, new THREE.Color(look.sun))); scene.add(islands(rock)); }
+  if (track.def.theme === 'coast') { const sea = buildOcean(hf, dir, new THREE.Color(look.sun)); sea.name = 'sea'; scene.add(sea);
+    if (q.lite) { sea.material.envMap = sky.env; sea.material.envMapIntensity = look.env; sea.renderOrder = 1; } // water is nothing but its reflection; drawn after the land that hides most of it
+    scene.add(islands(rock)); }
   // Sponsor boards are scenery only: no collision, so they cannot change how a race plays.
   try { const ads = buildAds(track, hf, look.night); if (reflection) reflected(ads); scene.add(ads); } catch (e) { console.warn('sponsor boards skipped', e); }
   try { scene.add(buildBalloons(track, hf, look.night)); } catch (e) { console.warn('balloons skipped', e); }
@@ -135,6 +145,7 @@ export async function buildWorld(track: Track, renderer: THREE.WebGPURenderer, a
   if (look.trees.length) await scatter(scene, track, hf, look, assets, q, dir, village);
 
   for (const g of scene.children) if ((g as THREE.Group).isGroup && g !== items.group) mergeStatic(g, q.area);
+  sky.mesh.name = 'sky'; items.group.name = 'items'; structures.name = 'structures';
   // Nothing in the scenery moves by itself, so its matrices are worked out once and not every frame.
   scene.updateMatrixWorld(true);
   for (const g of scene.children) if (g !== items.group && g !== sun && g !== sun.target && g !== reflection?.target) g.traverse((o) => { o.matrixAutoUpdate = false; o.matrixWorldAutoUpdate = false; });
@@ -143,7 +154,6 @@ export async function buildWorld(track: Track, renderer: THREE.WebGPURenderer, a
   const extra = extras.on?.scene({ scene, track, hf, quality: q, night: look.night, city: track.def.theme === 'city', sunDir: dir, sunColor: look.sun, fog: look.fog, fogDensity: look.fogDensity, mirrored: !!reflection,
     ground, groundTint: look.groundTint, lowLine: look.lowLine, lowBlend: look.lowBlend, snow: track.def.theme === 'mountain', taken: (x, z) => !!keep?.(x, z, hf.roadDistance(x, z)) });
 
-  let shadowFrame = 0;
   return {
     reflects: !!reflection, scene, track, hf, look, sky: vis, items, sun,
     startLights(k) { if (structures.userData.lights) structures.userData.lights.value = k; },
@@ -152,13 +162,15 @@ export async function buildWorld(track: Track, renderer: THREE.WebGPURenderer, a
       if (csm) {
         // Every shadow map is another pass over the scenery. The nearest one, with the player's car, is drawn every
         // frame; the farther ones take turns, which nobody can see at that distance.
-        const maps: { shadow: THREE.LightShadow }[] = (csm as any)._shadowNodes ?? []; shadowFrame++;
-        maps.forEach(({ shadow }, i) => { shadow.autoUpdate = i === 0; shadow.needsUpdate = i === 0 || shadowFrame < 8 || (shadowFrame + i) % 2 === 0; });
+        // Every cascade is drawn every frame. Letting the far ones take turns saved a pass, but CSM moves every cascade's
+        // camera each frame: a map left un-drawn was then read through a camera it was not drawn from, so its shadows
+        // jumped by the distance driven and back again, a shimmer along the cascade seams at speed.
         return;
       }
-      // Single map: follow the camera on a texel grid to avoid shimmer.
+      // Single map: follow the camera, snapped to whole texels in the light's own frame, so shadow edges hold still
+      // instead of crawling as the car moves (snapping in world axes does not line up with the map's texels).
       const f = new THREE.Vector3(); camera.getWorldDirection(f).multiplyScalar(q.shadowFar * 0.29).add(camera.position);
-      const t = q.shadowFar / q.shadowSize; f.set(Math.round(f.x / t) * t, Math.round(f.y / t) * t, Math.round(f.z / t) * t);
+      const t = q.shadowFar / q.shadowSize; f.applyMatrix4(toLight); f.set(Math.round(f.x / t) * t, Math.round(f.y / t) * t, f.z).applyMatrix4(fromLight);
       sun.target.position.copy(f); sun.position.copy(f).addScaledVector(dir, 300);
     },
     dispose() {

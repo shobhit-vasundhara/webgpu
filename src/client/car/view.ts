@@ -16,11 +16,14 @@ export class CarView {
   boost = 0;
   /** 1 the moment a boost starts, gone within half a second. */
   punch = 0;
-  private fire = 0; private lit = false; private pop = 0; private burnAcc = 0;
+  private fire = 0; private lit = false; private pop = 0;
   private p0 = new THREE.Vector3(); private p1 = new THREE.Vector3(); private q0 = new THREE.Quaternion(); private q1 = new THREE.Quaternion();
   private spin = [0, 0, 0, 0]; private comp = [0, 0, 0, 0]; private steer = 0; private brake = 0; private smokeAcc = [0, 0, 0, 0];
 
   private lean = 0; private lift = 0; private pace = 0; private gain = 0; // bikes
+  /** Cars: the body's show-only lean on its springs, radians, and how fast it is moving; plus the last speed, to tell
+   *  braking and power. A spring with a little overshoot, so the weight of the car shows as it settles. */
+  private roll = 0; private rollV = 0; private pitch = 0; private pitchV = 0; private lastSpeed = 0; private accel = 0;
 
   constructor(readonly car: SimCar, readonly model: CarModel) { this.capture(); this.capture(); }
 
@@ -64,14 +67,13 @@ export class CarView {
     this.model.travel.value = Math.max(0, state.hint) * world.track.step + (this.pos.x - world.track.px[Math.max(0, state.hint)]) * world.track.tx[Math.max(0, state.hint)] + (this.pos.z - world.track.pz[Math.max(0, state.hint)]) * world.track.tz[Math.max(0, state.hint)];
     this.model.forward.value.set(0, 0, 1).applyQuaternion(this.rot);
     this.model.setState({ steer: this.car.spec.bike ? this.steer * 0.2 : this.steer, compression: this.comp, spin: this.spin, brake: this.brake, boost: this.fire, warm: burning ? this.punch : 1 - this.fire * 0.4, lights: 1, airborne: state.air });
-    if (this.car.spec.bike) this.balance(dt, burning);
+    if (this.car.spec.bike) this.balance(dt, burning); else this.weight(dt);
     if (!near) return;
 
-    // Burning gas left behind by the pipes, with embers when it lights and when it pops.
-    this.burnAcc = burning ? Math.min(4, this.burnAcc + dt * 90) : 0; const puffs = Math.floor(this.burnAcc), embers = lights ? 14 : popped ? 7 : 0; this.burnAcc -= puffs;
-    if (puffs || embers) for (const e of this.model.exhausts) {
+    // Embers when the nitro lights and when it pops. No puffs of gas: separate balls of light behind the flame looked fake.
+    const embers = lights ? 14 : popped ? 7 : 0; 
+    if (embers) for (const e of this.model.exhausts) {
       this.model.posed(W.copy(e)).applyQuaternion(this.rot).add(root.position); const b = this.model.forward.value as THREE.Vector3;
-      for (let k = 0; k < puffs; k++) { const q = 0.9 + Math.random() * 0.5; fx.burn(W.x - b.x * q, W.y - b.y * q, W.z - b.z * q, v.x - b.x * 9, v.y, v.z - b.z * 9, this.punch > 0.45 ? 1 : 0); }
       for (let k = 0; k < embers; k++) fx.ember(W.x, W.y, W.z, v.x - b.x * 7, v.y, v.z - b.z * 7);
     }
 
@@ -86,6 +88,23 @@ export class CarView {
       while (this.smokeAcc[i] > 1) { this.smokeAcc[i]--; fx.tyre(w.x, w.y, w.z, v.x, v.z, dirt ? 1 : tel.spin ? 0.35 : Math.min(1, slip * 1.2), dirt, state.slide * tel.throttle); }
     }
     if (tel.scrape && Math.hypot(v.x, v.z) > 9) for (let k = 0; k < 2 + tel.impact * 14; k++) fx.spark(tel.contactPoint.x, tel.contactPoint.y, tel.contactPoint.z, v.x, v.y, v.z);
+  }
+
+  /** The body leaning out of a bend and dipping under the brakes, for show: the physics keeps the car flat to keep it
+   *  steerable, which made it look weightless. About 2 degrees per g of cornering, at most 3, and 1.6 per g of braking or power. */
+  private weight(dt: number) {
+    if (dt <= 0) return;
+    const { tel, state } = this.car, grounded = state.air < 0.12 && !tel.spin, speed = tel.speed;
+    const side = grounded ? Math.max(-30, Math.min(30, speed * this.car.body.angvel().y)) : 0; // m/s², + towards the left
+    this.accel = damp(this.accel, grounded ? Math.max(-30, Math.min(30, (speed - this.lastSpeed) / dt)) : 0, 12, dt); this.lastSpeed = speed;
+    const wantRoll = Math.max(-0.05, Math.min(0.05, (side / 9.81) * 0.034)), wantPitch = Math.max(-0.045, Math.min(0.03, (this.accel / 9.81) * 0.028));
+    // Spring and damper per axis: about 2 Hz, damped to a small overshoot. Stepped in slices so a slow frame stays stable.
+    for (let t = dt; t > 0; t -= 1 / 120) {
+      const h = Math.min(t, 1 / 120);
+      this.rollV += ((wantRoll - this.roll) * 160 - this.rollV * 14) * h; this.roll += this.rollV * h;
+      this.pitchV += ((wantPitch - this.pitch) * 140 - this.pitchV * 13) * h; this.pitch += this.pitchV * h;
+    }
+    this.model.tilt(this.roll, this.pitch);
   }
 
   /** What a rider does, for show only: leans against the cornering force and lets the front wheel rise under hard drive. */

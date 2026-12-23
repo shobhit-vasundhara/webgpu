@@ -27,6 +27,27 @@ export function mergeStatic(root: THREE.Object3D, area: number) {
   }
 }
 
+/** Repeated pieces, such as the posts of a guard rail, are one draw for the whole lap, so all of them are worked out even
+ *  when they stand behind the camera. This splits them by area, for graphics that are short of power rather than of draws.
+ *  Only for pieces that never move. */
+export function splitInstances(root: THREE.Object3D, area: number) {
+  const list: THREE.InstancedMesh[] = [], M = new THREE.Matrix4();
+  root.traverse((o) => { const m = o as THREE.InstancedMesh; if (m.isInstancedMesh && !m.instanceColor && !m.userData.live && ((m.geometry.index?.count ?? m.geometry.getAttribute('position').count) / 3) * m.count > 4000) list.push(m); });
+  for (const m of list) {
+    const cells = new Map<string, THREE.Matrix4[]>();
+    for (let i = 0; i < m.count; i++) { m.getMatrixAt(i, M); const k = `${Math.floor(M.elements[12] / area)},${Math.floor(M.elements[14] / area)}`, l = cells.get(k); if (l) l.push(M.clone()); else cells.set(k, [M.clone()]); }
+    if (cells.size < 2) continue;
+    // The same capacity for all: it is written into the shader, and each different one would be compiled separately.
+    const room = Math.max(...[...cells.values()].map((l) => l.length));
+    for (const l of cells.values()) {
+      const p = new THREE.InstancedMesh(m.geometry, m.material, room); l.forEach((x, i) => p.setMatrixAt(i, x)); p.count = l.length;
+      p.castShadow = m.castShadow; p.receiveShadow = m.receiveShadow; p.renderOrder = m.renderOrder; p.layers.mask = m.layers.mask; p.userData = { ...m.userData };
+      p.position.copy(m.position); p.quaternion.copy(m.quaternion); p.scale.copy(m.scale); p.computeBoundingSphere(); m.parent!.add(p);
+    }
+    m.removeFromParent(); m.dispose();
+  }
+}
+
 /** Hides small things once they are too far away to make out. `userData.reach` is the distance in metres, up to which a
  *  mesh (its nearest edge) or a whole group of meshes is drawn. */
 export class Reach {

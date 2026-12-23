@@ -182,7 +182,7 @@ export class LobbyScreen {
     return h('div.lsec.invite-pick', {}, head, search,
       h('ul', {}, people.length ? people.map((w) => {
         const r = this.invited.get(w.name.toLowerCase()), fresh = r && Date.now() - r.at < 30000;
-        return h('li', {}, h('i', { style: `--c:${CHAT_COLORS[w.c] ?? CHAT_COLORS[colorFor(w.name)]}` }, w.name.slice(0, 1).toUpperCase()), h('b', {}, w.name),
+        return h('li', {}, h('i', { style: `--c:${CHAT_COLORS[w.c] ?? CHAT_COLORS[colorFor(w.name)]}` }, w.name.slice(0, 1).toUpperCase()), h('b', {}, w.name, w.s === 'race' || w.s === 'lobby' ? h(`small.ps.ps-${w.s}`, {}, w.s === 'race' ? 'In race' : 'In lobby') : ''),
           fresh ? h(r.ok ? 'span.state.ok' : 'span.state', {}, r.ok ? 'Invite sent' : 'Went offline')
             : h('button.send-invite', { onclick: () => { if (this.app.chat.invite(w.name, this.code)) { this.invited.set(w.name.toLowerCase(), { ok: true, at: Date.now() }); this.refresh(); setTimeout(() => this.refresh(), 30500); } } }, 'Invite'));
       }) : h('li.none', {}, 'No one by that name')));
@@ -193,7 +193,7 @@ export class LobbyScreen {
     const table = s.rounds > 1 && s.round > 0, midSeries = table && s.round < s.rounds;
     const list = ([...s.players.entries()] as [string, PlayerState][]).sort((a, b) => (table ? b[1].points - a[1].points || b[1].wins - a[1].wins : 0) || a[1].slot - b[1].slot), mine = s.players.get(this.me) as PlayerState | undefined, host = s.host === this.me;
     // Re-render only on change, so focus and hover survive the patch stream.
-    const sig = JSON.stringify([this.picking, this.filter, this.app.chat.who.map((w) => w.name + w.c), [...this.invited], s.host, s.track, s.laps, s.mode, s.rounds, s.round, s.items, s.contact, this.app.lan[0], list.map(([id, p]) => [id, p.name, p.car, p.paint, p.ready, p.connected, p.points, Math.round(p.ping / 10)])]); this.state = s; if (sig === this.last || !mine) return; this.last = sig;
+    const sig = JSON.stringify([this.picking, this.filter, this.app.chat.who.map((w) => w.name + w.c + w.s), [...this.invited], s.host, s.track, s.laps, s.mode, s.rounds, s.round, s.items, s.contact, this.app.lan[0], list.map(([id, p]) => [id, p.name, p.car, p.paint, p.ready, p.connected, p.points, Math.round(p.ping / 10)])]); this.state = s; if (sig === this.last || !mine) return; this.last = sig;
     const send = (type: string, v?: unknown) => this.app.lobby.room?.send(type, v), drift = s.mode === 'drift';
     const onOff = (v: boolean, set: (on: boolean) => void) => host ? segmented([[1, 'On'], [0, 'Off']], +v, (n) => set(!!n)) : h('span', {}, v ? 'On' : 'Off');
     const round = s.round >= s.rounds ? 1 : s.round + 1, go = s.rounds > 1 ? `Start round ${round} of ${s.rounds}` : drift ? 'Start drift battle' : 'Start race';
@@ -371,7 +371,7 @@ export function settings(app: App, close: () => void) {
   const draw = () => {
     const body: HTMLElement[] = tab === 'Graphics' ? [
       h('div.row', {}, 'Quality', segmented<Settings['quality']>([['auto', 'Auto'], ...ladder.names.map((n, i): [QualityName, string] => [n, ladder.labels[i]])], s.quality, (v) => { s.quality = v; app.save(); app.applyQuality(); })), h('p.hint', {}, `Running ${ladder.labels[ladder.names.indexOf(app.engine.quality.name)].toLowerCase()} on ${app.engine.backend}. Shadows and scenery density update when the next track loads.`),
-      h('div.row', {}, 'Frame rate', segmented([[0, 'Max'], [120, '120'], [60, '60'], [30, '30']], s.fpsCap, (v) => { s.fpsCap = v; app.save(); })), h('p.hint', {}, 'Max runs as fast as your display allows. Graphics stay the same in menus and races.'),
+      h('div.row', {}, 'Frame rate', segmented([[0, 'Max'], [120, '120'], [60, '60'], [30, '30']], s.fpsCap, (v) => { s.fpsCap = v; app.save(); })), h('p.hint', {}, 'Max runs as fast as your display allows. With Auto quality, a computer too slow for a smooth 60 is held at an even 30. Graphics stay the same in menus and races.'),
       h('div.row', {}, 'Nitro blur', segmented([[1, 'On'], [0, 'Off']], +s.speedBlur, (v) => { s.speedBlur = !!v; app.save(); })), num('shake', 'Camera shake', 0, 1), h('div.row', {}, 'Speed units', segmented([['kmh', 'km/h'], ['mph', 'mph']], s.units, (v) => { s.units = v; app.save(); }))]
       : tab === 'Sound' ? [num('master', 'Master', 0, 1), num('engine', 'Engines', 0, 1), num('effects', 'Effects', 0, 1)]
       : tab === 'Controls' ? [...gearbox(app), h('p.hint', {}, 'Launch: press the throttle just before GO.'), ...(Object.keys(ACTIONS) as Action[]).map((a) => h('div.row', {}, ACTIONS[a], h('button.key', { onclick: (e: Event) => bind(e.currentTarget as HTMLElement, a) }, s.keys[a].map(keyName).join('  or  ')))),
