@@ -205,6 +205,7 @@ function autoCar(a) {
       const d = Math.hypot(c[1] - w.y, c[2] - w.z), mine = fit === undefined || fit === -1 ? d < w.r * 1.03 && c[0] > w.x0 && c[0] < w.x1 && v.every(near) : a.wheels[fit] === w;
       if (mine) return ['spin', d > w.r * 0.86 || (d > w.r * 0.6 && rgb[0] + rgb[1] + rgb[2] < 270) ? 'Tire' : undefined];
     }
+    for (const l of a.lamps ?? []) if (l.mat === mat && c[2] > (l.from ?? -9) && c[2] < (l.to ?? 9) && c[1] < (l.below ?? 9)) return ['body', l.as];
     if (glass.has(mat)) return ['body', 'Glass Dark'];
     if (exhaust.has(mat)) return ['body', 'Exhaust'];
     return ['body', mat === a.paint ? (a.paintable ? 'Paint 1' : 'Livery') : undefined];

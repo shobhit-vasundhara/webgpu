@@ -43,7 +43,7 @@ export const save = { suffix: '' };
 const defaults = (): Settings => ({
   name: `Driver ${Math.floor(100 + Math.random() * 900)}`, car: CARS[0].id, paint: PAINTS[0].id,
   quality: 'auto', units: 'kmh', master: 0.8, engine: 0.8, effects: 0.9, shake: 0.7, speedBlur: true,
-  deadZone: 0.12, padSensitivity: 1, keySensitivity: 1, padCurve: 1.45, rumble: 0.8, gearbox: 'auto', fpsCap: 0, keys: structuredClone(DEFAULT_KEYS), best: {}, commentary: 'voice', voice: 1, found: {}, races: 0, wins: 0, onboarded: false, stars: {}, credits: 500, upgrades: { ...STOCK }, version: 6,
+  deadZone: 0.12, padSensitivity: 1, keySensitivity: 1, padCurve: 1.45, rumble: 0.8, gearbox: 'auto', fpsCap: 0, keys: structuredClone(DEFAULT_KEYS), best: {}, commentary: 'voice', voice: 1, found: {}, races: 0, wins: 0, onboarded: false, stars: {}, credits: 500, upgrades: { ...STOCK }, version: 8,
 });
 export function loadSettings(): Settings {
   const d = defaults();
@@ -53,6 +53,7 @@ export function loadSettings(): Settings {
     if (s.version < 5) { s.version = 5; delete s.assist; } // driving help was removed: the player does all the steering and braking
     if (s.version < 6) { s.version = 6; if (s.fpsCap === 60) s.fpsCap = 0; }
     if (s.version < 7) { s.version = 7; if (s.fpsCap < 0) s.fpsCap = 0; } // Auto is gone: it dropped to 60 in the middle of a race
+    if (s.version < 8) { s.version = 8; if (!s.paint || s.paint === 'carmine' || s.paint === CARS.find((c) => c.id === s.car)?.paint) s.paint = PAINTS[0].id; } // the partner skin is the new default; a colour the player picked stays
     if (s.quality !== 'auto' && !ladder.names.includes(s.quality)) { s.quality = 'auto'; delete s.tier; }
     if (s.tier && !ladder.names.includes(s.tier.name)) delete s.tier;
     if (s.car && !CARS.some((c) => c.id === s.car)) s.car = CARS[0].id; // the saved car was removed

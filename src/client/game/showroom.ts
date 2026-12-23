@@ -15,6 +15,8 @@ const S: Record<string, Showcase> = {
   gt3rs: { brand: 'Porsche', model: '911 GT3 RS', origin: 'euro', rarity: 'race', year: 2023 },
   rx7: { brand: 'Mazda', model: 'RX-7 FD', origin: 'jdm', rarity: 'tuner', year: 1993 },
   rx7han: { brand: 'Mazda', model: 'RX-7 VeilSide “Han”', origin: 'jdm', rarity: 'icon', year: 2006 },
+  rx7tuned: { brand: 'Mazda', model: 'RX-7 Tuned', origin: 'jdm', rarity: 'tuner', year: 1995 },
+  r35gt: { brand: 'Nissan', model: 'GT-R R35 GT V2', origin: 'jdm', rarity: 'tuner', year: 2017 },
   rs5: { brand: 'Audi', model: 'RS5', origin: 'euro', rarity: 'street', year: 2020 },
   roadster: { brand: 'Tesla', model: 'Roadster', origin: 'usa', rarity: 'hyper', year: 2020 },
   sian: { brand: 'Lamborghini', model: 'Sián FKP 37', origin: 'euro', rarity: 'hyper', year: 2020 },

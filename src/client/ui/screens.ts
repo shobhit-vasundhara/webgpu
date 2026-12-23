@@ -123,7 +123,7 @@ export function tracks(app: App) {
 const nameField = (app: App) => h('label.row', {}, 'Your name', h('input', { value: app.settings.name, maxLength: 16, oninput: (e: Event) => { app.settings.name = (e.target as HTMLInputElement).value.trim() || app.settings.name; app.save(); } }));
 const hex = (c: number) => `#${c.toString(16).padStart(6, '0')}`;
 /** A paint's button colours: one, or both of a skin's. */
-const swatch = (p: Paint) => `--c:${hex(p.color)};${p.second === undefined ? '' : p.skin === 'fade' ? `background:linear-gradient(135deg,${hex(p.color)},${hex(p.second)})` : p.skin === 'stripes' ? `background:linear-gradient(90deg,${hex(p.color)} 30%,${hex(p.second)} 30% 45%,${hex(p.color)} 45% 55%,${hex(p.second)} 55% 70%,${hex(p.color)} 70%)` : `background:linear-gradient(${p.skin === 'slash' ? 115 : 180}deg,${hex(p.color)} 52%,${hex(p.second)} 52%)`}`;
+const swatch = (p: Paint) => p.skin === 'sponsor' ? `--c:${hex(p.second!)};background:linear-gradient(115deg,${hex(p.second!)} 68%,#fff 68% 72%,${hex(p.color)} 72%)` : `--c:${hex(p.color)};${p.second === undefined ? '' : p.skin === 'fade' ? `background:linear-gradient(135deg,${hex(p.color)},${hex(p.second)})` : p.skin === 'stripes' ? `background:linear-gradient(90deg,${hex(p.color)} 30%,${hex(p.second)} 30% 45%,${hex(p.color)} 45% 55%,${hex(p.second)} 55% 70%,${hex(p.color)} 70%)` : `background:linear-gradient(${p.skin === 'slash' ? 115 : 180}deg,${hex(p.color)} 52%,${hex(p.second)} 52%)`}`;
 const paintRow = (app: App, after: () => void) => h('div.paints', {}, PAINTS.map((p) => h(p.id === app.settings.paint ? 'button.on' : 'button', { title: p.name, ariaLabel: `${p.name} paint`, style: swatch(p), onclick: () => { app.settings.paint = p.id; app.saveCar(); after(); } })));
 /** First visit: a name, a colour, then straight onto the road. */
 export function welcome(app: App) {
@@ -288,7 +288,7 @@ export function garage(app: App) {
     const hay = (c: CarSpec) => { const m = showcase(c); return `${c.name} ${m.brand} ${m.model} ${m.origin} ${ORIGIN[m.origin]} ${RARITY[m.rarity]} ${m.year ?? ''} ${carClass(rating(c))}-class ${c.tagline}`.toLowerCase(); };
     return CARS.filter((c) => f[2](c) && q.every((w) => hay(c).includes(w))).sort((a, b) => rating(a) - rating(b));
   };
-  const pick = (id: string, follow = true) => { const c = getCar(id); if (!open(id) || c.id === s.car) return; s.car = c.id; if (c.paint) s.paint = c.paint; app.audio.ui('select'); app.saveCar(); draw(follow); };
+  const pick = (id: string, follow = true) => { const c = getCar(id); if (!open(id) || c.id === s.car) return; s.car = c.id; if (c.paint && s.paint !== PAINTS[0].id) s.paint = c.paint; app.audio.ui('select'); app.saveCar(); draw(follow); };
   const step = (d: number) => { const l = list().filter((c) => open(c.id)); if (!l.length) return; const i = l.findIndex((c) => c.id === s.car); pick(l[(i + d + l.length) % l.length].id); };
   const keys = (e: KeyboardEvent) => {
     if (!el.isConnected) { removeEventListener('keydown', keys); return; }
@@ -309,8 +309,9 @@ export function garage(app: App) {
     if (car.livery) return null; // printed livery: nothing to choose, so no section
     const now = PAINTS.find((p) => p.id === s.paint), chip = (p: Paint) => h(p.id === s.paint ? 'button.on' : 'button', { title: p.name, ariaLabel: `${p.name} paint`, ariaPressed: String(p.id === s.paint), style: swatch(p), onclick: () => { s.paint = p.id; app.saveCar(); draw(); } });
     return h('div.section.skins', {}, h('p.section-label', {}, 'Paint and skins', now && h('b', {}, now.name)),
+      h('small.group', {}, 'Partner skin'), h('div.chips', {}, PAINTS.filter((p) => p.skin === 'sponsor').map((p) => { const b = chip(p); b.classList.add('wide'); b.append(h('img', { src: SPONSORS.find((x) => x.id === 'asosensor')!.logo, alt: '', draggable: false })); return b; })),
       h('small.group', {}, 'Colours'), h('div.chips', {}, PAINTS.filter((p) => !p.skin).map(chip)),
-      h('small.group', {}, 'Two-tone skins'), h('div.chips', {}, PAINTS.filter((p) => p.skin).map(chip)));
+      h('small.group', {}, 'Two-tone skins'), h('div.chips', {}, PAINTS.filter((p) => p.skin && p.skin !== 'sponsor').map(chip)));
   };
   let last = '';
   const draw = (follow = true) => {

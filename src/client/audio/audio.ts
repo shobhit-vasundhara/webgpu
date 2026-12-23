@@ -61,7 +61,7 @@ export class GameAudio {
   private engine(id: string) {
     let l = this.loops.get(id);
     if (!l && getCar(id).bike) this.loops.set(id, (l = renderEngine(this.ctx!, 10, 5))); // revs far higher than the cars: more firings per turn gives the pitch
-    if (!l) this.loops.set(id, (l = renderEngine(this.ctx!, /^(m4|e36|gt3rs|rx7|rs5|mcl35|r35|p9\d+|jzx100|amr23)$/.test(id) ? 6 : 8, id.length * 7 + id.charCodeAt(0))));
+    if (!l) this.loops.set(id, (l = renderEngine(this.ctx!, /^(m4|e36|gt3rs|rx7|rx7tuned|rs5|mcl35|r35|r35gt|p9\d+|jzx100|amr23)$/.test(id) ? 6 : 8, id.length * 7 + id.charCodeAt(0))));
     return l;
   }
   startRace(me: CarView, all: CarView[]) {

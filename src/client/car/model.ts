@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { attribute, fwidth, positionGeometry, step, uniform, vec3, float, mix, normalView, positionViewDirection, positionLocal, pow, smoothstep, uv, time, sin, normalWorldGeometry, positionWorld, cameraPosition, reflect, fract, texture, color as tslColor, output, vec4 } from 'three/tsl';
+import { attribute, fwidth, positionGeometry, step, uniform, vec3, float, mix, normalView, positionViewDirection, positionLocal, pow, smoothstep, uv, time, sin, normalWorldGeometry, positionWorld, cameraPosition, reflect, fract, texture, color as tslColor, output, select, vec2, vec4 } from 'three/tsl';
 import { grain } from '../render/noise';
 import { detail } from '../render/quality';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -9,6 +9,7 @@ import { BODY, getCar, PAINTS, type CarSpec } from '../../shared/cars';
 import type { Assets } from '../render/assets';
 import { extras } from '../render/extras';
 import { farMaterial, flatten, plain } from './far';
+import { ART, sponsorArt } from './sponsor-art';
 
 /** A one-off loader for player-supplied files: never touches the Assets URL cache. */
 const customLoader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
@@ -107,7 +108,7 @@ const calm = <T extends THREE.Material>(m: T, most = 1.7): T => {
   const edge = smoothstep(0, 0.25, normalView.dot(positionViewDirection));
   (m as any).outputNode = vec4(output.rgb.min(vec3(mix(float(most * 0.16), float(most), edge))), output.a); return m;
 };
-const SKINS = ['stripes', 'fade', 'slash', 'split'];
+const SKINS = ['stripes', 'fade', 'slash', 'split', 'sponsor'];
 /** Painted panels get their place on the car as an attribute, since each part's own coordinates are squeezed and shifted. */
 function inCarSpace(src: THREE.Object3D) {
   src.updateWorldMatrix(true, true); const inv = new THREE.Matrix4().copy(src.matrixWorld).invert(), M = new THREE.Matrix4(), v = new THREE.Vector3();
@@ -126,6 +127,12 @@ function release(o: THREE.Object3D, textures = false) {
     for (const x of [m.material].flat()) { if (textures) for (const t of Object.values(x)) if ((t as THREE.Texture | null)?.isTexture) (t as THREE.Texture).dispose(); x.dispose(); }
   });
 }
+/** The sponsor's logo on cars where the usual place does not suit: its height on the doors and on the tail in metres (tail 9:
+ *  no room for one), then its centre and width on the doors as shares of half the wheelbase. */
+const LOGO: Record<string, [door: number, tail: number, centre?: number, wide?: number]> = {
+  m4: [0.62, 0.755], rx7: [0.62, 0.6], rx7tuned: [0.62, 0.6], e36: [0.62, 0.87], gt3rs: [0.62, 0.64], rs5: [0.62, 0.73], roadster: [0.62, 0.72], nsx: [0.62, 0.65],
+  sian: [0.6, 9, 0.4, 0.42], svj: [0.62, 9], noire: [0.62, 9], supersport: [0.4, 9, 0.27, 0.52],
+};
 const FORE = new THREE.Vector3(0, 0, 1), SIDE = new THREE.Vector3(1, 0, 0), LEAN = new THREE.Quaternion(), LIFT = new THREE.Quaternion();
 const SHOWCASE = 1.8; // times the scene's reflections, on the parked car only
 const WHEELS = ['WheelFrontL', 'WheelFrontR', 'WheelRearL', 'WheelRearR'];
@@ -144,6 +151,8 @@ export class CarModel {
   readonly sky = uniform(1);
   private paintColor = uniform(new THREE.Color());
   private skinColor = uniform(new THREE.Color()); private skinKind = uniform(0);
+  /** Where the sponsor skin's logos sit: middle between the axles, half the distance between them, height on the doors and on the tail. */
+  private logoAt = uniform(new THREE.Vector4(0.09, 1.4, 0.62, 0.8)); private logoFit = uniform(new THREE.Vector2(0.16, 0.8));
   private brake = uniform(0); private head = uniform(1); private flame = uniform(0); private warm = uniform(0);
   private flames = new THREE.Group();
   /** Where the exhausts end, in the chassis frame. */
@@ -224,6 +233,7 @@ export class CarModel {
     const e = EXHAUST[spec.model] ?? spec.exhaust ?? [0.45, 0.3, -spec.hull.rear + 0.1]; this.exhausts = [-1, 1].filter((x) => !e[3] || x === e[3]).map((x) => new THREE.Vector3(x * e[0], e[1], e[2])); this.buildFlames(-spec.hull.rear);
     this.chassis.add(this.flames);
     this.shadow = this.groundShadow(); this.shadow.scale.set(spec.hull.halfWidth / 1.12, 1, (spec.hull.front + spec.hull.rear) / 4.34); this.shadow.position.z = (spec.hull.front - spec.hull.rear) / 2; this.root.add(this.shadow);
+    const [f, , r] = this.wheels, z = spec.bike ? 2.1 : 1, [door, tail, centre = 0.16, wide = 0.8] = LOGO[spec.model] ?? [0.62, 0.8]; this.logoFit.value.set(centre, wide); this.logoAt.value.set(((f.z + r.z) / 2) * z, ((f.z - r.z) / 2) * z, door, tail);
     this.setPaint(paint);
   }
 
@@ -261,7 +271,25 @@ export class CarModel {
     // The tail in the second colour behind a raked edge, with two thin bars ahead of it.
     const bar = (at: number, w: number): any => soft(float(w).sub(lean.sub(at).abs())), slash = soft(float(-0.35).sub(lean)).max(bar(-0.17, 0.055)).max(bar(0.06, 0.03));
     const split = soft(p.z.mul(-0.1).add(0.52).sub(p.y));
-    return mix(this.paintColor, this.skinColor, stripes.mul(is(1)).add(fade.mul(is(2))).add(slash.mul(is(3))).add(split.mul(is(4))).clamp(0, 1));
+    const two = mix(this.paintColor, this.skinColor, stripes.mul(is(1)).add(fade.mul(is(2))).add(slash.mul(is(3))).add(split.mul(is(4))).clamp(0, 1));
+    return mix(two, this.sponsor(p, soft), is(5));
+  }
+
+  /** The sponsor skin: navy, with the tail in the brand's blue behind a white edge and a pulse of thinning bars ahead of
+   *  it, and the logo on both doors, the bonnet and the tail. One texture read, whichever of them a point belongs to. */
+  private sponsor(p: any, soft: (d: any) => any): any {
+    const at: any = this.logoAt, fit: any = this.logoFit, tall = this.frame !== this.root ? 2.1 : 1, z = p.z.sub(at.x), lean = z.add(p.y.sub(0.6).mul(0.9)), edge = at.y.negate().add(0.42);
+    const bar = (d: number, w: number): any => soft(float(w).sub(lean.sub(edge.add(d)).abs()));
+    const blue = soft(edge.sub(lean)).max(bar(0.17, 0.045)).max(bar(0.29, 0.028)).max(bar(0.385, 0.014)), white = bar(0.03, 0.03);
+    const base = mix(mix(this.skinColor, this.paintColor, blue), vec3(0.82), white);
+    const { W, H, full, mark, name } = ART, px = (a: number) => a / W, py = (a: number) => 1 - a / H;
+    // Sizes in metres: the logo across a door, the mark on the bonnet, the name across the tail.
+    const spot = (b: typeof full, wide: any, u: any, v: any): any => { const U = u.div(wide), V = v.div(wide); return { uv: vec2(U.mul(b.w / W).add(px(b.x)), V.mul(b.w / H).add(py(b.y))), on: step(U.abs(), 0.52).mul(step(V.abs(), (0.54 * b.h) / b.w)) }; };
+    const side = spot(full, at.y.mul(fit.y), z.sub(at.y.mul(fit.x)).mul(p.x.sign()).negate(), p.y.sub(at.z).mul(tall)), nose = spot(mark, float(0.5), p.x, z.sub(at.y.add(0.12)).negate()), tail = spot(name, float(0.62), p.x.negate(), p.y.sub(at.w));
+    const front = z.greaterThan(at.y.sub(0.35)), back = z.lessThan(at.y.negate().sub(0.38));
+    const read: any = texture(sponsorArt(), select(front, nose.uv, select(back, tail.uv, side.uv))).rgb.mul(select(front, nose.on, select(back, tail.on, side.on)));
+    const art = select(back, vec3(read.b.mul(1.2).min(1)), read); // all white on the tail, where the blue half would vanish
+    return base.mul(float(1).sub(art.b.mul(1.25).min(1))).add(art.mul(0.95));
   }
 
   /** Tunnel lighting: diffuse light from above, plus the reflection of each ceiling lamp sweeping along the body. */
@@ -334,6 +362,7 @@ export class CarModel {
     else if (s.name === 'Headglass') { m.map = m.normalMap = m.roughnessMap = m.metalnessMap = null; m.color.setHex(0x7d858b); m.metalness = 0.7; m.roughness = 0.14; m.emissiveNode = vec3(0.95, 0.97, 1).mul(pow(normalView.dot(positionViewDirection).clamp(0, 1), float(3))).mul(this.head.mul(0.3)); }
     else if (s.name === 'Brakelight Side') { m.color.setHex(0x4a0303); m.roughness = 0.15; m.metalness = 0; m.emissiveNode = vec3(0.25, 0.005, 0.003).mul(this.brake.add(0.3)); }
     else if (s.name === 'Grille') { m.map = null; m.color.setHex(0x0a0b0c); m.metalness = 0; m.roughness = 0.5; m.metalnessMap = m.roughnessMap = null; }
+    else if (s.name === 'Brakelight Clear') { m.color.setHex(0x9c0806); m.emissiveNode = vec3(1, 0.02, 0.01).mul(this.brake.mul(4.5).add(0.35)); } // white artwork, tinted red
     else if (s.name === 'Brakelight') m.emissiveNode = vec3(1, 0.02, 0.01).mul(this.brake.mul(4.5).add(0.9));
     else if (s.name === 'Headlight') m.emissiveNode = vec3(0.85, 0.93, 1).mul(this.head.mul(1.1));
     else if (s.name === 'Signallight') m.emissiveNode = vec3(1, 0.05, 0.01).mul(this.brake.mul(3).add(0.5));

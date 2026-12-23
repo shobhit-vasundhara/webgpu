@@ -7,7 +7,8 @@
 // comes out backwards), rot (quarter turns), scale, mass, topSpeed, torque, paint (material name), glass/drop (lists of
 // material names), paintable (true: the body takes garage paint instead of keeping its artwork), factoryPaint (paint id it
 // starts in), wheelInset (metres: the tyres' inner face, when body panels spin with a wheel), rearLikeFront (rear tyres
-// copy the front ones when measured wrong), and the CarSpec fields.
+// copy the front ones when measured wrong), lamps (list of { mat, as, from, to, below }: triangles of that material between
+// those z and under that height, in metres, become the game material `as`: Brakelight, Brakelight Clear for white artwork, Lamp, Lens), and the CarSpec fields.
 import { NodeIO, getBounds } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { MeshoptDecoder } from 'meshoptimizer';
@@ -214,7 +215,7 @@ async function measure(src, over) {
   if (over.rearLikeFront) for (const t of w) if (t.end < 0 && !t.exact) { const f = w.find((q) => q.end > 0 && q.side === t.side); Object.assign(t, { r: f.r, y: f.y, x0: f.x0, x1: f.x1 }); }
   if (over.wheelInset) for (const t of w) if (!t.exact) { if (t.side > 0) t.x0 = Math.max(t.x0, over.wheelInset); else t.x1 = Math.min(t.x1, -over.wheelInset); }
   return {
-    doc, info: { scale, rot, x: -mid[0] * scale, y: -mid[1] * scale, z: -mid[2] * scale - zMid, wheels: w, glass: over.glass ?? glass, drop: over.drop ?? [...drop, ...ground], exhaust, paint, ...(over.paintable ? { paintable: true } : {}) },
+    doc, info: { scale, rot, x: -mid[0] * scale, y: -mid[1] * scale, z: -mid[2] * scale - zMid, wheels: w, glass: over.glass ?? glass, drop: over.drop ?? [...drop, ...ground], exhaust, paint, ...(over.paintable ? { paintable: true } : {}), ...(over.lamps ? { lamps: over.lamps } : {}) },
   };
 }
 function turnPoint(car, p) {
@@ -256,7 +257,7 @@ async function add(id, src, over, extras) {
     ...(exhaust ? { exhaust } : {}), stars: 0,
     ...(extras.author ? { credit: `“${extras.title ?? title(basename(src))}” by ${extras.author.replace(/\s*\(http.*\)$/, '')}${extras.license ? `, ${extras.license.replace(/\s*\(http.*\)$/, '')}` : ''}.` } : {}),
   };
-  for (const [k, v] of Object.entries(over)) if (!['rot', 'flip', 'scale', 'paint', 'glass', 'drop', 'id', 'paintable', 'factoryPaint', 'wheelInset', 'rearLikeFront'].includes(k)) spec[k] = v;
+  for (const [k, v] of Object.entries(over)) if (!['rot', 'flip', 'scale', 'paint', 'glass', 'drop', 'id', 'paintable', 'factoryPaint', 'wheelInset', 'rearLikeFront', 'lamps'].includes(k)) spec[k] = v;
   if (over.paintable) { spec.livery = false; if (over.factoryPaint) spec.paint = over.factoryPaint; }
   // One at a time: several cars may be building at once. A rebuilt car keeps its place in the list.
   await (saving = saving.then(async () => { const list = await registry(), at = list.findIndex((c) => c.id === id); if (at < 0) list.push(spec); else list[at] = spec; await save(list); }));

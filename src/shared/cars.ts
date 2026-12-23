@@ -222,9 +222,11 @@ export function tune(spec: CarSpec, up: Upgrades): TunedSpec {
   return { ...spec, cap, nitroCap, nitroBurn: 3.4 + n * 0.35, finalDrive, torque: ((spec.torque * spec.finalDrive) / finalDrive) * (1.08 + e * 0.05), gripFront: spec.gripFront * (1.2 + g * 0.03), gripRear: spec.gripRear * (1.24 + g * 0.03), nitroThrust: spec.nitroThrust * (1 + n * 0.06) };
 }
 
-export type Skin = 'stripes' | 'fade' | 'slash' | 'split';
+export type Skin = 'stripes' | 'fade' | 'slash' | 'split' | 'sponsor';
 export interface Paint { id: string; name: string; color: number; skin?: Skin; second?: number }
 export const PAINTS: Paint[] = [
+  // The first is what a new player starts with: the partner's blue and navy with its logo (client/car/sponsor-art.ts).
+  { id: 'skin-asosensor', name: 'ASO Sensor', color: 0x0ea5e9, skin: 'sponsor', second: 0x06243c },
   { id: 'carmine', name: 'Carmine', color: 0x9a0606 }, { id: 'solar', name: 'Solar', color: 0xe05a00 },
   { id: 'azure', name: 'Azure', color: 0x0a3fa8 }, { id: 'verdant', name: 'Verdant', color: 0x07512f },
   { id: 'pearl', name: 'Pearl', color: 0xc9ccd1 }, { id: 'graphite', name: 'Graphite', color: 0x24272b },

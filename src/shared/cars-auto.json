@@ -1146,5 +1146,99 @@
     },
     "stars": 0,
     "credit": "“Maruti Suzuki Zen x Outlaw Project” by subink, CC BY 4.0, via Sketchfab and Objaverse. Modified."
+  },
+  {
+    "id": "rx7tuned",
+    "name": "Mazda RX-7 Tuned",
+    "tagline": "Wide-body FD with a carbon wing. Loves to go sideways",
+    "livery": false,
+    "kit": "street",
+    "model": "rx7tuned",
+    "hull": {
+      "halfWidth": 0.97,
+      "front": 2.2,
+      "rear": 2.19
+    },
+    "mass": 1210,
+    "torque": 810,
+    "gears": [
+      3.2,
+      2.3,
+      1.75,
+      1.38,
+      1.12,
+      0.92
+    ],
+    "finalDrive": 3.5,
+    "drag": 0.6,
+    "downforce": 2,
+    "gripFront": 1.78,
+    "gripRear": 1.77,
+    "driveFront": 0,
+    "topSpeed": 224,
+    "nitroThrust": 7.4,
+    "driftAngle": 0.82,
+    "stats": {
+      "speed": 0.87,
+      "acceleration": 0.88,
+      "handling": 0.82,
+      "drift": 0.95,
+      "nitro": 0.8
+    },
+    "exhaust": [
+      0.5156639845162346,
+      0.3270881518291959,
+      -2.1259809224123223
+    ],
+    "stars": 0,
+    "credit": "“Mazda RX-7 Tuned” by Naudaff3D, Sketchfab Standard License, via Sketchfab. Modified.",
+    "paint": "carmine"
+  },
+  {
+    "id": "r35gt",
+    "name": "Nissan GT-R R35 GT V2",
+    "tagline": "Track-built R35. Twin turbo, all-wheel drive",
+    "livery": true,
+    "kit": "street",
+    "model": "r35gt",
+    "hull": {
+      "halfWidth": 1.03,
+      "front": 2.48,
+      "rear": 2.35
+    },
+    "mass": 1500,
+    "torque": 960,
+    "gears": [
+      3.15,
+      2.22,
+      1.67,
+      1.32,
+      1.07,
+      0.89,
+      0.75
+    ],
+    "finalDrive": 3.5,
+    "drag": 0.6,
+    "downforce": 2.4,
+    "gripFront": 1.8,
+    "gripRear": 1.9,
+    "driveFront": 0.45,
+    "topSpeed": 234,
+    "nitroThrust": 7.4,
+    "driftAngle": 0.63,
+    "stats": {
+      "speed": 0.92,
+      "acceleration": 0.95,
+      "handling": 0.87,
+      "drift": 0.6,
+      "nitro": 0.8
+    },
+    "exhaust": [
+      0.7707402825355529,
+      0.12705943174660206,
+      2.078915750954547
+    ],
+    "stars": 0,
+    "credit": "“Nissan GT-R R35 GT V2” by blakebella, CC BY-NC-ND 4.0, via Sketchfab. Modified."
   }
 ]
