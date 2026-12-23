@@ -15,7 +15,7 @@ export class NameTags {
   private tags: { view: CarView; el: HTMLElement; clear: boolean; shown: number; x: number; y: number; d: number; scale: number; width: number; lift: number }[] = [];
   private p = new Vector3(); private turn = 0;
 
-  constructor(private view: RaceView) {
+  constructor(private view: RaceView, private tint?: (c: CarView['car']) => string | undefined) {
     const { session } = view;
     for (const v of view.views) {
       const r = session.racers.find((x) => x.id === v.car.id); if (!r || r.id === session.localId) continue;
@@ -31,8 +31,9 @@ export class NameTags {
     const check = this.turn++ % n; // one line of sight per frame
     this.tags.forEach((t, k) => {
       p.copy(t.view.pos); p.y += 1.35; const d = p.distanceTo(camera.position);
-      let shown = t.view.car.active && d < FAR ? Math.min(1, (FAR - d) / (FAR - NEAR)) : 0;
+      let shown = t.view.car.active && !this.view.gone(t.view.car) && t.view !== this.view.watched && d < FAR ? Math.min(1, (FAR - d) / (FAR - NEAR)) : 0;
       if (shown && k === check) t.clear = this.sees(p);
+      if (this.tint && k === check) { const c = this.tint(t.view.car) ?? ''; if (t.el.dataset.c !== c) { t.el.dataset.c = c; t.el.style.background = c; t.el.style.color = c ? '#0a0c0f' : ''; } }
       if (!t.clear) shown = 0;
       p.project(camera); if (p.z > 1 || Math.abs(p.x) > 1.1 || Math.abs(p.y) > 1.1) shown = 0;
       shown = Math.round(shown * 20) / 20;

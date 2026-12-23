@@ -16,6 +16,15 @@ export interface Goal {
   order?: () => SimCar[];
   /** Board column for each car. Default: time gap to the local car. */
   label?: (car: SimCar) => string;
+  // --- Party modes (game/party-show.ts). A race or a drift sets none of these.
+  /** Replaces the board column for the cars it returns something for. */
+  note?: (car: SimCar) => string | undefined;
+  /** Colour of a car on the map, the board and its name tag: its side, or the bomb. */
+  tint?: (car: SimCar) => string | undefined;
+  /** Not decided by laps: no lap counter. */
+  timed?: boolean;
+  /** Any direction is allowed: no wrong-way warning. */
+  free?: boolean;
 }
 /** In-race display. Writes to the DOM only when a value changes. */
 export class Hud {
@@ -44,10 +53,10 @@ export class Hud {
       if (!mine) { dot.setAttribute('style', `fill:#${(PAINTS.find((p) => p.id === r.paint) ?? PAINTS[0]).color.toString(16).padStart(6, '0')}`); if (r.human) { const label = svg('text', { x: 6.5, y: 2.6 }); label.textContent = r.name; g.append(label); } }
       this.dots.set(r.id, g); s.append(g);
     }
-    this.goal = goal; this.brief.append(h('b', {}, goal.title), h('span', {}, goal.text), h('small', {}, `${t.def.name}, ${(t.length * sim0.laps / 1000).toFixed(1)} km`));
+    this.goal = goal; this.brief.append(h('b', {}, goal.title), h('span', {}, goal.text), h('small', {}, goal.timed ? t.def.name : `${t.def.name}, ${(t.length * sim0.laps / 1000).toFixed(1)} km`));
     this.rows = session.racers.map(() => { const li = h('li', {}, h('b'), h('span'), h('em')); this.board.append(li); return li; });
-    this.tags = new NameTags(view);
-    this.el = h('div.hud', {}, this.tags.el, h('div.tl', {}, h('div.place', {}, this.pos, this.of), this.board), h('div.tr', {}, h('div.lap', {}, h('label', {}, 'Lap'), this.lap, this.lapOf), h('div.gates', {}, this.gates), this.time, this.best, this.net),
+    this.tags = new NameTags(view, goal.tint);
+    this.el = h(goal.timed ? 'div.hud.nolaps' : 'div.hud', {}, this.tags.el, h('div.tl', {}, h('div.place', {}, this.pos, this.of), this.board), h('div.tr', {}, h('div.lap', {}, h('label', {}, 'Lap'), this.lap, this.lapOf), h('div.gates', {}, this.gates), this.time, this.best, this.net),
       h('div.bl', {}, s as unknown as HTMLElement), h('div.br', {}, h('div.dial', {}, this.gear, this.speed, h('span', {}, settings.units === 'kmh' ? 'km/h' : 'mph')), this.revs, h('div.nrow', {}, h('label', {}, 'Nitro'), this.nitroBox)),
       this.count, this.drift, this.msg, this.brief, this.pops, this.turn, this.goalEl, h('div.score', {}, this.score, h('span', {}, 'style')), h('button.pause', { onclick: onPause, ariaLabel: 'Pause', tabIndex: -1 }, h('i'), h('i')));
   }
@@ -70,35 +79,40 @@ export class Hud {
     this.gear.classList.toggle('man', manual); this.revs.classList.toggle('shift', cue);
     if (this.revs.dataset.n !== String(lit)) { this.revs.dataset.n = String(lit); [...this.revs.children].forEach((c, i) => { c.className = i < lit ? (i > REV * 0.84 ? 'hot' : 'on') : ''; }); }
     this.nitro.style.transform = `scaleX(${st.nitro.toFixed(3)})`; this.nitroBox.classList.toggle('burn', !!st.boosting);
-    for (const c of sim.cars) { const p = c.body.translation(), [x, y] = this.map.at(p.x, p.z), d = this.dots.get(c.id); d?.setAttribute('transform', `translate(${x.toFixed(1)} ${y.toFixed(1)})`); d?.setAttribute('display', c.active ? 'inline' : 'none'); }
+    for (const c of sim.cars) { const p = c.body.translation(), [x, y] = this.map.at(p.x, p.z), d = this.dots.get(c.id); d?.setAttribute('transform', `translate(${x.toFixed(1)} ${y.toFixed(1)})`); d?.setAttribute('display', c.active && !this.view.gone(c) ? 'inline' : 'none'); }
 
     this.boardAt -= dt;
     if (this.boardAt < 0) {
       this.boardAt = 0.25; const mine = sim.distance(me);
       this.rows.forEach((li, i) => {
         const c = rank[i]; li.hidden = !c; if (!c) return; const r = session.racers.find((x) => x.id === c.id)!;
-        this.set(li.children[0], String(i + 1)); this.set(li.children[1], r.name); li.classList.toggle('me', c === me);
-        const gap = (sim.distance(c) - mine) / Math.max(25, Math.abs(me.tel.speed)); this.set(li.children[2], this.goal.label ? this.goal.label(c) : c === me ? '' : c.progress.finish ? 'FIN' : `${gap > 0 ? '-' : '+'}${Math.abs(gap).toFixed(1)}`);
+        this.set(li.children[0], String(i + 1)); this.set(li.children[1], r.name); li.classList.toggle('me', c === me); if (this.goal.tint) { li.classList.add('tinted'); this.colour(li, c); }
+        const gap = (sim.distance(c) - mine) / Math.max(25, Math.abs(me.tel.speed)); this.set(li.children[2], this.goal.note?.(c) ?? (this.goal.label ? this.goal.label(c) : c === me ? '' : c.progress.finish ? 'FIN' : `${gap > 0 ? '-' : '+'}${Math.abs(gap).toFixed(1)}`));
       });
     }
     // Countdown follows the race clock, which is the server's clock when online.
     const left = Math.ceil((sim.startTick - sim.tick) / TICK_RATE);
     if (Number.isFinite(left) && left !== this.lastCount && left <= 3) { if (left > 0 || this.lastCount === 1) { this.onBeep?.(left <= 0); this.set(this.count, left > 0 ? String(left) : 'GO'); this.count.className = left > 0 ? 'count n' + (left % 2) : 'count go'; } else if (left < 0) this.set(this.count, ''); this.lastCount = left; }
     if (pr.lap > this.lapNo) {
-      const t = race - this.lapStart; if (this.lapNo > 0) { this.lapBest = this.lapBest ? Math.min(this.lapBest, t) : t; this.set(this.best, `Best lap ${clock(this.lapBest)}`); this.say(pr.lap === sim.laps ? 'Final lap' : `Lap ${clock(t)}`); this.onLap?.(); }
+      const t = race - this.lapStart; if (this.lapNo > 0) { this.lapBest = this.lapBest ? Math.min(this.lapBest, t) : t; this.set(this.best, `Best lap ${clock(this.lapBest)}`); if (!this.goal.timed) { this.say(pr.lap === sim.laps ? 'Final lap' : `Lap ${clock(t)}`); this.onLap?.(); } }
       this.lapNo = pr.lap; this.lapStart = race;
     }
     // The last lap ends at the line, not at the start of another one.
     if (pr.finish && !this.over) { this.over = true; const t = pr.finish * DT - this.lapStart; if (!this.lapBest || t < this.lapBest) { this.lapBest = t; this.set(this.best, `Best lap ${clock(t)}`); } }
     const i = Math.max(0, st.hint), v = me.body.linvel(), along = v.x * sim.track.tx[i] + v.z * sim.track.tz[i];
-    this.wrong = along < -5 && st.gear > 0 && !pr.finish ? this.wrong + dt : 0; this.flash = Math.max(0, this.flash - dt);
+    this.wrong = along < -5 && st.gear > 0 && !pr.finish && !this.goal.free ? this.wrong + dt : 0; this.flash = Math.max(0, this.flash - dt);
     this.set(this.msg, !connected ? 'Connection lost. Reconnecting' : this.wrong > 0.8 ? 'Wrong way' : this.flash > 0 ? this.cache.get(this.msg) ?? '' : ''); this.msg.classList.toggle('bad', !connected || this.wrong > 0.8);
     const live = Math.round(this.style.live); if (live > 15) this.set(this.drift, `Drift ${live}`); this.drift.classList.toggle('on', live > 15);
     this.set(this.score, (this.style.total + live).toLocaleString('en')); this.set(this.goalEl, race > 0 ? this.goal.live?.() ?? '' : ''); this.brief.classList.toggle('off', race > -3.1);
     // Corner warning, early enough to brake.
     let bend = 0; const speed = Math.abs(me.tel.speed), t = sim.track; for (let d = 25; d < 35 + speed * 2.2; d += 6) { const c = t.curvature[(i + Math.round(d / t.step)) % t.count]; if (Math.abs(c) > Math.abs(bend)) bend = c; }
-    const sharp = Math.abs(bend) * speed * speed > 21 && Math.abs(bend) > 0.009 && race > 0 && !pr.finish; this.turn.className = `turn${sharp ? ' on' : ''}${this.turn.classList.contains('left') ? ' left' : ''}${Math.abs(bend) > 0.017 ? ' tight' : ''}`; if (sharp) this.turn.classList.toggle('left', bend > 0);
+    const sharp = Math.abs(bend) * speed * speed > 21 && Math.abs(bend) > 0.009 && race > 0 && !pr.finish && !(this.goal.free && along < 0) && !me.benched; this.turn.className = `turn${sharp ? ' on' : ''}${this.turn.classList.contains('left') ? ' left' : ''}${Math.abs(bend) > 0.017 ? ' tight' : ''}`; if (sharp) this.turn.classList.toggle('left', bend > 0);
     this.set(this.net, session.online ? `${Math.round(ping)} ms` : '');
+  }
+  /** Party modes: a car's colour on the board and the map follows its side. */
+  private colour(li: HTMLElement, c: SimCar) {
+    const v = this.goal.tint!(c) ?? '', name = li.children[1] as HTMLElement; if (name.dataset.c !== v) { name.dataset.c = v; name.style.color = v; }
+    const dot = this.dots.get(c.id)?.firstElementChild as SVGElement | undefined; if (dot && v && dot.dataset.c !== v) { dot.dataset.c = v; dot.style.fill = v; } else if (dot && !v && dot.dataset.c) { delete dot.dataset.c; const r = this.view.session.racers.find((x) => x.id === c.id); dot.style.fill = c === this.view.local.car ? '' : `#${(PAINTS.find((p) => p.id === r?.paint) ?? PAINTS[0]).color.toString(16).padStart(6, '0')}`; }
   }
   pop(text: string, pts: number, kind: string) { const e = h('div.' + kind, {}, text, pts ? h('b', {}, `+${pts}`) : null); this.pops.append(e); while (this.pops.children.length > 3) this.pops.firstChild!.remove(); setTimeout(() => e.remove(), 1700); }
   say(t: string) { this.cache.set(this.msg, t); this.msg.textContent = t; this.flash = 2.4; }

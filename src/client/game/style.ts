@@ -25,7 +25,7 @@ export class Style {
     const { sim } = this.session, { state: st, tel } = this.me; this.t += dt;
     // A slide still held over the line counts, the same as on the race server.
     if (this.me.progress.finish && this.meter.slide) this.drifted(this.meter.bank());
-    if (sim.tick < sim.startTick || this.me.progress.finish) return;
+    if (sim.tick < sim.startTick || this.me.progress.finish || this.me.benched) return;
     const b = this.me.bonus;
     if (b.tick > this.bonusTick) { this.bonusTick = b.tick; if (b.kind === BONUS_LAUNCH) this.add('Perfect launch', 150); else this.add('Clean shift', 25); }
     // A shortcut pays once a lap: finding the way in is the skill, not looping through it.

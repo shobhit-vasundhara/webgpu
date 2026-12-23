@@ -32,6 +32,16 @@ export class SimCar {
   knocked = { by: -1, tick: -1 };
   /** Out of contact with other cars, while spinning or once finished online. Follows the state, so a rewind puts it right. */
   ghost = false;
+  /** Party modes only (party.ts), set by the referee's state; as they stand here they change nothing. Out of the game: drives
+   *  on without touching anyone. Speed limit shared by the field, m/s, 0 for the car's own. Chasing: an extra push and nitro. */
+  benched = false; level = 0; hunter = false;
+  private levelled?: { of: TunedSpec; at: number; spec: TunedSpec };
+  /** The spec to drive with: the car's own, or the same car held to the field's speed. */
+  get drives(): TunedSpec {
+    const { spec, level } = this; if (!level) return spec;
+    if (this.levelled?.of !== spec || this.levelled.at !== level) this.levelled = { of: spec, at: level, spec: { ...spec, cap: level, nitroCap: level + spec.nitroCap - spec.cap } };
+    return this.levelled.spec;
+  }
   constructor(readonly id: number, readonly body: RAPIER.RigidBody, specId: string, readonly up: Upgrades) { this.spec = tune(getCar(specId), up); }
 }
 /** Full per-car state as a flat array, used by snapshots and rollback. */
@@ -116,7 +126,8 @@ export class RaceSim {
       const pr = c.progress;
       pr.cooldown = Math.max(0, pr.cooldown - DT);
       if (c.input.flags & F_RECOVER && !pr.cooldown && !locked) this.recover(c);
-      stepVehicle(c.body, c.state, c.spec, c.input, this.track, c.tel, locked);
+      stepVehicle(c.body, c.state, c.drives, c.input, this.track, c.tel, locked);
+      if (c.level && !locked) this.carry(c);
       if (c.tel.bonus) c.bonus = { kind: c.tel.bonus, tick: this.tick };
     }
     if (this.rules.contact) this.spins();
@@ -125,10 +136,19 @@ export class RaceSim {
     for (const c of this.cars) if (c.active) this.advance(c, locked);
   }
 
+  /** Party modes with levelled engines: helps a car that is slower by nature, and whoever is chasing, up to the shared speed. */
+  private carry(c: SimCar) {
+    if (c.hunter) c.state.nitro = Math.min(1, c.state.nitro + 0.045 * DT);
+    const short = c.hunter || c.spec.cap < c.level, v = c.tel.speed;
+    if (!short || c.state.air > 0.1 || c.state.spin || v < 6 || c.input.throttle < 0.5 || c.input.brake > 0.1) return;
+    const f = rotate(c.body.rotation(), vec(0, 0, 1)), k = c.spec.mass * 4.5 * clamp01((c.level - v) / 8) * (1 - 0.7 * Math.abs(c.state.steer)) * DT;
+    c.body.applyImpulse(vec(f.x * k, f.y * k, f.z * k), true);
+  }
+
   /** A car in a full-turn spin knocks out every rival its ends sweep over. The spinning cars themselves leave the contact
    *  solver: a tail coming round at 30 m/s would fling the other car into the air instead of across the road. */
   private spins() {
-    const out = (c: SimCar) => this.finishedGhosts && c.progress.finish > 0;
+    const out = (c: SimCar) => c.benched || (this.finishedGhosts && c.progress.finish > 0);
     for (const a of this.cars) {
       const ghost = a.state.spin !== 0 || out(a);
       if (ghost !== a.ghost) { a.ghost = ghost; a.body.collider(0).setCollisionGroups(ghost ? NO_CONTACT : CONTACT); }
@@ -161,7 +181,7 @@ export class RaceSim {
       if (a.tel.speed > 30) {
         const p = a.body.translation(), f = rotate(a.body.rotation(), vec(0, 0, 1));
         for (const b of this.cars) {
-          if (a === b || !b.active) continue;
+          if (a === b || !b.active || b.benched) continue;
           const o = b.body.translation(), x = o.x - p.x, z = o.z - p.z, ahead = x * f.x + z * f.z;
           if (ahead > 4 && ahead < 32 && Math.abs(x * f.z - z * f.x) < 1.8) d = Math.max(d, clamp01((36 - ahead) / 18));
         }

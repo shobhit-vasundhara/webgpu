@@ -49,7 +49,7 @@ const round = async (n, drift) => {
   await Promise.all(all.map((x) => x.p.waitForSelector('.results', { timeout: 300000 }))); clearInterval(flick);
   await Promise.all(stops.map((stop) => stop()));
   await host.p.waitForTimeout(1200);
-  const rows = await Promise.all(all.map((x) => x.p.evaluate(() => [...document.querySelectorAll('.results > ol li')].map((l) => l.innerText.replace(/\s+/g, ' ')))));
+  const rows = await Promise.all(all.map((x) => x.p.evaluate(() => [...document.querySelectorAll('.results .order li')].map((l) => l.innerText.replace(/\s+/g, ' ')))));
   const tables = await Promise.all(all.map(table));
   log(`round ${n}: results`, rows[0].join(' | ')); log(`round ${n}: table host`, JSON.stringify(tables[0]), 'guest', JSON.stringify(tables[1]));
   if (JSON.stringify(rows[0]) !== JSON.stringify(rows[1]) || JSON.stringify(tables[0]) !== JSON.stringify(tables[1])) throw Error('players see different results');
@@ -61,14 +61,14 @@ const round = async (n, drift) => {
 
 await round(1, false);
 await host.click(/^Next: round 2 of 3/); await Promise.all(all.map((x) => x.p.waitForSelector('.codebar', { timeout: 30000 })));
-log('lobby after round 1:', await guest.p.textContent('.grid-head'), '|', await guest.p.evaluate(() => [...document.querySelectorAll('.drivers li')].map((l) => l.innerText.replace(/\s+/g, ' ')).join(' | ')));
-await host.p.locator('.row', { hasText: 'Mode' }).getByRole('button', { name: 'Drift battle' }).click();
+log('lobby after round 1:', await guest.p.textContent('.lsec-head h3'), '|', await guest.p.evaluate(() => [...document.querySelectorAll('.drivers li')].map((l) => l.innerText.replace(/\s+/g, ' ')).join(' | ')));
+await host.p.locator('.modes button', { hasText: 'Drift battle' }).click();
 await host.p.locator('.row', { hasText: 'Pickups' }).getByRole('button', { name: 'Off' }).click();
 await host.p.locator('.row', { hasText: 'Collisions' }).getByRole('button', { name: 'Off' }).click();
-await guest.p.waitForFunction(() => /Drift battle/.test(document.querySelector('.lobby').textContent), null, { timeout: 15000 }); await shot(guest, 'lobby_r2');
+await guest.p.waitForFunction(() => /Drift battle/.test(document.querySelector('.modes .on, .modes button').textContent), null, { timeout: 15000 }); await shot(guest, 'lobby_r2');
 await round(2, true);
 await host.click(/^Next: round 3 of 3/); await Promise.all(all.map((x) => x.p.waitForSelector('.codebar', { timeout: 30000 })));
-await host.p.locator('.row', { hasText: 'Mode' }).getByRole('button', { name: 'Race' }).click();
+await host.p.locator('.modes button', { hasText: 'First over the line' }).click();
 await round(3, false);
 const champ = await Promise.all(all.map((x) => x.p.textContent('.champion'))); log('champion', champ);
 if (!champ[0] || champ[0].replace(/You won the series|Series champion/, '') !== champ[1].replace(/You won the series|Series champion/, '')) throw Error('champion banner differs');

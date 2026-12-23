@@ -3,7 +3,9 @@ import { carClass, FILTERS, ORIGIN, RARITY, rating, showcase } from '../game/sho
 import { CHAT_COLORS, colorFor } from '../../shared/chat';
 import { MAX_PLAYERS } from '../../shared/constants';
 import type { PlayerState, RoomState } from '../../shared/protocol';
-import { movement, SERIES, standings as order, type Mode } from '../../shared/series';
+import { isParty, MODE_INFO, needsContact } from '../../shared/party';
+import { MODES, movement, SERIES, standings as order, type Mode } from '../../shared/series';
+import { SIDE_COLOR } from '../fx/party-fx';
 import { getTrack, TRACKS } from '../../shared/tracks';
 import type { App } from '../app';
 import { brief, CAR_STARS, EVENTS, eventOpen, goalText, levelCost, nextEvent, price, setLevel, TEST_MODE, totalStars, unlocked, type CareerEvent } from '../game/career';
@@ -18,6 +20,10 @@ const head = (t: string, sub?: string) => h('header', {}, h('h1', {}, t), sub &&
 const trackMap = (id: string) => { const t = getTrack(id); return svg('svg', { viewBox: '-6 -6 112 112', class: 'shape' }, svg('path', { d: outline(t.px, t.pz).path })) as unknown as HTMLElement; };
 const segmented = <T extends string | number>(items: [T, string][], value: T, set: (v: T) => void) => h('div.seg', { role: 'group' }, items.map(([v, label]) => h(v === value ? 'button.on' : 'button', { ariaPressed: String(v === value), onclick: (e: Event) => { for (const b of (e.currentTarget as HTMLElement).parentElement!.children) { b.classList.toggle('on', b === e.currentTarget); b.setAttribute('aria-pressed', String(b === e.currentTarget)); } set(v); } }, label)));
 
+const MODE_ICON: Record<Mode, string> = {"race": "M5 3v18M5 4h13l-3 4 3 4H5", "drift": "M4 19c2-9 7-13 16-14M9 20c1-6 4-9 10-10", "team": "M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM16 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 20c0-4 2-6 5-6s4 1 4 3c0-2 1-3 4-3s5 2 5 6", "knockout": "M4 7h10M4 12h7M4 17h4M15 13l6 6M21 13l-6 6", "bomb": "M11 21a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM14 8l2-3c1-2 3-2 4 0M21 7l1 1M21 3l1-1", "cops": "M12 3l8 3v6c0 5-3 8-8 10-5-2-8-5-8-10V6zM9 12l2 2 4-5"};
+/** One card per mode: a drawn icon, the name and the idea in a few words. Without `set` it shows the pick alone. */
+const modePicker = (value: Mode, set?: (m: Mode) => void) => h('div.modes', { role: 'group', ariaLabel: 'Mode' }, (set ? MODES : [value]).map((m) => h(m === value ? 'button.on' : 'button', { disabled: !set, ariaPressed: String(m === value), onclick: () => set?.(m) },
+  svg('svg', { viewBox: '0 0 24 24' }, svg('path', { d: MODE_ICON[m] })) as unknown as HTMLElement, h('b', {}, MODE_INFO[m].name), h('span', {}, MODE_INFO[m].text))));
 const starRow = (n: number) => h('span.stars', { ariaLabel: `${n} of 3 stars` }, [0, 1, 2].map((i) => h(i < n ? 'i.on' : 'i', {}, '★')));
 
 /** Automatic by default; manual hands the shifts to the driver. Read live, so it can change mid-race from the pause menu. */
@@ -52,15 +58,16 @@ function sponsors() {
 export function solo(app: App) {
   const el = h('section.panel.solo');
   const draw = () => {
-    const track = trackPicker(app, app.track, (id) => app.setTrack(id)), drift = app.mode === 'drift';
+    const track = trackPicker(app, app.track, (id) => app.setTrack(id)), drift = app.mode === 'drift', party = isParty(app.mode), info = MODE_INFO[app.mode];
     el.replaceChildren(h('div.scroll', {}, back(app, () => app.go('menu')), head('Quick race'), track,
-      h('div.row', {}, 'Mode', segmented([['race', 'Race'], ['drift', 'Drift']], app.mode, (v) => { app.mode = v; draw(); })),
+      modePicker(app.mode, (v) => { const top = el.querySelector('.scroll')?.scrollTop ?? 0; app.mode = v; draw(); el.querySelector('.scroll')!.scrollTop = top; el.querySelector<HTMLElement>('.modes .on')?.focus({ preventScroll: true }); }),
+      party && h('p.hint', {}, info.how), party && info.span && h('div.row', {}, info.span.title, segmented(info.span.options, app.span[app.mode] ?? info.span.usual, (v) => { app.span[app.mode] = v; })),
       // A drift run is a free-form practice session, not a race: rivals and difficulty are meaningless here.
       drift ? h('p.hint', {}, 'Chain slides for style points, no rivals, no clock to beat. Steer and hold the drift button to slide. Steer in for a tight line, let go of the steering for a wide one, and release the button to straighten up. To link slides, keep the button down and steer the other way.')
-        : [h('div.row', {}, 'Rivals', segmented([[0, 'None'], [3, '3'], [5, '5'], [7, '7']], app.rivals, (v) => { app.rivals = v; })),
+        : [h('div.row', {}, 'Rivals', segmented([...(party ? [] : [[0, 'None'] as [number, string]]), [3, '3'], [5, '5'], [7, '7']], party ? app.rivals || 3 : app.rivals, (v) => { app.rivals = v; })),
           h('div.row', {}, 'Difficulty', segmented([[0.35, 'Relaxed'], [0.75, 'Skilled'], [1.05, 'Expert']], app.difficulty, (v) => { app.difficulty = v; }))],
       ...gearbox(app)),
-      h('div.solo-foot', {}, h('button.primary', { onclick: () => app.startQuick() }, drift ? 'Start drift run' : 'Start race')));
+      h('div.solo-foot', {}, h('button.primary', { onclick: () => app.startQuick() }, drift ? 'Start drift run' : party ? `Start ${info.name}` : 'Start race')));
   };
   draw(); return el;
 }
@@ -193,10 +200,10 @@ export class LobbyScreen {
     const table = s.rounds > 1 && s.round > 0, midSeries = table && s.round < s.rounds;
     const list = ([...s.players.entries()] as [string, PlayerState][]).sort((a, b) => (table ? b[1].points - a[1].points || b[1].wins - a[1].wins : 0) || a[1].slot - b[1].slot), mine = s.players.get(this.me) as PlayerState | undefined, host = s.host === this.me;
     // Re-render only on change, so focus and hover survive the patch stream.
-    const sig = JSON.stringify([this.picking, this.filter, this.app.chat.who.map((w) => w.name + w.c + w.s), [...this.invited], s.host, s.track, s.laps, s.mode, s.rounds, s.round, s.items, s.contact, this.app.lan[0], list.map(([id, p]) => [id, p.name, p.car, p.paint, p.ready, p.connected, p.points, Math.round(p.ping / 10)])]); this.state = s; if (sig === this.last || !mine) return; this.last = sig;
-    const send = (type: string, v?: unknown) => this.app.lobby.room?.send(type, v), drift = s.mode === 'drift';
+    const sig = JSON.stringify([this.picking, this.filter, this.app.chat.who.map((w) => w.name + w.c + w.s), [...this.invited], s.host, s.track, s.laps, s.mode, s.span, s.rounds, s.round, s.items, s.contact, this.app.lan[0], list.map(([id, p]) => [id, p.name, p.car, p.paint, p.ready, p.connected, p.points, p.team, Math.round(p.ping / 10)])]); this.state = s; if (sig === this.last || !mine) return; this.last = sig;
+    const send = (type: string, v?: unknown) => this.app.lobby.room?.send(type, v), drift = s.mode === 'drift', mode = s.mode as Mode, info = MODE_INFO[mode], team = mode === 'team';
     const onOff = (v: boolean, set: (on: boolean) => void) => host ? segmented([[1, 'On'], [0, 'Off']], +v, (n) => set(!!n)) : h('span', {}, v ? 'On' : 'Off');
-    const round = s.round >= s.rounds ? 1 : s.round + 1, go = s.rounds > 1 ? `Start round ${round} of ${s.rounds}` : drift ? 'Start drift battle' : 'Start race';
+    const round = s.round >= s.rounds ? 1 : s.round + 1, go = s.rounds > 1 ? `Start round ${round} of ${s.rounds}` : drift ? 'Start drift battle' : isParty(mode) ? `Start ${info.name}` : 'Start race';
     const home = /^(localhost|127\.)/.test(location.hostname) && this.app.lan.length > 0;
     const focus = [...this.el.querySelectorAll('button')].indexOf(document.activeElement as HTMLButtonElement), link = `${home ? `http://${this.app.lan[0]}${location.port ? `:${location.port}` : ''}` : location.origin}${location.pathname}?room=${this.code}`;
     const waiting = list.filter(([id, p]) => p.connected && !p.ready && id !== s.host).length, few = list.filter(([, p]) => p.connected).length < 2;
@@ -222,19 +229,20 @@ export class LobbyScreen {
         h(table ? 'ol.drivers.series' : 'ol.drivers', {}, list.map(([id, p]) => h(`li${p.connected ? '' : '.off'}${id === this.me ? '.you' : ''}`, {},
           h('i', { style: `background:#${PAINTS.find((x) => x.id === p.paint)!.color.toString(16).padStart(6, '0')}` }),
           h('div.who', {}, h('b', {}, p.name + (id === this.me ? ' (you)' : '')), h('small', {}, getCar(p.car).name, ' · ', p.connected ? `${Math.round(p.ping / 10) * 10} ms` : 'Reconnecting')),
+          team && p.team > 0 && h('span.side', { style: `background:${SIDE_COLOR.team[p.team - 1]}` }, info.sides![p.team - 1]),
           table && h('strong.pts', {}, `${p.points} pts`),
           h(p.ready || id === s.host ? 'em.ok' : 'em', {}, id === s.host ? 'Host' : p.ready ? 'Ready' : 'Not ready'),
           host && id !== this.me ? h('button.kick', { onclick: () => this.app.lobby.room?.send('kick', id), ariaLabel: `Remove ${p.name}`, title: `Remove ${p.name}` }, '\u00d7') : h('span.nokick')))),
         !table && open > 0 ? h('p.seats', {}, list.length < 2 ? `Share the code or link. ${open} seats open.` : `${open} ${open === 1 ? 'seat' : 'seats'} open`) : false),
+      sec('Mode', !host && h('span.count', {}, 'Host picks'), modePicker(mode, host ? (v) => send('mode', v) : undefined), info.how && h('p.hint', {}, info.how),
+        team && h('div.rules', {}, h('div.row', {}, 'Your team', segmented<number>([[0, 'Any'], [1, info.sides![0]], [2, info.sides![1]]], mine.team, (v) => send('team', v))))),
       sec('Track', !host && h('span.count', {}, 'Host picks'), host ? trackPicker(this.app, s.track, (id) => this.app.lobby.room?.send('track', id)) : trackPicker(this.app, s.track)),
       sec('Rules', null, h('div.rules', {},
-        h('div.row', {}, 'Laps', host ? segmented([1, 2, 3, 5, 7].map((n): [number, string] => [n, String(n)]), s.laps, (v) => send('laps', v)) : h('span', {}, `${s.laps}`)),
-        h('div.row', {}, 'Mode', host ? segmented<Mode>([['race', 'Race'], ['drift', 'Drift battle']], s.mode as Mode, (v) => send('mode', v)) : h('span', {}, drift ? 'Drift battle' : 'Race')),
-        drift && h('p.hint', {}, 'Highest style score wins the round. Laps set how long the battle runs.'),
+        info.timed ? h('div.row', {}, info.span!.title, host ? segmented(info.span!.options, s.span, (v) => send('span', v)) : h('span', {}, info.span!.options.find(([v]) => v === s.span)?.[1] ?? `${s.span} s`)) : h('div.row', {}, 'Laps', host ? segmented([1, 2, 3, 5, 7].map((n): [number, string] => [n, String(n)]), s.laps, (v) => send('laps', v)) : h('span', {}, `${s.laps}`)),
         h('div.row', {}, 'Series', midSeries ? h('span.series-live', {}, `Round ${s.round + 1} of ${s.rounds}`, host && h('button', { onclick: () => send('reset') }, 'End series'))
           : host ? segmented(SERIES.map((n): [number, string] => [n, n === 1 ? 'Single' : `${n} rounds`]), s.rounds, (v) => send('rounds', v)) : h('span', {}, s.rounds > 1 ? `${s.rounds} rounds` : 'Single race')),
         h('div.row', {}, 'Pickups', onOff(s.items, (on) => send('rules', { items: on }))),
-        h('div.row', {}, 'Collisions', onOff(s.contact, (on) => send('rules', { contact: on })))))),
+        h('div.row', {}, 'Collisions', needsContact(mode) ? h('span', {}, 'Always on here') : onOff(s.contact, (on) => send('rules', { contact: on })))))),
       h('div.actions', {}, host ? h('button.primary', { disabled: few || waiting > 0, onclick: () => send('start') }, few ? 'Waiting for friends to join' : waiting ? `Waiting for ${waiting} to ready up` : go)
         : h(mine.ready ? 'button.ghost' : 'button.primary', { onclick: () => send('ready', !mine.ready) }, mine.ready ? 'Cancel ready' : 'Ready'), h('button.ghost', { onclick: () => this.app.go('garage') }, 'Change car')), this.notice);
     const scroller = this.el.querySelector('.lobby-scroll'); if (scroller) scroller.scrollTop = scrollTop;
@@ -387,13 +395,25 @@ export function settings(app: App, close: () => void) {
 }
 
 /** `score` set: a drift round, ranked and shown on style score instead of time. */
-export interface ResultRow { name: string; car: string; time: number; score?: number; me: boolean }
-export function results(rows: ResultRow[], stats: [string, string][], buttons: HTMLElement[], award?: HTMLElement, table?: HTMLElement, live = false) {
+export interface ResultRow { name: string; car: string; time: number; score?: number; /** Shown in place of a time, in modes that have none. */ note?: string; /** Colour of the side it played for. */ tint?: string; me: boolean }
+/** Party modes: what the results say on top, and whether this player is on the winning side. */
+export interface Headline { title: string; line: string; won: boolean; /** Colour of the side that won. */ tint?: string }
+/** What else the results can show, each part only when there is something to say. */
+export interface ResultExtras { award?: HTMLElement; table?: HTMLElement; /** Over the car still being driven. */ live?: boolean; top?: Headline; credits?: number; /** Plays the finish again in slow motion. */ replay?: HTMLElement | null }
+/** The list scrolls when a full field needs more room than there is; the headline and the buttons always stay in view. */
+export function results(rows: ResultRow[], stats: [string, string][], buttons: HTMLElement[], { award, table, live, top, credits, replay }: ResultExtras = {}) {
   const place = rows.findIndex((r) => r.me) + 1, mine = rows[place - 1], lead = rows[0]?.time, drift = mine?.score !== undefined;
   const pts = (n = 0) => `${n.toLocaleString('en')} pts`;
-  return h(live ? 'section.panel.results.driving' : 'section.panel.results', {}, h('header', {}, h('h1', {}, mine?.time || mine?.score ? (rows.length === 1 ? 'Finished' : place === 1 ? 'Victory' : `${ordinal(place)} place`) : 'Not classified'), h('p', {}, drift ? `${(mine.score ?? 0).toLocaleString('en')} style points` : clock(mine?.time ?? 0))), award,
-    h('ol', {}, rows.map((r, i) => h(r.me ? 'li.me' : 'li', { style: `animation-delay:${i * 60}ms` }, h('b', {}, String(i + 1)), h('span', {}, r.name), h('span', {}, r.car), h('em', {}, drift ? pts(r.score) : r.time ? (i ? `+${(r.time - lead).toFixed(3)}` : clock(r.time)) : 'DNF')))),
-    table, h('dl', {}, stats.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])), h('div.actions', {}, buttons));
+  // On a small screen the player's own row may start below the edge of the list.
+  requestAnimationFrame(() => document.querySelector('.results .order .me')?.scrollIntoView({ block: 'nearest' }));
+  return h(live ? 'section.panel.results.driving' : 'section.panel.results', {},
+    h('header', {}, h('div', {}, h('h1', { style: top?.tint ? `color:${top.tint}` : '' }, top ? top.title : mine?.time || mine?.score ? (rows.length === 1 ? 'Finished' : place === 1 ? 'Victory' : `${ordinal(place)} place`) : 'Not classified'), h(top && / .* .* /.test(top.line) ? 'p.say' : 'p', {}, top ? top.line : drift ? `${(mine.score ?? 0).toLocaleString('en')} style points` : clock(mine?.time ?? 0))),
+      credits ? h('div.earned', {}, h('b', {}, `+${credits.toLocaleString('en')}`), h('span', {}, 'credits')) : null),
+    h('div.scroll', {}, award,
+      h('section.order', {}, h('div.order-head', {}, h('h3', {}, rows.length < 2 ? 'Your run' : mine?.note ? 'Final order' : 'Finishing order'), replay),
+        h('ol', {}, rows.map((r, i) => h(r.me ? 'li.me' : 'li', { style: `animation-delay:${i * 60}ms` }, h('b', {}, String(i + 1)), h('div', {}, h('strong', {}, r.name), h('span', {}, r.tint && h('i.dot', { style: `background:${r.tint}` }), r.car)), h('em', {}, r.note ?? (drift ? pts(r.score) : r.time ? (i ? `+${(r.time - lead).toFixed(3)}` : clock(r.time)) : 'DNF')))))),
+      table, stats.length ? h('dl', {}, stats.map(([k, v]) => h('div', {}, h('dt', {}, k), h('dd', {}, v)))) : null),
+    h('div.actions', {}, buttons));
 }
 
 /** The series table under a round's results. After the last round it crowns the champion. */

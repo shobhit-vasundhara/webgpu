@@ -5,6 +5,7 @@ import { COUNTDOWN_TICKS, DT, MAX_PLAYERS, SNAPSHOT_EVERY } from '../shared/cons
 import { DriftMeter } from '../shared/drift-meter';
 import { NEUTRAL, type DriverInput } from '../shared/input';
 import { decodeInputs, encodeSnapshot, MSG_INPUT, MSG_SNAPSHOT, PlayerState, RoomState, type CarSnapshot, type JoinOptions, type Phase } from '../shared/protocol';
+import { awardParty, EPILOGUE, gridFor, isParty, lapsFor, MODE_INFO, needsContact, Party, pickSides, placing, teamScore, teamWinner } from '../shared/party';
 import { award, driftOrder, MODES, resetSeries, SERIES, type Mode } from '../shared/series';
 import { initPhysics, RaceSim, STATE_FLOATS, type SimCar } from '../shared/sim';
 import { DEFAULT_TRACK, getTrack, TRACKS } from '../shared/tracks';
@@ -12,6 +13,7 @@ import { logPlayer } from './log';
 
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O or 1/I
 const RECONNECT_SECONDS = 30, LOADING_LIMIT = 4 * 60_000, FINISH_WINDOW = 40 * 60, RACE_LIMIT = 12 * 60 * 60, IDLE_LIMIT = 20 * 60_000;
+const REACTIONS = 8, REACT_REST = 350; // emoji a player can send, and the shortest pause between two, ms
 const MAX_LEAD = 60; // ticks an input may lie in the future
 
 interface Driver { car: SimCar; sessionId: string; inputs: Map<number, DriverInput>; last: DriverInput; lastTick: number; drift: DriftMeter; /** Tick of the input in `last`. */ from: number }
@@ -29,6 +31,8 @@ export class RaceRoom extends Room<{ state: RoomState }> {
   maxClients = MAX_PLAYERS;
   state = new RoomState() as RoomState;
   private sim?: RaceSim; private drivers: Driver[] = [];
+  /** Runs the party modes; absent in a race or a drift battle. */
+  private party?: Party;
   private clockStart = 0; private loadingSince = 0; private firstFinish = 0; private idleSince = Date.now();
 
   messages = {
@@ -59,6 +63,17 @@ export class RaceRoom extends Room<{ state: RoomState }> {
     mode: (client: Client, v: unknown) => {
       if (!this.isHost(client) || this.phase !== 'lobby' || !MODES.includes(v as Mode)) return;
       this.state.mode = v as Mode; this.unready();
+      this.state.span = MODE_INFO[v as Mode].span?.usual ?? 0; this.state.players.forEach((p: PlayerState) => { p.team = 0; });
+    },
+    span: (client: Client, v: unknown) => {
+      if (!this.isHost(client) || this.phase !== 'lobby' || !MODE_INFO[this.state.mode as Mode].span?.options.some(([s]) => s === v)) return;
+      this.state.span = v as number; this.unready();
+    },
+    // Team race: the side a player asks for, 0 to be put where one is needed.
+    team: (client: Client, v: unknown) => { const p = this.me(client); if (p && this.phase === 'lobby' && this.state.mode === 'team' && (v === 0 || v === 1 || v === 2)) p.team = v; },
+    react: (client: Client, v: unknown) => {
+      const p = this.me(client), now = Date.now(); if (!p || this.phase === 'lobby' || !Number.isInteger(v) || (v as number) < 0 || (v as number) >= REACTIONS || now - (this.reactedAt.get(client.sessionId) ?? 0) < REACT_REST) return;
+      this.reactedAt.set(client.sessionId, now); this.broadcast('react', { slot: p.slot, n: v });
     },
     rules: (client: Client, v: { items?: unknown; contact?: unknown }) => {
       if (!this.isHost(client) || this.phase !== 'lobby') return;
@@ -81,6 +96,7 @@ export class RaceRoom extends Room<{ state: RoomState }> {
     ping: (client: Client, v: unknown) => { const p = this.me(client); if (p && typeof v === 'number') p.ping = Math.max(0, Math.min(9999, Math.round(v))); },
   };
 
+  private reactedAt = new Map<string, number>();
   /** Removed players get no reconnection window, so nobody waits for them. */
   private removed = new Set<string>();
   private remove(id: unknown, code: number) {
@@ -118,6 +134,7 @@ export class RaceRoom extends Room<{ state: RoomState }> {
     const track = typeof o.track === 'string' && Object.hasOwn(TRACKS, o.track) ? o.track : DEFAULT_TRACK;
     this.state.phase = 'lobby'; this.state.track = track; this.state.laps = TRACKS[track].laps; this.state.host = ''; this.state.startTick = 0; this.state.race = 0;
     this.state.mode = 'race'; this.state.rounds = 1; this.state.round = 0; this.state.items = true; this.state.contact = true;
+    this.state.span = 0; this.clearParty();
     this.onMessageBytes(MSG_INPUT, (c: Client, b: Uint8Array) => this.receiveInputs(c, b));
     this.setTimestep(() => this.update(), 1000 / 120);
   }
@@ -133,7 +150,7 @@ export class RaceRoom extends Room<{ state: RoomState }> {
     let slot = 0; while (used.has(slot)) slot++;
     Object.assign(p, {
       slot, name: cleanName(o?.name), car: CARS.find((c) => c.id === o?.car)?.id ?? CARS[0].id, paint: PAINTS.find((c) => c.id === o?.paint)?.id ?? PAINTS[0].id,
-      ready: false, connected: true, loaded: false, place: 0, time: 0, ping: 0, style: 0, points: 0, wins: 0, gained: 0,
+      ready: false, connected: true, loaded: false, place: 0, time: 0, ping: 0, style: 0, points: 0, wins: 0, gained: 0, team: 0, lives: 0, out: 0, tags: 0,
     });
     p.tune = tuneFor(p.car, o?.tune);
     this.state.players.set(client.sessionId, p);
@@ -149,7 +166,7 @@ export class RaceRoom extends Room<{ state: RoomState }> {
   onReconnect(client: Client) { const p = this.me(client); if (p) p.connected = true; }
   onLeave(client: Client, code?: number) {
     logPlayer('room left', this.me(client)?.name ?? '', this.ips.get(client.sessionId), `room=${this.roomId} code=${code ?? 'none'}`);
-    this.ips.delete(client.sessionId);
+    this.ips.delete(client.sessionId); this.reactedAt.delete(client.sessionId);
     this.state.players.delete(client.sessionId);
     const d = this.drivers.find((x) => x.sessionId === client.sessionId);
     if (d && this.sim) { this.sim.removeCar(d.car.id); this.drivers.splice(this.drivers.indexOf(d), 1); }
@@ -173,14 +190,22 @@ export class RaceRoom extends Room<{ state: RoomState }> {
     if (this.state.round >= this.state.rounds) this.newSeries(); // the last series is over: this race opens the next
     for (const [, p] of all) { p.loaded = false; p.place = 0; p.time = 0; p.style = 0; p.gained = 0; }
     this.sim?.dispose();
-    const sim = (this.sim = new RaceSim(getTrack(this.state.track), this.state.laps, { items: this.state.items, contact: this.state.contact })); sim.finishedGhosts = true;
+    const mode = this.state.mode as Mode;
+    const sim = (this.sim = new RaceSim(getTrack(this.state.track), lapsFor(mode, this.state.laps), { items: this.state.items, contact: this.state.contact || needsContact(mode) })); sim.finishedGhosts = true;
     // Grid: random for the first race of a series, then the series leader starts at the back. The host
     // no longer always takes pole, and a close follower can use the slipstream to pass.
     const order = this.state.round === 0 ? all.map((e) => [e, Math.random()] as const).sort((a, b) => a[1] - b[1]).map(([e]) => e)
       : [...all].sort((a, b) => a[1].points - b[1].points || a[1].wins - b[1].wins || Math.random() - 0.5);
     order.forEach(([, p], i) => { p.grid = i; });
+    this.party = undefined; this.clearParty();
+    if (isParty(mode)) {
+      const ids = order.map(([, p]) => p.slot), sides = pickSides(mode, ids, this.state.race, new Map(order.map(([, p]) => [p.slot, p.team]))), boxes = gridFor(mode, ids, sides);
+      this.party = new Party(mode, this.state.span, sides);
+      for (const [, p] of order) p.grid = boxes.get(p.slot)!;
+      this.syncParty();
+    }
     this.drivers = order.map(([sessionId, p], i) =>
-      ({ sessionId, car: sim.addCar(p.slot, p.car, i, ROOM_TUNE), inputs: new Map(), last: NEUTRAL, lastTick: 0, from: -1, drift: new DriftMeter() }));
+      ({ sessionId, car: sim.addCar(p.slot, p.car, p.grid, ROOM_TUNE), inputs: new Map(), last: NEUTRAL, lastTick: 0, from: -1, drift: new DriftMeter() }));
     // Each player's own admin changes, on their car only.
     order.forEach(([, p], i) => { if (p.tune) sim.retune(this.drivers[i].car, withTune(getCar(p.car), p.tune)); });
     this.loadingSince = Date.now(); this.firstFinish = 0;
@@ -188,7 +213,7 @@ export class RaceRoom extends Room<{ state: RoomState }> {
   }
 
   private toLobby() {
-    this.state.players.forEach((p: PlayerState) => { p.ready = false; p.loaded = false; });
+    this.state.players.forEach((p: PlayerState) => { p.ready = false; p.loaded = false; if (this.state.mode !== 'team') p.team = 0; });
     this.state.phase = 'lobby'; this.idleSince = Date.now(); void this.unlock();
   }
 
@@ -221,12 +246,37 @@ export class RaceRoom extends Room<{ state: RoomState }> {
       else if (sim.tick - d.lastTick > 30) d.last = NEUTRAL; // silent for half a second: let go of the pedals
       d.car.input = d.last;
     }
-    sim.step();
+    sim.step(); if (this.party && this.phase === 'race') this.party.step(sim);
     // Drift is judged here, on the authoritative simulation, the same way the HUD judges it.
     if (sim.tick >= sim.startTick) for (const d of this.drivers) { if (!d.car.progress.finish) d.drift.update(d.car, DT); else if (d.drift.slide) d.drift.bank(); }
-    if (sim.tick % SNAPSHOT_EVERY === 0) this.sendSnapshot(sim);
-    if (sim.tick % 15 === 0 && this.phase === 'race') this.score(sim);
+    if (sim.tick % SNAPSHOT_EVERY === 0) { this.syncParty(); this.sendSnapshot(sim); }
+    if (sim.tick % 15 === 0 && this.phase === 'race') { if (this.party && MODE_INFO[this.party.mode].timed) this.scoreParty(sim, this.party); else this.score(sim); }
   }
+
+  private clearParty() {
+    const s = this.state; s.holder = 255; s.due = 0; s.over = 0; s.won = 0;
+    s.players.forEach((p: PlayerState) => { p.lives = 0; p.out = 0; p.tags = 0; });
+  }
+  /** Copies the referee's view of the game into the room state, so every screen shows the same. */
+  private syncParty() {
+    const g = this.party, s = this.state; if (!g) return;
+    s.holder = g.holder < 0 ? 255 : g.holder; s.due = g.due; s.over = g.over; s.won = g.won;
+    s.players.forEach((p: PlayerState) => { const c = g.cars.get(p.slot); if (c) { p.team = c.team; p.lives = c.lives; p.out = c.out; p.tags = c.tags; } });
+  }
+  /** Places and the end of a game that runs on its own clock. */
+  private scoreParty(sim: RaceSim, g: Party) {
+    const field: PlayerState[] = []; let here = 0;
+    placing(sim, g).forEach((c) => {
+      const d = this.drivers.find((x) => x.car === c), p = d && (this.state.players.get(d.sessionId) as PlayerState | undefined); if (!d || !p) return;
+      field.push(p); p.place = field.length; p.style = Math.round(d.drift.total); if (p.connected) here++;
+    });
+    if (field.length && here && sim.tick < RACE_LIMIT && !(g.over && sim.tick - g.over > EPILOGUE / DT)) return;
+    this.syncParty();
+    // A robber who was busted wears a cop's badge by the end, but the cops' win is not theirs.
+    awardParty(field, () => true, (p, i) => (g.mode === 'cops' ? p.team === g.won && !p.out : i === 0), g.mode === 'cops');
+    this.finish();
+  }
+  private finish() { this.state.round++; this.state.phase = 'results'; this.idleSince = Date.now(); }
 
   private sendSnapshot(sim: RaceSim) {
     const cars: CarSnapshot[] = this.drivers.map((d) => {
@@ -250,8 +300,11 @@ export class RaceRoom extends Room<{ state: RoomState }> {
     if (drift) order.forEach((p, i) => { p.place = i + 1; });
     if (!rank.length || !racing || (this.firstFinish && sim.tick - this.firstFinish > FINISH_WINDOW) || sim.tick > RACE_LIMIT) {
       // Points land in the same patch as the phase change, so every results screen opens on the final table.
-      award(order, drift ? 'drift' : 'race'); this.state.round++;
-      this.state.phase = 'results'; this.idleSince = Date.now();
+      if (this.party) {
+        const sides = field.map((p) => p.team), won = (this.party.won = teamWinner(sides, teamScore(sides, (i) => field[i].time > 0)));
+        this.party.over = sim.tick; this.syncParty(); awardParty(order, (p) => p.time > 0, (p) => p.team === won, true);
+      } else award(order, drift ? 'drift' : 'race');
+      this.finish();
     }
   }
 }

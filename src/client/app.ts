@@ -1,9 +1,14 @@
+import { isParty, MODE_INFO, needsContact, placing, teamScore, teamWinner, type PartyState } from '../shared/party';
+import { NEUTRAL } from '../shared/input';
+import type { Mode } from '../shared/series';
+import { partyGoal, partyNote, PartyShow, sideColor, sideName, sideTint } from './game/party-show';
+import { Reactions } from './ui/reactions';
 import { GlobalChat } from './net/chat';
 import { ChatDock } from './ui/chat';
 import { InviteCard } from './ui/invite';
 import { JoinToasts } from './ui/joins';
 import { PerfRecorder } from './game/perf-record'; import { gpuCheck } from './game/gpu-check';
-import { CARS, getCar, type Upgrades } from '../shared/cars';
+import { CARS, getCar, ROOM_TUNE, type Upgrades } from '../shared/cars';
 import { CarModel, MAX_CUSTOM_MB } from './car/model';
 import { COUNTDOWN_TICKS, DT, TICK_RATE } from '../shared/constants';
 import type { PlayerState, RoomState } from '../shared/protocol';
@@ -44,6 +49,7 @@ const decoded = (img: HTMLImageElement) => (img.decode ? img.decode().catch(() =
 function roomGoal(s: RoomState, session: Session, style: Style): Goal {
   const series = s.rounds > 1 ? `Round ${s.round + 1} of ${s.rounds}` : '', n = session.sim.cars.length - 1;
   const rules = [!s.items && 'No pickups', !s.contact && 'Ghost cars, no contact'].filter(Boolean).join(' · '), extra = rules ? ` ${rules}.` : '';
+  if (session.party) { const g = partyGoal(session, series); if (extra && !needsContact(s.mode)) g.text += extra; else if (!s.items) g.text += ' No pickups.'; return g; }
   if (s.mode !== 'drift') return { title: series || 'Race your friends', text: `Beat ${n} ${n === 1 ? 'friend' : 'friends'} to the line.${extra}` };
   // The board shows the server's scores, so it agrees with the results screen; the big counter stays local and instant.
   const scores = () => { const m = new Map<number, number>(); s.players.forEach((p: PlayerState) => m.set(p.slot, p.style)); return m; };
@@ -60,7 +66,7 @@ const SHOT: Record<Screen, Shot> = { menu: 'menu', solo: 'side', online: 'lobby'
 /** How long the finale has the screen before the results open, seconds. */
 const FINALE = 4.6;
 const STEADY = 30; // frames a second, on hardware that cannot hold 60
-interface Race { session: Session; view: RaceView; hud: Hud; done: boolean; top: number; drift: number; hits: number; hitAt: number; style: Style; coach?: Coach; event?: CareerEvent; credits: number; finale: number; lost: boolean }
+interface Race { session: Session; view: RaceView; hud: Hud; done: boolean; top: number; drift: number; hits: number; hitAt: number; style: Style; show?: PartyShow; reacts?: Reactions; coach?: Coach; event?: CareerEvent; credits: number; finale: number; lost: boolean }
 
 /** Game flow: boot, menus, races. Subsystems never talk to each other directly; they meet here. */
 export class App {
@@ -73,7 +79,9 @@ export class App {
   customCar: File | null = null; customCarError = '';
   engine!: Engine; event?: CareerEvent; lan: string[] = []; track = DEFAULT_TRACK; rivals = 5; difficulty = 0.75;
   /** Quick race only: drift swaps out rivals for an open style-score goal, on whatever track is picked. */
-  mode: 'race' | 'drift' = 'race';
+  mode: Mode = 'race';
+  /** Quick race only: the length picked for each party mode, seconds, and a count that moves the cop's badge on. */
+  span: Partial<Record<Mode, number>> = {}; private turn = Math.floor(Math.random() * 8);
   private assets!: Assets; private world?: World; private worldQuality = ''; private stage?: Stage; private race?: Race; private lobbyScreen?: screens.LobbyScreen; private perf!: Perf; private recorder!: PerfRecorder;
   private last = 0; private paused = false; private loading = h('div.loading'); screen: Screen = 'menu'; private page = h('div.page'); private toastEl = h('div.toast', { role: 'status' }); private raceNo = -1; private connected = true; private busy: Promise<void> = Promise.resolve();
 
@@ -180,6 +188,7 @@ export class App {
     addEventListener('keydown', (e) => { if (e.code === 'KeyT' && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && !(e.target as HTMLElement).closest?.('input:not([type=range]),select') && !Object.values(this.settings.keys).some((k) => k.includes('KeyT'))) this.adminPanel.toggle(); });
     this.input.onAction = (a) => { if (!this.race) { if (a === 'pause' && this.screen !== 'menu' && this.screen !== 'lobby') this.page.querySelector<HTMLButtonElement>('.back')?.click(); return; } if (a === 'camera') this.race.view.camera.cycle(); else if (!this.race.done) this.setPaused(!this.paused); };
     this.input.onPad = (b) => {
+      if (this.race?.view.replay.playing) { if (b === 'back') this.race.view.replay.stop(); return; }
       if (this.race && !this.paused && !this.race.done) return;
       const items = [...this.page.querySelectorAll<HTMLElement>('button:not([disabled]):not(.pause),input')], i = items.indexOf(document.activeElement as HTMLElement);
       if (b === 'confirm') (document.activeElement as HTMLElement)?.click?.(); else if (b === 'back') this.page.querySelector<HTMLButtonElement>('.back')?.click(); else if (b === 'down' || b === 'right') items[(i + 1) % items.length]?.focus(); else if (b === 'up' || b === 'left') items[(i - 1 + items.length) % items.length]?.focus();
@@ -257,8 +266,8 @@ export class App {
     // Career rivals get faster through the season. Quick races match your own car.
     const up = this.settings.upgrades, level = e ? Math.round(e.difficulty * 2) : Math.floor((up.engine + up.grip + up.nitro) / 3), rivals: Upgrades = { engine: level, grip: level, nitro: level };
     // Drift mode is a free run against your own style score, not rivals, same as a career drift event.
-    const rivalCount = e?.rivals ?? (this.mode === 'drift' ? 0 : this.rivals);
-    await this.startRace(new LocalSession(this.track, { name, car, paint }, rivalCount, e?.difficulty ?? this.difficulty, e?.laps, up, rivals));
+    const party = !e && isParty(this.mode) ? this.mode : undefined, rivalCount = e?.rivals ?? (this.mode === 'drift' ? 0 : party ? this.rivals || 3 : this.rivals);
+    await this.startRace(new LocalSession(this.track, { name, car, paint }, rivalCount, e?.difficulty ?? this.difficulty, e?.laps, party ? ROOM_TUNE : up, party ? ROOM_TUNE : rivals, party && { mode: party, span: this.span[party] ?? MODE_INFO[party].span?.usual ?? 0, turn: this.turn++ }));
   }
   startEvent(e: CareerEvent) { this.event = e; return this.startSolo(); }
   startQuick() { this.event = undefined; return this.startSolo(); }
@@ -273,9 +282,12 @@ export class App {
     const goal: Goal = event
       ? { title: event.name, text: brief(event), live: event.mode === 'drift' ? () => `Drift ${Math.round(style.drift + style.live)} / ${event.goals.find((g) => style.drift < g) ?? event.goals[2]}` : event.mode === 'time' ? () => `Target ${event.goals.slice().reverse().find((g) => (session.sim.tick - session.sim.startTick) * DT < g) ?? 'missed'}${' s'}` : undefined }
       : room ? roomGoal(room, session, style)
+      : session.party ? partyGoal(session)
       : quickDrift ? { title: 'Drift run', text: 'Chain slides for style points. No rivals, no clock.', live: () => `${Math.round(style.drift + style.live)} points` }
       : { title: 'Quick race', text: session.sim.cars.length > 1 ? `Beat ${session.sim.cars.length - 1} rivals to the line.` : 'Set your best lap.' };
     const hud = new Hud(view, this.settings, style, goal, () => this.setPaused(true)), coach = this.settings.onboarded && this.settings.races ? undefined : new Coach(this.settings, this.input.padName ? 'pad' : matchMedia('(pointer:coarse)').matches ? 'touch' : 'keys', () => undefined, session.sim.rules.items, session.sim.cars.length > 1 && session.sim.rules.contact);
+    const show = session.party && new PartyShow(view, this.audio, () => this.settings.keys); if (show) { hud.el.append(show.el); show.onHit = () => this.input.rumble(0.9, 0.8, 260); }
+    const reacts = session.online ? new Reactions((n) => this.lobby.room?.send('react', n), (code) => Object.values(this.settings.keys).some((k) => k.includes(code))) : undefined;
     if (coach) hud.el.append(coach.el); if (matchMedia('(pointer:coarse)').matches) hud.el.append(touchPad(this.input)); this.world!.items.reset(); this.world!.items.setPickups(session.sim.rules.items);
     style.onEvent = (t, p, k) => hud.pop(t, p, k); style.onItem = (k, g) => { this.audio.pickup(k === 'pad'); this.world?.items.take(g); };
     style.onKnock = (c) => { view.knock(c.id); this.audio.knock(); this.input.rumble(0.9, 0.8, 260); };
@@ -286,11 +298,26 @@ export class App {
     };
     hud.onBeep = (go) => this.audio.beep(go); hud.onLap = () => this.audio.lap();
     view.update(1 / 60, false); await this.engine.warm(this.world!.scene);
-    this.race = { session, view, hud, done: false, top: 0, drift: 0, hits: 0, hitAt: 0, style, coach, event, credits: 0, finale: 0, lost: false }; this.paused = false; this.input.enabled = true; this.last = performance.now(); this.retune();
+    this.race = { session, view, hud, done: false, top: 0, drift: 0, hits: 0, hitAt: 0, style, show, reacts, coach, event, credits: 0, finale: 0, lost: false }; this.paused = false; this.input.enabled = true; this.last = performance.now(); this.retune();
     this.chatDock.race = true; this.joins.clear();
-    this.audio.startRace(view.local, view.views); this.page.replaceChildren(hud.el); (document.activeElement as HTMLElement)?.blur?.(); this.hideLoading();
+    this.audio.startRace(view.local, view.views); this.page.replaceChildren(hud.el); if (reacts) this.ui.append(reacts.el); (document.activeElement as HTMLElement)?.blur?.(); this.hideLoading();
   }
-  private endRace() { if (!this.race) return; this.chatDock.race = false; this.page.classList.remove('over'); this.ui.querySelector('.finale')?.remove(); this.audio.stopRace(); this.race.view.dispose(true); this.race.session.dispose(); this.race = undefined; this.paused = false; this.world?.items.setPickups(true); }
+  /** The slow-motion replay of the finish, over the page. Esc or a click ends it; driving keys do not, as whoever just finished is still steering. */
+  private replay(r: Race) {
+    const { replay } = r.view, m = replay.moment; if (this.race !== r || !m || !replay.start()) return;
+    const name = (id: number) => r.session.racers.find((x) => x.id === id)?.name ?? '', g = r.session.party;
+    const title = m.kind === 'finish' ? (m.gap > 0 && m.gap < 0.6 ? 'Photo finish' : 'The finish') : g?.mode === 'cops' && g.won === 2 ? 'The getaway' : g?.mode === 'cops' ? 'The last bust' : g?.mode === 'bomb' ? 'The last blast' : 'The last cut';
+    const line = m.kind === 'finish' ? (m.gap ? `${name(m.cars[0])} by ${m.gap.toFixed(3)} s` : name(m.cars[0])) : name(m.cars[0]);
+    const el = h('div.replay', {}, h('div.flash'), h('div.cap', {}, h('small', {}, title), h('b', {}, line)), h('p', {}, 'Esc or click to skip'));
+    const stop = () => replay.stop(), key = (e: KeyboardEvent) => { if (e.code === 'Escape') stop(); };
+    // The click that asked for the replay must not end it.
+    const arm = setTimeout(() => { addEventListener('keydown', key); addEventListener('pointerdown', stop); }, 500);
+    replay.onFreeze = () => { el.classList.add('freeze'); this.audio.shutter(); };
+    replay.onEnd = () => { clearTimeout(arm); removeEventListener('keydown', key); removeEventListener('pointerdown', stop); el.remove(); this.ui.classList.remove('replaying'); };
+    this.ui.classList.add('replaying'); this.ui.append(el);
+  }
+  private replayButton() { const r = this.race; return r?.view.replay.ready ? h('button.again', { onclick: () => this.replay(r) }, r.view.replay.moment!.kind === 'finish' ? 'Watch the finish' : 'Watch the last moment') : null; }
+  private endRace() { if (!this.race) return; this.race.view.replay.stop(); this.race.show?.dispose(); this.race.reacts?.dispose(); this.chatDock.race = false; this.page.classList.remove('over'); this.ui.querySelector('.finale')?.remove(); this.audio.stopRace(); this.race.view.dispose(true); this.race.session.dispose(); this.race = undefined; this.paused = false; this.world?.items.setPickups(true); }
   private async toMenu(s: Screen) { this.endRace(); await this.openWorld(this.track); this.hideLoading(); this.go(s); }
 
   private setPaused(p: boolean) {
@@ -302,29 +329,50 @@ export class App {
       !online && b('Restart', () => void this.startSolo()), b('Settings', () => this.page.replaceChildren(r.hud.el, screens.settings(this, () => this.setPaused(true)))), b(online ? 'Leave race' : 'Quit to menu', () => { if (online) this.leaveRoom(); else void this.toMenu('menu'); })));
   }
 
-  private showResults(rows: screens.ResultRow[], buttons: HTMLElement[], award?: HTMLElement, newStars = 0, table?: HTMLElement) {
+  private showResults(rows: screens.ResultRow[], buttons: HTMLElement[], award?: HTMLElement, newStars = 0, table?: HTMLElement, head?: screens.Headline) {
     const r = this.race!, s = this.settings, k = s.units === 'kmh' ? 3.6 : 2.23694, first = !r.done; r.done = true;
     // A drift round is classified on score: a drifter caught by the finish window still drove it.
-    const classified = (x?: screens.ResultRow) => !!(x?.time || x?.score);
-    if (first) { s.races++; s.onboarded = true; if (rows[0]?.me && classified(rows[0]) && rows.length > 1) s.wins++; const b = r.hud.bestLap, id = this.track; if (b && (!s.best[id] || b < s.best[id])) s.best[id] = b; const me = rows.findIndex((x) => x.me); r.credits = classified(rows[me]) ? prize(rows.length > 1 ? me + 1 : 0, newStars, r.style.total) : 0; s.credits += r.credits; this.save(); }
-    const stats: [string, string][] = [['Best lap', r.hud.bestLap ? clock(r.hud.bestLap) : 'None'], ['Top speed', `${Math.round(r.top * k)} ${s.units === 'kmh' ? 'km/h' : 'mph'}`], ['Time drifting', r.drift.toFixed(1) + ' s'], ['Style points', r.style.total.toLocaleString('en')], ['Contacts', String(r.hits)], ['Credits earned', `+${r.credits}`]];
+    const classified = (x?: screens.ResultRow) => !!(x?.time || x?.score || x?.note);
+    if (first) { s.races++; s.onboarded = true; if (head ? head.won : rows[0]?.me && classified(rows[0]) && rows.length > 1) s.wins++; const b = r.hud.bestLap, id = this.track; if (b && (!s.best[id] || b < s.best[id])) s.best[id] = b; const me = rows.findIndex((x) => x.me); r.credits = classified(rows[me]) ? prize(rows.length > 1 ? me + 1 : 0, newStars, r.style.total) : 0; s.credits += r.credits; this.save(); }
+    const stats: [string, string][] = [...(r.hud.bestLap ? [['Best lap', clock(r.hud.bestLap)] as [string, string]] : []), ['Top speed', `${Math.round(r.top * k)} ${s.units === 'kmh' ? 'km/h' : 'mph'}`], ['Drifting', r.drift.toFixed(1) + ' s'], ['Style points', r.style.total.toLocaleString('en')], ['Contacts', String(r.hits)]];
     // No button takes the focus: the drift key and pad button would press it while the player drives on.
     // A pause menu that was open gives way to the results, so it must give the controls back as well.
     this.paused = false; this.input.enabled = true; (document.activeElement as HTMLElement)?.blur?.(); this.page.classList.add('over');
-    this.page.replaceChildren(r.hud.el, screens.results(rows, stats, buttons, award, table, true));
+    const again = this.replayButton(), m = r.view.replay.moment; if (r.reacts) r.reacts.open = true;
+    this.page.replaceChildren(r.hud.el, screens.results(rows, stats, buttons, { award, table, live: true, top: head, credits: r.credits, replay: again }));
+    // A finish worth seeing twice plays by itself: a real photo finish, or how a party game was decided.
+    if (first && again && (m!.kind === 'party' || (m!.gap > 0 && m!.gap < 0.6 && this.lobby.room?.state.mode !== 'drift'))) this.replay(r);
   }
   /** The local car has just crossed the line. */
   private celebrate(r: Race) {
     const { sim } = r.session, me = r.view.local.car, room = r.session.online ? this.lobby.room?.state : undefined;
-    const ranked = sim.cars.length > 1 && (r.event ? r.event.mode === 'race' : room ? room.mode !== 'drift' : this.mode === 'race'); // a drift battle is settled by its score
-    const place = ranked ? sim.ranking().indexOf(me) + 1 : 0;
-    r.finale = performance.now() + FINALE * 1000; r.lost = place > 3; if (this.paused) this.setPaused(false);
-    this.ui.append(finale(place, FINALE)); this.audio.finale(place > 3);
+    const ranked = sim.cars.length > 1 && (r.event ? r.event.mode === 'race' : room ? room.mode !== 'drift' : this.mode !== 'drift'); // a drift battle is settled by its score
+    const place = ranked ? sim.ranking().indexOf(me) + 1 : 0, own = r.show?.verdict();
+    r.finale = performance.now() + FINALE * 1000; r.lost = place > 3 && !own; if (this.paused) this.setPaused(false);
+    this.ui.append(finale(place, FINALE, own)); this.audio.finale(place > 3 && !own);
+  }
+  /** Headline of the results of a party mode. */
+  private headline(r: Race): screens.Headline | undefined {
+    const g = r.session.party; if (!g) return;
+    if (g.mode !== 'team') { const v = r.show!.verdict(); return { title: v.word, line: v.line, won: v.won, tint: g.mode === 'cops' ? sideColor(g, g.won) : undefined }; }
+    const online = this.lobby.room && r.session.online ? [...(this.lobby.room.state.players.values() as Iterable<PlayerState>)].sort((a, b) => a.place - b.place) : undefined;
+    const order = online ? online.map((p) => p.team) : r.session.sim.ranking().map((c) => g.cars.get(c.id)!.team), pts = teamScore(order, online ? (i) => online[i].time > 0 : undefined), won = online ? g.won : teamWinner(order, pts), mine = g.cars.get(r.session.localId)?.team;
+    return { title: `${sideName(g, won)} wins`, line: `${Math.max(...pts)} to ${Math.min(...pts)}`, won: mine === won, tint: sideColor(g, won) };
+  }
+  /** A party game was decided on its own clock: the big words, and online the results follow from the server. */
+  private partyOver(r: Race) {
+    const v = r.show!.verdict(); r.finale = performance.now() + FINALE * 1000; if (this.paused) this.setPaused(false);
+    this.ui.append(finale(v.place, FINALE, v)); this.audio.finale(!v.won);
+  }
+  private finishParty(r: Race) {
+    const { sim, racers, party: g } = r.session, me = r.session.localId;
+    const rows = placing(sim, g!).map((c) => { const x = racers.find((q) => q.id === c.id)!; return { name: x.name, car: getCar(x.car).name, time: 0, note: partyNote(g!, g!.cars.get(c.id)!, sim.startTick), tint: sideTint(g!, c.id), me: c.id === me }; });
+    this.showResults(rows, [h('button.primary', { onclick: () => void this.startSolo() }, 'Play again'), h('button.ghost', { onclick: () => void this.toMenu('solo') }, 'Change setup'), h('button.ghost', { onclick: () => void this.toMenu('menu') }, 'Main menu')], undefined, 0, undefined, this.headline(r));
   }
   private finishSolo(r: Race) {
     r.style.update(0);
     const { sim, racers } = r.session;
-    const rows = sim.ranking().map((c) => { const x = racers.find((q) => q.id === c.id)!; return { name: x.name, car: getCar(x.car).name, time: c.progress.finish * DT, me: c.id === 0 }; });
+    const rows = sim.ranking().map((c) => { const x = racers.find((q) => q.id === c.id)!; return { name: x.name, car: getCar(x.car).name, time: c.progress.finish * DT, tint: r.session.party && sideTint(r.session.party, c.id), me: c.id === 0 }; });
     // Rivals still on track get an estimate from their remaining distance instead of a false DNF.
     const now = (sim.tick - sim.startTick) * DT, total = sim.laps * sim.track.length;
     sim.ranking().forEach((c, i) => { if (!rows[i].time) rows[i].time = now + (total - sim.distance(c)) / Math.max(30, sim.distance(c) / now); });
@@ -334,7 +382,7 @@ export class App {
       gained = Math.max(0, stars - (s.stars[e.id] ?? 0)); s.stars[e.id] = Math.max(s.stars[e.id] ?? 0, stars); const won = CARS.filter((c) => unlocked(s, c.id)); award = screens.award(e, stars, v, won.length > had ? won.at(-1)!.name : '');
     }
     const next = e && nextEvent(s);
-    this.showResults(rows, [next && next !== e && s.stars[e.id] ? h('button.primary', { onclick: () => void this.continueCareer() }, `Next: ${next.name}`) : null, h(next && next !== e && s.stars[e!.id] ? 'button.ghost' : 'button.primary', { onclick: () => void this.startSolo() }, e ? 'Try again' : 'Race again'), h('button.ghost', { onclick: () => void this.toMenu(e ? 'career' : 'solo') }, e ? 'All events' : 'Change setup'), h('button.ghost', { onclick: () => void this.toMenu('menu') }, 'Main menu')].filter((x) => x !== null), award, gained);
+    this.showResults(rows, [next && next !== e && s.stars[e.id] ? h('button.primary', { onclick: () => void this.continueCareer() }, `Next: ${next.name}`) : null, h(next && next !== e && s.stars[e!.id] ? 'button.ghost' : 'button.primary', { onclick: () => void this.startSolo() }, e ? 'Try again' : 'Race again'), h('button.ghost', { onclick: () => void this.toMenu(e ? 'career' : 'solo') }, e ? 'All events' : 'Change setup'), h('button.ghost', { onclick: () => void this.toMenu('menu') }, 'Main menu')].filter((x) => x !== null), award, gained, undefined, this.headline(r));
   }
 
   // --- Rooms ---------------------------------------------------------------
@@ -363,7 +411,9 @@ export class App {
   private enterRoom(room: RaceRoomClient) {
     history.replaceState(null, '', `?room=${room.roomId}`); this.connected = true; this.raceNo = -1; let phase = '', busy = false;
     this.lobbyScreen = new screens.LobbyScreen(this, room.sessionId, room.roomId);
-    room.onMessage('notice', (m: string) => this.lobbyScreen?.say(m)); room.onMessage('*', () => undefined);
+    const s0 = () => room.state;
+    room.onMessage('notice', (m: string) => this.lobbyScreen?.say(m)); room.onMessage('react', (m: { slot: number; n: number }) => { const p = ([...s0().players.values()] as PlayerState[]).find((x) => x.slot === m.slot); if (p) this.race?.reacts?.show(m.n, p.name, p === s0().players.get(room.sessionId)); });
+    room.onMessage('*', () => undefined);
     const sync = async () => {
       if (busy || this.lobby.room !== room) return; const s = room.state; busy = true;
       try {
@@ -381,12 +431,12 @@ export class App {
           const wait = (this.race?.finale ?? 0) - performance.now(); if (wait > 0) await new Promise((r) => setTimeout(r, wait)); if (s.phase !== 'results' || this.lobby.room !== room) return;
           phase = 'results'; const host = s.host === room.sessionId, drift = s.mode === 'drift', series = s.rounds > 1, more = s.round < s.rounds;
           const list = ([...s.players.entries()] as [string, PlayerState][]).sort((a, b) => a[1].place - b[1].place);
-          const rows = list.map(([id, p]) => ({ name: p.name, car: getCar(p.car).name, time: p.time, score: drift ? p.style : undefined, me: id === room.sessionId }));
+          const rows = list.map(([id, p]) => ({ name: p.name, car: getCar(p.car).name, time: p.time, score: drift ? p.style : undefined, note: isParty(s.mode) && MODE_INFO[s.mode].timed ? partyNote({ mode: s.mode } as PartyState, p, s.startTick) : undefined, tint: this.race?.session.party && sideTint(this.race.session.party, p.slot), me: id === room.sessionId }));
           const next = !series ? 'Rematch' : more ? `Next: round ${s.round + 1} of ${s.rounds}` : 'New series';
           const table = series ? screens.standings(list.map(([, p]) => p), s.players.get(room.sessionId), s.round, s.rounds) : undefined;
           const buttons = [host ? h('button.primary', { onclick: () => room.send('rematch') }, next) : h('p.hint', {}, series && more ? 'The host starts the next round.' : 'The host can start a rematch.'), h('button.ghost', { onclick: () => this.leaveRoom() }, 'Leave room')];
           // Back from a page reload with the race already over: there is a result to show, but no car to drive.
-          if (this.race) this.showResults(rows, buttons, undefined, 0, table); else { this.page.replaceChildren(screens.results(rows, [], buttons, undefined, table)); this.hideLoading(); }
+          if (this.race) this.showResults(rows, buttons, undefined, 0, table, this.headline(this.race)); else { this.page.replaceChildren(screens.results(rows, [], buttons, { table })); this.hideLoading(); }
         }
       } catch (e) { if (this.lobby.room === room) { console.error(e); this.toast('Something went wrong joining the race'); this.leaveRoom(); } } finally { busy = false; }
     };
@@ -447,12 +497,14 @@ export class App {
     if (r) {
       const stop = this.paused && !r.session.online;
       if (!stop) {
-        r.session.update(dt, () => this.input.sample());
+        r.session.update(dt, () => { const i = this.input.sample(); return r.show?.out ? NEUTRAL : i; });
         if (r.view.local.car.tel.impact > 0.12 && now - r.hitAt > 600) { r.hits++; r.hitAt = now; }
         this.feel(r.view.local.car);
         const me = r.view.local, i = Math.max(0, me.car.state.hint), tick = me.car;
         if (!tick.progress.finish) { r.top = Math.max(r.top, tick.tel.speed); if (tick.state.drift) r.drift += dt; }
-        this.audio.update(me, this.engine.camera, this.world!.sky[i], dt, false); r.style.update(dt); this.world!.items.update(dt); r.coach?.update(dt, me.car, r.session.sim.tick > r.session.sim.startTick); r.view.update(dt, this.input.lookBack); this.lights(r); r.hud.update(dt, this.lobby.rtt, this.connected);
+        this.audio.update(me, this.engine.camera, this.world!.sky[i], dt, false); r.style.update(dt); this.world!.items.update(dt); r.coach?.update(dt, me.car, r.session.sim.tick > r.session.sim.startTick); r.view.update(dt, this.input.lookBack); this.lights(r); r.hud.update(dt, this.lobby.rtt, this.connected); r.show?.update(dt);
+        if (r.show && !r.done && r.session.party!.over && MODE_INFO[r.session.party!.mode].timed) { if (!r.finale) this.partyOver(r); else if (!r.session.online && now > r.finale) this.finishParty(r); }
+        if (r.reacts && !r.done) r.reacts.open = r.view.watched !== me;
         if (tick.progress.finish && !r.done) { if (!r.finale) this.celebrate(r); else if (!r.session.online && now > r.finale) this.finishSolo(r); }
       } else this.audio.update(r.view.local, this.engine.camera, 1, dt, true);
     } else this.stage?.update(dt);

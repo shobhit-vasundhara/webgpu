@@ -5,6 +5,8 @@ import { DT } from '../../shared/constants';
 import { NEUTRAL, type DriverInput } from '../../shared/input';
 import { clamp } from '../../shared/math';
 import { decodeSnapshot, encodeInputs, MSG_INPUT, MSG_SNAPSHOT, type PlayerState, type RoomState, type Snapshot } from '../../shared/protocol';
+import { applyRoles, isParty, lapsFor, needsContact, newPartyCar, type PartyCar, type PartyState } from '../../shared/party';
+import type { Mode } from '../../shared/series';
 import { RaceSim, type SimCar } from '../../shared/sim';
 import { getTrack } from '../../shared/tracks';
 import type { Racer, Session } from '../game/session';
@@ -25,18 +27,27 @@ export class NetSession implements Session {
   constructor(private room: Room<any, RoomState>) {
     const s = room.state, players = ([...s.players.entries()] as [string, PlayerState][]).sort((a, b) => a[1].grid - b[1].grid || a[1].slot - b[1].slot);
     // Prediction must run the race the server runs, house rules included.
-    this.sim = new RaceSim(getTrack(s.track), s.laps, { items: s.items, contact: s.contact }); this.sim.finishedGhosts = true;
+    this.sim = new RaceSim(getTrack(s.track), lapsFor(s.mode as Mode, s.laps), { items: s.items, contact: s.contact || needsContact(s.mode) }); this.sim.finishedGhosts = true;
     this.localId = s.players.get(room.sessionId)!.slot;
     players.forEach(([, p], i) => {
       this.racers.push({ id: p.slot, name: p.name, car: p.car, paint: p.paint, human: true });
-      this.sim.addCar(p.slot, p.car, i, ROOM_TUNE); this.offsets.set(p.slot, { x: 0, y: 0, z: 0 });
+      this.sim.addCar(p.slot, p.car, isParty(s.mode) ? p.grid : i, ROOM_TUNE); this.offsets.set(p.slot, { x: 0, y: 0, z: 0 });
     });
-    this.syncTunes();
+    if (isParty(s.mode)) this.party = { mode: s.mode, holder: -1, due: 0, over: 0, won: 0, cars: new Map() };
+    this.syncParty(); this.syncTunes();
     this.off = room.onMessage(MSG_SNAPSHOT, (b: Uint8Array) => {
       const snap = decodeSnapshot(b);
       this.count.in++; this.count.bytes += b.byteLength;
       if (snap.tick > this.lastSnap) { this.pending = snap; this.lastSnap = snap.tick; }
     });
+  }
+  /** The referee's state, as the server last sent it. */
+  readonly party?: PartyState;
+  private syncParty() {
+    const g = this.party, s = this.room.state; if (!g || (s.phase !== 'loading' && s.phase !== 'race' && s.phase !== 'results')) return;
+    g.holder = s.holder === 255 ? -1 : s.holder; g.due = s.due; g.over = s.over; g.won = s.won;
+    s.players.forEach((p: PlayerState) => { let c: PartyCar | undefined = g.cars.get(p.slot); if (!c) g.cars.set(p.slot, (c = newPartyCar())); c.team = p.team; c.lives = p.lives; c.out = p.out; c.tags = p.tags; });
+    applyRoles(this.sim, g);
   }
   offset(c: SimCar) { return this.offsets.get(c.id)!; }
 
@@ -52,7 +63,7 @@ export class NetSession implements Session {
 
   update(dt: number, sample: () => DriverInput) {
     if (this.room.state.startTick) this.sim.startTick = this.room.state.startTick;
-    this.syncTunes();
+    this.syncTunes(); this.syncParty();
     if (this.pending) { const s = this.pending; this.pending = undefined; this.reconcile(s); }
     const f = Math.exp(-dt * 9);
     for (const o of this.offsets.values()) { o.x *= f; o.y *= f; o.z *= f; }

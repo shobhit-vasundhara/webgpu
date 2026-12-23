@@ -1,5 +1,6 @@
 import { SpotLight } from 'three/webgpu';
 import { getCar } from '../../shared/cars';
+import type { SimCar } from '../../shared/sim';
 import { CarModel } from '../car/model';
 import { CarView } from '../car/view';
 import { Particles } from '../fx/particles';
@@ -10,6 +11,8 @@ import type { Engine } from '../render/engine';
 import { extras } from '../render/extras';
 import { buildWorld, reflected, type World } from '../world';
 import { ChaseCamera } from './camera';
+import { PartyFx } from '../fx/party-fx';
+import { Replay } from './replay';
 import type { Session } from './session';
 import type { Settings } from './settings';
 
@@ -31,10 +34,21 @@ export class RaceView {
       if (c.id === session.localId) models[i].hero();
       world.scene.add(models[i].root); v.views.push(new CarView(c, models[i]));
     });
+    if (session.party) v.party = new PartyFx(world, v.views, session.party, v.fx);
     session.onTick = () => { for (const x of v.views) x.capture(); };
     session.onRebase = () => { for (const x of v.views) x.rebase(); };
     return v;
   }
+  /** Party modes only: the bomb, light bars and so on. */
+  party?: PartyFx;
+  /** Keeps the last seconds of the race and plays back the finish. */
+  readonly replay = new Replay(this);
+  /** The car the camera follows; the local one unless a player who is out watches somebody else. */
+  private watching?: CarView;
+  get watched() { return this.watching ?? this.local; }
+  watch(v?: CarView) { if (v === this.watching) return; this.watching = v === this.local ? undefined : v; this.camera.snap(); }
+  /** Out of a party game for a moment already: no longer shown to anyone. */
+  gone(c: SimCar) { const out = c.benched ? this.session.party?.cars.get(c.id)?.out : 0; return !!out && this.session.sim.tick - out > 100; }
   private wind = new Wind();
   private constructor(readonly engine: Engine, readonly world: World, readonly session: Session, private settings: Settings) {
     this.fx = new Particles(engine.quality.particles, world.look.night ? 0.28 : 0.85);
@@ -50,21 +64,25 @@ export class RaceView {
     const v = b.car.body.linvel(); for (let i = 0; i < 24; i++) this.fx.spark((a.pos.x + b.pos.x) / 2, (a.pos.y + b.pos.y) / 2, (a.pos.z + b.pos.z) / 2, v.x, v.y, v.z);
     this.camera.bump(0.6);
   }
+  /** A bump that counted, in a party mode. */
+  sparks(b: CarView) { const v = b.car.body.linvel(); for (let i = 0; i < 26; i++) this.fx.spark(b.pos.x, b.pos.y + 0.2, b.pos.z, v.x, v.y, v.z); if (b === this.local) this.camera.bump(0.8); }
   update(dt: number, lookBack: boolean) {
-    const me = this.local, cam = this.engine.camera, { fx } = this.engine;
-    for (const v of this.views) { v.model.root.visible = v.car.active; if (v.car.active) v.update(dt, this.session.alpha, this.session.offset?.(v.car), this.world, this.fx, this.skids, v === me || v.pos.distanceToSquared(me.pos) < 120 ** 2); }
+    const me = this.watched, cam = this.engine.camera, { fx } = this.engine;
+    for (const v of this.views) { const on = (v.model.root.visible = v.car.active && !this.gone(v.car)); if (on) v.update(dt, this.session.alpha, this.session.offset?.(v.car), this.world, this.fx, this.skids, v === me || v.pos.distanceToSquared(me.pos) < 120 ** 2); }
     if (this.lamp) { this.lamp.position.set(0, 0.35, 2.3).applyQuaternion(me.rot).add(me.pos); this.lamp.target.position.set(0, -0.6, 24).applyQuaternion(me.rot).add(me.pos); this.lamp.target.updateMatrixWorld(); }
-    this.fx.update(dt);
+    this.fx.update(this.replay.playing ? dt * 0.3 : dt);
     const vel = me.car.body.linvel();
     this.camera.shakeScale = this.settings.shake;
     this.camera.update(cam, me.pos, me.rot, me.car.tel, vel, me.boost, lookBack, dt, me.punch);
     this.wind.update(dt, this.settings.speedBlur && !lookBack ? me.boost * Math.min(1, me.car.tel.speed / 40) : 0, Math.max(0, me.car.tel.speed));
     fx.speedBlur.value = this.settings.speedBlur ? me.boost * 0.3 + me.punch * 0.3 : 0; // only on nitro: blur at plain speed made the race look worse than the menu
     fx.nitro.value = me.boost + me.punch * 0.8;
-    this.world.update(cam, me.pos);
+    this.replay.record(); if (this.replay.playing) this.replay.play(dt, cam);
+    this.world.update(cam, this.replay.playing ? this.replay.focus : me.pos);
     for (const v of this.views) v.car.tel.impact = 0;
   }
   dispose(keepWorld = false) {
+    this.party?.dispose();
     for (const v of this.views) v.model.dispose();
     this.lamp?.target.removeFromParent(); this.lamp?.removeFromParent(); this.lamp?.dispose();
     this.fx.dispose(); this.skids.dispose(); this.wind.dispose();

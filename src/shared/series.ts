@@ -4,8 +4,9 @@
 export const POINTS: readonly number[] = [10, 8, 6, 5, 4, 3, 2, 1];
 /** Series lengths a host can pick. One is a plain single race. */
 export const SERIES: readonly number[] = [1, 3, 5];
-export type Mode = 'race' | 'drift';
-export const MODES: readonly Mode[] = ['race', 'drift'];
+/** 'race' and 'drift', and the party modes of party.ts. */
+export type Mode = 'race' | 'drift' | 'cops' | 'bomb' | 'knockout' | 'team';
+export const MODES: readonly Mode[] = ['race', 'drift', 'team', 'knockout', 'bomb', 'cops'];
 
 /** The fields of a player the series reads and writes. PlayerState satisfies it, and so does a plain object in tests. */
 export interface Entry { place: number; time: number; style: number; points: number; wins: number; gained: number }

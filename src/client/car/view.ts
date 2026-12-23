@@ -90,6 +90,14 @@ export class CarView {
     if (tel.scrape && Math.hypot(v.x, v.z) > 9) for (let k = 0; k < 2 + tel.impact * 14; k++) fx.spark(tel.contactPoint.x, tel.contactPoint.y, tel.contactPoint.z, v.x, v.y, v.z);
   }
 
+  /** Shows the car at a recorded pose instead of where it is now. `moved` is the distance rolled since the last frame, metres. */
+  show(pos: THREE.Vector3, rot: THREE.Quaternion, moved: number) {
+    this.pos.copy(pos); this.rot.copy(rot); const { root } = this.model; root.visible = true;
+    root.quaternion.copy(rot); root.position.copy(OFFSET).applyQuaternion(rot).add(pos);
+    for (let i = 0; i < 4; i++) this.spin[i] = (this.spin[i] + moved / 0.34) % (Math.PI * 2);
+    this.model.setState({ steer: 0, compression: this.comp, spin: this.spin, brake: 0, boost: 0, lights: 1, airborne: 0 });
+  }
+
   /** The body leaning out of a bend and dipping under the brakes, for show: the physics keeps the car flat to keep it
    *  steerable, which made it look weightless. About 2 degrees per g of cornering, at most 3, and 1.6 per g of braking or power. */
   private weight(dt: number) {

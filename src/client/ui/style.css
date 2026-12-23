@@ -67,10 +67,22 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:4px 22px;margin:8px 0}dt{colo
 .nums{display:flex;gap:44px}.nums b{display:block;font-size:52px;line-height:1;font-weight:800;font-stretch:85%}.nums span,caption{color:var(--dim);text-align:left}table{border-collapse:collapse}td{padding:8px 0;border-bottom:1px solid var(--line)}td+td{text-align:right;font-variant-numeric:tabular-nums}
 .settings .body{display:grid;gap:8px}.key{padding:7px 14px;border-radius:3px;background:rgb(246 241 234/.1);min-width:130px;text-align:center}.key:hover{background:var(--paper);color:var(--ink)}
 .paused{justify-content:center;width:min(420px,100%)}
-.results{width:min(640px,100%);justify-content:center}.results h1{font-size:clamp(54px,8vw,104px);color:var(--hot)}.results header p{font-size:30px;color:var(--paper);font-variant-numeric:tabular-nums}.results ol{list-style:none;margin:0;padding:0}.results li{display:grid;grid-template-columns:34px 1.2fr 1fr auto;gap:10px;padding:8px 10px;animation:in .4s both}.results li.me{background:var(--paper);color:var(--ink)}.results li span+span{opacity:.65}.results em{font-style:normal;font-variant-numeric:tabular-nums}
+/* Finish screen: headline on top, buttons at the bottom, and between them the order, which scrolls when the field is large. */
+.results{width:min(600px,100%);padding:36px 0 28px;gap:18px;justify-content:safe center;overflow:hidden;background:rgb(9 11 14/.955);box-shadow:1px 0 0 rgb(246 241 234/.08)}.results>*{flex:none;padding-inline:clamp(20px,2.6vw,40px)}
+.results header{display:flex;align-items:flex-end;justify-content:space-between;gap:20px}.results h1{font-size:clamp(46px,5.4vw,78px);color:var(--hot)}.results header p{margin-top:10px;font-size:26px;line-height:1.15;font-weight:600;color:var(--paper);font-variant-numeric:tabular-nums}
+.results header .say{font-size:19px;line-height:1.3;text-wrap:balance}.results .earned{flex:none;display:grid;justify-items:end;line-height:1.15}.results .earned b{font-size:26px;font-weight:750;font-stretch:88%;color:#ffc23d;font-variant-numeric:tabular-nums}.results .earned span{color:var(--dim);font-size:13px}
+.results .scroll{flex:0 1 auto;min-height:0;overflow:hidden auto;scrollbar-width:thin;display:grid;align-content:start;gap:18px}
+.results h3{margin:0;font-size:15px;font-weight:700}.order-head{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:34px;margin-bottom:6px}
+.results .again{display:inline-flex;align-items:center;gap:8px;padding:6px 14px 6px 12px;border-radius:999px;background:rgb(246 241 234/.1);font-size:14px;font-weight:700;transition:background .15s,color .15s}.results .again::before{content:"";width:10px;height:12px;background:currentColor;clip-path:polygon(0 0,100% 50%,0 100%)}.results .again:hover{background:var(--paper);color:var(--ink)}
+.results ol{list-style:none;margin:0;padding:0}.results li{animation:in .4s both}.results em{font-style:normal;font-variant-numeric:tabular-nums}
+.order li{display:grid;grid-template-columns:30px minmax(0,1fr) auto;align-items:center;gap:12px;min-height:50px;padding:5px 14px 5px 10px;border-radius:6px}.order li+li{box-shadow:0 -1px 0 rgb(246 241 234/.09)}.order li.me,.order li.me+li{box-shadow:none}
+.order li>b{font-size:24px;line-height:1;font-weight:800;font-stretch:80%;text-align:center;font-variant-numeric:tabular-nums}.order li strong,.order li span{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.order li strong{font-size:16px;line-height:1.3;font-weight:700}.order li span{font-size:13px;line-height:1.3;color:var(--dim)}
+.order em{font-size:17px;font-weight:700}.order li.me{background:var(--paper);color:var(--ink)}.order li.me span{color:#5b534a}
+.results dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(78px,1fr));gap:14px 12px;margin:0;padding-top:16px;border-top:1px solid rgb(246 241 234/.12)}.results dl div{display:flex;flex-direction:column-reverse}.results dt{font-size:12.5px;line-height:1.35}.results dd{font-size:18px;line-height:1.25;font-weight:700;font-stretch:90%;white-space:nowrap}
+.results .actions button{flex:1 1 0;padding:12px 10px;font-size:15px;white-space:nowrap}.results .actions .primary{flex-basis:100%;padding:14px 18px;font-size:17px;overflow:hidden;text-overflow:ellipsis}.results .actions .hint{flex-basis:100%;margin:0}
 /* Series table under a round's results. Same row rhythm as the round's list, but quieter, so the round still reads first. */
-.standings{display:grid;gap:8px;margin-top:6px}.standings h3{margin:0;font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
-.results .standings li{grid-template-columns:34px 1fr 40px 40px 44px;align-items:center;border-bottom:1px solid rgb(246 241 234/.09)}.results .standings li:last-child{border-bottom:none}
+.standings{display:grid;gap:8px}
+.results .standings li{display:grid;gap:10px;padding:8px 14px 8px 10px;grid-template-columns:34px 1fr 40px 40px 44px;align-items:center;border-bottom:1px solid rgb(246 241 234/.09)}.results .standings li:last-child{border-bottom:none}
 .results .standings li.me{background:rgb(246 241 234/.1);color:var(--paper)}
 .standings i{font-style:normal;font-size:12px;color:var(--dim);text-align:center}.standings i.up{color:#9fe08a}.standings i.down{color:#ffab8a}
 .standings em{color:var(--hot);text-align:right}.standings strong{text-align:right;font-variant-numeric:tabular-nums;font-size:17px}
@@ -168,7 +180,7 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:4px 22px;margin:8px 0}dt{colo
 .stop b{font-size:18px;font-stretch:88%}.stop .row2{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.stop span{display:block;color:var(--dim);font-size:13px;line-height:1.3}
 .chip{font-style:normal;font-size:11px;font-weight:700;letter-spacing:.03em;text-transform:uppercase;padding:3px 8px;border-radius:999px;background:rgb(246 241 234/.1);color:var(--dim)}
 .chip.m-race{background:rgb(255 90 31/.18);color:var(--hot)}.chip.m-drift{background:rgb(98 198 255/.18);color:var(--nitro)}.chip.m-time{background:rgb(246 241 234/.16);color:var(--paper)}
-.award{display:flex;gap:18px;align-items:center}.award .stars i{font-size:44px;line-height:1}.award b,.award div span,.award strong{display:block}.award div span{color:var(--dim)}.award strong{color:#ffc23d}
+.award{display:flex;gap:18px;align-items:center}.award .stars{flex:none}.award .stars i{font-size:38px;line-height:1}.award b,.award div span,.award strong{display:block}.award div span{color:var(--dim)}.award strong{color:#ffc23d}
 .bigmap{width:100%;max-height:46vh}.bigmap path{fill:none;stroke-linejoin:round}.bigmap .road{stroke:#2b2f35;stroke-width:6}.bigmap .line{stroke:var(--paper);stroke-width:2}.bigmap .tunnel{stroke:#8d7bff;stroke-width:3.4}.bigmap .bridge{stroke:#57d6b2;stroke-width:3.4}.bigmap .start{fill:var(--paper);stroke:#0a0c0f;stroke-width:.8}.bigmap .me{fill:none;stroke:#fff;stroke-width:1.2}
 circle.pad{fill:var(--hot)!important}circle.ramp{fill:#ffc23d!important}circle.nitro{fill:var(--nitro)!important}.map circle.pad,.map circle.ramp{stroke:none}
 .legend{list-style:none;display:flex;flex-wrap:wrap;gap:6px 16px;margin:0;padding:0;font-size:13px;color:var(--dim)}.legend li{display:flex;align-items:center;gap:7px;white-space:nowrap}.legend li::before{content:"";flex:none;width:9px;height:9px;border-radius:50%;background:var(--paper)}.legend .k-pad::before{background:var(--hot)}.legend .k-ramp::before{background:#ffc23d}.legend .k-nitro::before{background:var(--nitro)}.legend .k-tunnel::before{background:#8d7bff}.legend .k-bridge::before{background:#57d6b2}
@@ -254,9 +266,9 @@ circle.pad{fill:var(--hot)!important}circle.ramp{fill:#ffc23d!important}circle.n
 
 /* Results while the car is still driven: narrower, so the road stays in view */
 /* No blur behind it: over a moving picture the browser would redo it every frame, while the player is driving. */
-.results.driving{backdrop-filter:none;-webkit-backdrop-filter:none;width:min(520px,46vw);padding:22px clamp(18px,2.4vw,36px);gap:16px;justify-content:safe center;z-index:2}.results.driving h1{font-size:clamp(44px,5.6vw,76px)}.results.driving li{grid-template-columns:26px 1.2fr 1fr auto}.results.driving .actions{flex-wrap:wrap}.results.driving .actions button{padding:11px 18px;font-size:15px}
+.results.driving{backdrop-filter:none;-webkit-backdrop-filter:none;width:min(520px,46vw);z-index:2}
 /* Phones: an upright one gets the results across the top, and the steering buttons stay clear of them. */
-@media(max-width:700px){.results.driving{width:100%;bottom:auto;max-height:58vh}}
+@media(max-width:700px){.results.driving{width:100%;bottom:auto;max-height:58vh;padding:16px 0;gap:12px}.results h1{font-size:40px}.results header p{margin-top:4px;font-size:20px}}
 @media(pointer:coarse){.results.driving{bottom:112px}}@media(pointer:coarse) and (max-width:700px){.results.driving{bottom:auto}.hud .br{right:auto;left:20px;bottom:112px}}
 .page:has(.paused)~.finale{display:none}
 .page.over .hud .tl,.page.over .hud .bl,.page.over .pause{visibility:hidden}
@@ -547,3 +559,52 @@ circle.pad{fill:var(--hot)!important}circle.ramp{fill:#ffc23d!important}circle.n
 .chat.open .mention-card,.chat.race .mention-card{display:none}
 /* Taller chat panel. */
 .chat .chat-panel{height:min(720px,calc(100vh - 86px))}
+
+/* Mode cards, in the lobby and the quick race setup */
+.modes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.modes button{display:grid;grid-template-columns:30px minmax(0,1fr);column-gap:12px;align-items:center;padding:11px 12px;border-radius:8px;background:rgb(246 241 234/.045);box-shadow:0 0 0 1px rgb(246 241 234/.07);transition:background .2s,box-shadow .2s}
+.modes svg{grid-row:1/3;width:30px;height:30px}.modes path{fill:none;stroke:var(--dim);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;transition:stroke .2s}
+.modes b{align-self:end;font-size:15px;line-height:1.25;font-stretch:88%}.modes span{align-self:start;color:var(--dim);font-size:12px;line-height:1.3}
+.modes button:not(:disabled):not(.on):hover{background:rgb(246 241 234/.08);box-shadow:0 0 0 1px rgb(246 241 234/.2)}
+.modes .on{background:rgb(255 90 31/.14);box-shadow:0 0 0 1px rgb(255 90 31/.55)}.modes .on path{stroke:var(--hot)}.modes .on b{color:var(--hot)}
+.board .tinted{opacity:1}.board .tinted span{font-weight:650;text-shadow:0 1px 3px rgb(0 0 0/.9),0 0 2px rgb(0 0 0/.7)}
+.results .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}
+.lobby .modes+.hint{margin:10px 0 0}.modes:has(button:only-child){grid-template-columns:1fr}
+.lobby .drivers .side{padding:2px 8px;border-radius:4px;color:#0a0c0f;font-size:12px;font-weight:700}
+
+/* Party modes: clock and callouts over the race screen */
+.hud .party{inset:0;pointer-events:none}.party>div{position:absolute}
+.ptop{left:0;right:0;top:18px;display:grid;justify-items:center;gap:4px;text-align:center}
+.ptop>b{font-size:clamp(52px,7vh,78px);line-height:.9;font-weight:850;font-stretch:80%;letter-spacing:-.02em}.ptop>b:empty{display:none}.ptop>b.hot{color:#ff5038}
+.ptop>span{font-size:20px;font-weight:700;font-stretch:90%}
+.phunt{display:flex;align-items:center;gap:10px;margin-top:6px;font-size:18px;font-weight:700;color:#8dffb0;opacity:0;transition:opacity .25s}.phunt.on{opacity:1}.phunt.foe{color:#ff8a78}
+.phunt i{width:26px;height:26px;background:currentColor;clip-path:polygon(50% 0,96% 100%,50% 76%,4% 100%)}
+.pcall{left:0;right:0;top:31%;text-align:center;font-size:clamp(34px,5vw,68px);line-height:1;font-weight:850;font-stretch:80%;opacity:0}
+.pcall.on{animation:pcall 1.9s both}.pcall.bad{color:#ff6a50}.pcall.good{color:#8dffb0}@keyframes pcall{from{opacity:0;transform:scale(1.7)}10%{opacity:1;transform:none}78%{opacity:1;transform:none}to{opacity:0;transform:translateY(-14px)}}
+/* Red at the very edges of the screen for whoever is in trouble. Only its opacity moves, so it costs no repaint. */
+.pedge{inset:0;background:radial-gradient(ellipse at center,transparent 70%,rgb(255 40 16/.5));opacity:0}.pedge.on{animation:pedge 1s ease-in-out infinite}.pedge.fast{animation-duration:.34s}@keyframes pedge{0%,to{opacity:.35}50%{opacity:1}}
+.pwatch{left:50%;bottom:34px;transform:translateX(-50%);display:flex;align-items:center;gap:18px;padding:12px 16px;border-radius:10px;background:rgb(10 12 15/.8);text-shadow:none;text-align:center;opacity:0;visibility:hidden}.pwatch.on{opacity:1;visibility:visible}
+.pwatch small{display:block;font-size:12px;color:var(--dim)}.pwatch b{display:block;min-width:150px;font-size:20px;line-height:1.2}
+.pwatch button{width:38px;height:38px;border-radius:50%;display:grid;place-items:center;background:rgb(246 241 234/.1)}.pwatch button:hover{background:var(--hot)}.pwatch i{width:11px;height:14px;background:currentColor;clip-path:polygon(0 0,100% 50%,0 100%)}.pwatch i.prev{transform:scaleX(-1)}
+.hud.nolaps .lap,.hud.nolaps .gates{display:none}.hud.watching .br,.hud.watching .score,.hud.watching .drift,.hud.watching .turn{visibility:hidden}
+.page.over .party{visibility:hidden}.page.over .party *{visibility:hidden}
+@media(max-width:900px),(max-height:620px){.ptop{top:12px}.ptop>b{font-size:44px}.ptop>span{font-size:15px}.phunt{font-size:14px}}
+.finale.long b{font-size:clamp(54px,min(10.5vw,24vh),200px)}
+
+/* Reactions between friends */
+.reacts{position:absolute;inset:0;pointer-events:none;z-index:6}
+.react-bar{position:absolute;right:24px;bottom:26px;display:grid;grid-template-columns:repeat(4,52px);gap:6px;padding:8px;border-radius:12px;background:rgb(10 12 15/.78);opacity:0;visibility:hidden;transition:opacity .25s}.react-bar.on{opacity:1;visibility:visible}
+.page.over~.reacts .react-bar{bottom:auto;top:188px}.replaying .react-bar{top:12vh!important}
+.react-bar button{position:relative;height:48px;border-radius:8px;font-size:26px;line-height:48px;text-align:center;transition:background .15s,transform .15s}.react-bar button:hover{background:rgb(246 241 234/.14);transform:scale(1.12)}.react-bar small{position:absolute;right:5px;bottom:3px;font-size:10px;line-height:1;color:var(--dim)}
+.react-air{position:absolute;right:28px;bottom:40%;width:330px;height:0}
+.react-air div{position:absolute;right:var(--x);bottom:0;display:grid;justify-items:center;animation:react 2.8s cubic-bezier(.2,.7,.4,1) both}.react-air b{font-size:52px;line-height:1.1;font-weight:400}.react-air span{padding:1px 8px;border-radius:10px;background:rgb(10 12 15/.7);font-size:12px;font-weight:650;white-space:nowrap}.react-air .mine span{background:var(--hot);color:#160600}
+@keyframes react{from{opacity:0;transform:translateY(40px) scale(.3)}14%{opacity:1;transform:translateY(0) scale(1.15)}24%{transform:translateY(-24px) scale(1)}70%{opacity:1}to{opacity:0;transform:translate(var(--s),-260px) scale(.95)}}
+@media(pointer:coarse){.react-bar{bottom:auto;top:96px}}
+
+/* Slow-motion replay of the finish */
+.replay{position:absolute;inset:0;pointer-events:none;z-index:4;text-shadow:0 3px 18px rgb(0 0 0/.6)}.replaying .page,.replaying .finale{visibility:hidden}.replaying .page *{visibility:hidden}
+.replay::before,.replay::after{content:"";position:absolute;left:0;right:0;height:9vh;background:#07080a}.replay::before{top:0;animation:bar-top .4s both}.replay::after{bottom:0;animation:bar-bottom .4s both}@keyframes bar-top{from{transform:translateY(-100%)}}@keyframes bar-bottom{from{transform:translateY(100%)}}
+.replay .cap{position:absolute;inset:auto 0 9vh 0;padding:12vh clamp(24px,5vw,80px) 4vh;background:linear-gradient(0deg,rgb(7 8 10/.78),transparent)}.replay small{display:block;font-size:24px;font-weight:700;font-stretch:88%}.replay b{display:block;font-size:clamp(40px,6vw,92px);line-height:1;font-weight:850;font-stretch:78%;color:#ffc23d;opacity:0;transform:translateY(16px);transition:opacity .25s,transform .25s}.replay.freeze b{opacity:1;transform:none}
+.replay p{position:absolute;right:28px;bottom:2.6vh;margin:0;z-index:1;color:var(--dim);font-size:14px}
+.replay .flash{position:absolute;inset:0;background:#fff;opacity:0}.replay.freeze .flash{animation:shutter .5s ease-out}@keyframes shutter{from{opacity:.85}}
+.page.over~.chat.race:not(.open) .hint,.replaying .chat.race:not(.open) .hint{display:none}

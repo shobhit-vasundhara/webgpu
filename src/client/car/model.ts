@@ -428,6 +428,9 @@ export class CarModel {
   /** A point of the machine, in place, to where its pose has put it. */
   posed(p: THREE.Vector3) { return this.frame === this.root ? p : p.applyMatrix4(this.frame.matrix); }
 
+  /** Shows the detailed body whatever the distance, for a replay's close-up. */
+  closeUp(on: boolean) { this.root.traverse((o) => { const l = o as THREE.LOD; if (!l.isLOD) return; l.autoUpdate = !on; if (on) l.levels.forEach((x, i) => { x.object.visible = i === 0; }); }); }
+
   setState(o: { steer: number; compression: ArrayLike<number>; spin: ArrayLike<number>; brake: number; boost: number; warm?: number; lights: number; airborne: number }) {
     for (let i = 0; i < 4; i++) {
       const front = i < 2;

@@ -69,5 +69,12 @@ export class Particles {
     const j = () => (Math.random() - 0.5) * 4;
     this.sparks.emit({ x, y, z, vx: vx + j(), vy: vy + j() * 0.5 + 0.6, vz: vz + j(), size: 0.045, grow: -0.04, life: 0.25 + Math.random() * 0.45, r: 8, g: 3.4, b: 0.8, a: 1, drag: 0.9, gravity: 5 });
   }
+  /** The bomb going off: a fireball, burning debris and a column of dark smoke, all from the same two pools. */
+  blast(x: number, y: number, z: number, vx: number, vz: number) {
+    const j = () => Math.random() - 0.5;
+    for (let i = 0; i < 26; i++) this.sparks.emit({ x: x + j(), y: y + 0.3 + j() * 0.6, z: z + j(), vx: vx * 0.3 + j() * 13, vy: 2 + Math.random() * 9, vz: vz * 0.3 + j() * 13, size: 0.9 + Math.random() * 1.3, grow: 2.6, life: 0.25 + Math.random() * 0.4, r: 4.5, g: 1.1 + Math.random() * 0.8, b: 0.16, a: 0.34, drag: 3.2, gravity: -2 });
+    for (let i = 0; i < 46; i++) this.sparks.emit({ x, y: y + 0.4, z, vx: vx * 0.4 + j() * 34, vy: 4 + Math.random() * 16, vz: vz * 0.4 + j() * 34, size: 0.12, grow: -0.06, life: 0.6 + Math.random() * 0.9, r: 9, g: 3.6, b: 0.7, a: 1, drag: 0.5, gravity: 14 });
+    for (let i = 0; i < 24; i++) { const c = this.ambient * (0.1 + Math.random() * 0.12); this.smoke.emit({ x: x + j() * 2, y: y + 0.4, z: z + j() * 2, vx: vx * 0.25 + j() * 6, vy: 2 + Math.random() * 6, vz: vz * 0.25 + j() * 6, size: 1.2, grow: 3.4, life: 1.2 + Math.random() * 1.4, r: c, g: c, b: c, a: 0.6, drag: 1.6, gravity: -1 }); }
+  }
   update(dt: number) { this.smoke.update(dt); this.sparks.update(dt); }
 }

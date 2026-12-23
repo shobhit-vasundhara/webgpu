@@ -129,5 +129,15 @@ export class GameAudio {
     const at = (ms: number, f: number, len: number, to = f) => setTimeout(() => this.tone(f, len, 0.2, lost ? 'sawtooth' : 'triangle', to), ms);
     if (lost) { at(250, 311, 0.4, 294); at(650, 294, 0.4, 277); at(1050, 277, 0.4, 262); at(1450, 262, 1.3, 208); } else { at(0, 523, 0.22); at(130, 659, 0.22); at(260, 784, 0.22); at(400, 1047, 1); at(400, 1319, 1); at(400, 784, 1); }
   }
+  // --- Party modes
+  /** One tick of the bomb. */
+  tick(vol: number, hurry: boolean) { this.tone(hurry ? 1900 : 1250, 0.05, 0.16 * vol, 'square'); this.tone(hurry ? 950 : 620, 0.07, 0.12 * vol, 'triangle'); }
+  passed(toMe: boolean) { if (toMe) { this.tone(420, 0.16, 0.24, 'sawtooth', 300); setTimeout(() => this.tone(300, 0.3, 0.24, 'sawtooth', 170), 130); } else { this.tone(660, 0.1, 0.16, 'triangle', 990); setTimeout(() => this.tone(1320, 0.2, 0.14, 'triangle'), 90); } }
+  blast(vol: number) { this.burst(0.9, 420, 1.5 * vol, 'lowpass'); this.burst(0.25, 2400, 0.7 * vol, 'highpass'); this.burst(2.2, 160, 1.3 * vol, 'lowpass'); this.tone(110, 1.1, 0.8 * vol, 'sine', 24); }
+  gone(me: boolean) { this.tone(me ? 330 : 520, 0.22, 0.2, 'sawtooth', me ? 247 : 392); setTimeout(() => this.tone(me ? 220 : 392, 0.5, 0.2, 'sawtooth', me ? 110 : 330), 200); }
+  private wail = false;
+  siren(vol: number) { this.wail = !this.wail; this.tone(this.wail ? 720 : 540, 0.4, 0.07 * vol, 'sawtooth', this.wail ? 760 : 520); }
+  /** The picture freezing on the line. */
+  shutter() { this.burst(0.05, 3200, 0.8, 'highpass'); setTimeout(() => this.burst(0.06, 2200, 0.6, 'highpass'), 70); }
   lap() { this.tone(880, 0.12, 0.15, 'triangle'); setTimeout(() => this.tone(1320, 0.25, 0.15, 'triangle'), 110); }
 }

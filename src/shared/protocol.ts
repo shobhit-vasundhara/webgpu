@@ -15,17 +15,21 @@ export const PlayerState = schema({
   grid: t.uint8(),
   /** This player's own handling changes from their admin panel (JSON, checked by the server). Only their car uses them. */
   tune: t.string(),
+  /** Party modes (party.ts): side, bumps left, tick this player went out, robbers busted. In the lobby `team` is the side asked for. */
+  team: t.uint8(), lives: t.uint8(), out: t.uint32(), tags: t.uint8(),
 }, 'PlayerState');
 export type PlayerState = SchemaType<typeof PlayerState>;
 export type Phase = 'lobby' | 'loading' | 'race' | 'results';
 export const RoomState = schema({
   phase: t.string(), track: t.string(), host: t.string(), laps: t.uint8(), startTick: t.uint32(), race: t.uint16(),
-  /** 'race' or 'drift'. */
+  /** One of MODES in series.ts. */
   mode: t.string(),
   /** Rounds in the series, and how many are done. A finished series restarts with the next race. */
   rounds: t.uint8(), round: t.uint8(),
   /** House rules, see Rules in sim.ts. */
   items: t.boolean(), contact: t.boolean(),
+  /** Party modes: the host's length in seconds, the bomb's carrier (255 for none), when the clock ends, when it was decided and for which side. */
+  span: t.uint16(), holder: t.uint8(), due: t.uint32(), over: t.uint32(), won: t.uint8(),
   players: t.map(PlayerState),
 }, 'RoomState');
 export type RoomState = SchemaType<typeof RoomState>;
