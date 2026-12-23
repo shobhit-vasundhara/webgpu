@@ -78,6 +78,8 @@ export class GameAudio {
     if (this.ctx) for (const b of Object.values(this.beds)) b.g.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08);
   }
   private spinning = false;
+  /** The commentator is speaking: everything else steps back a little. */
+  duck = false;
   private bed(name: string, gain: number, freq?: number) {
     const b = this.beds[name], t = this.ctx!.currentTime; b.g.gain.setTargetAtTime(gain, t, 0.04); if (freq) b.f.frequency.setTargetAtTime(freq, t, 0.05);
   }
@@ -85,7 +87,7 @@ export class GameAudio {
   update(me: CarView, cam: THREE.Camera, sky: number, dt: number, muted: boolean) {
     const c = this.ctx; if (!c || !this.mine) return;
     const s = this.settings, { tel, state } = me.car, v = Math.abs(tel.speed), k = clamp01(v / 90), t = c.currentTime;
-    this.master.gain.setTargetAtTime(muted ? 0 : s.master, t, 0.05); this.fx.gain.value = s.effects; this.wet.gain.setTargetAtTime((1 - sky) * 0.5, t, 0.1);
+    this.master.gain.setTargetAtTime(muted ? 0 : s.master * (this.duck ? 0.55 : 1), t, this.duck ? 0.12 : 0.05); this.fx.gain.value = s.effects; this.wet.gain.setTargetAtTime((1 - sky) * 0.5, t, 0.1);
     this.mine.set(state.rpm, state.shift ? 0.1 : tel.throttle, s.engine * 0.85, dt);
     const slip = Math.max(...tel.slip.map((x, i) => (tel.contact[i] ? x : 0))), tar = tel.rough < 0.5 ? 1 : 0;
     this.bed('wind', k * k * 0.4, 350 + k * 900); this.bed('road', Math.min(1, v / 30) * 0.22 + tel.rough * 0.5, 120 + k * 160);
@@ -137,6 +139,9 @@ export class GameAudio {
   gone(me: boolean) { this.tone(me ? 330 : 520, 0.22, 0.2, 'sawtooth', me ? 247 : 392); setTimeout(() => this.tone(me ? 220 : 392, 0.5, 0.2, 'sawtooth', me ? 110 : 330), 200); }
   private wail = false;
   siren(vol: number) { this.wail = !this.wail; this.tone(this.wail ? 720 : 540, 0.4, 0.07 * vol, 'sawtooth', this.wail ? 760 : 520); }
+  /** Oil, cones or a sign: put down by this player, or driven into. */
+  dropped() { this.tone(880, 0.08, 0.14, 'triangle', 420); this.burst(0.12, 700, 0.3, 'lowpass'); }
+  trap(kind: number, vol: number) { if (kind === 0) { this.burst(0.7, 1500, 0.6 * vol, 'bandpass'); this.tone(900, 0.6, 0.1 * vol, 'sine', 260); } else { this.burst(0.2, 1300, 1.1 * vol, 'lowpass'); for (let i = 1; i < 5; i++) setTimeout(() => this.burst(0.08, 900 + i * 260, 0.5 * vol, 'bandpass'), i * 85); } }
   /** The picture freezing on the line. */
   shutter() { this.burst(0.05, 3200, 0.8, 'highpass'); setTimeout(() => this.burst(0.06, 2200, 0.6, 'highpass'), 70); }
   lap() { this.tone(880, 0.12, 0.15, 'triangle'); setTimeout(() => this.tone(1320, 0.25, 0.15, 'triangle'), 110); }

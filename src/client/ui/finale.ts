@@ -13,18 +13,19 @@ const any = (list: string[]) => list[Math.floor(Math.random() * list.length)];
 const letters = (word: string) => [...word].map((c, i) => h('i', { style: `--i:${i}` }, c === ' ' ? '\u00a0' : c));
 
 /** The moment after the line, laid over the running race: it takes no clicks and no keys, so the player keeps driving
- *  underneath. `place` is 0 when there was nobody to beat. Removes itself. */
-export function finale(place: number, seconds: number, own?: { word: string; line: string; won: boolean }) {
-  if (own) return big(own.won ? 1 : 0, own.word, own.line, '', own.won ? 48 : 16, seconds);
+ *  underneath. `place` is 0 when there was nobody to beat. Removes itself.
+ *  `rival`: the line for a losing run that has just ended. */
+export function finale(place: number, seconds: number, own?: { word: string; line: string; won: boolean }, rival = '') {
+  if (own) return big(own.won ? 1 : 0, own.word, own.line, '', own.won ? 48 : 16, seconds, rival);
   const podium = place > 0 && place <= 3, lost = place > 3;
   const word = lost ? 'LOSER' : podium ? PODIUM[place - 1] : 'Finish', line = lost ? any(JEERS) : podium ? any(PRAISE[place - 1]) : 'That is a wrap. Keep the wheel.';
-  return big(place, word, line, place > 0 ? `${ordinal(place)} place` : '', lost ? 0 : podium ? 56 - place * 8 : 24, seconds);
+  return big(place, word, line, place > 0 ? `${ordinal(place)} place` : '', lost ? 0 : podium ? 56 - place * 8 : 24, seconds, rival);
 }
-function big(place: number, word: string, line: string, over: string, confetti: number, seconds: number) {
+function big(place: number, word: string, line: string, over: string, confetti: number, seconds: number, rival: string) {
   const lost = place > 3;
   const el = h(`div.finale.${lost ? 'lost' : `p${place}`}${word.length > 8 ? '.long' : ''}`, { role: 'status', ariaLabel: `${word}. ${line}` },
     h('div.flash'), !lost && h('div.rays'),
-    h('div.words', {}, over && h('small', {}, over), h('b', {}, letters(word)), h('p', {}, line)));
+    h('div.words', {}, over && h('small', {}, over), h('b', {}, letters(word)), h('p', {}, line), rival && h('div.ribbon', {}, h('em', {}, 'Rival beaten'), h('span', {}, rival))));
   // Confetti moves by translate and transform alone, which the browser animates off the main thread. One element each: every one is a layer.
   for (let i = 0; i < confetti; i++) {
     const r = Math.random, side = i % 2 ? 1 : -1;

@@ -1,4 +1,5 @@
 import { CARS, PAINTS, STOCK, type Upgrades } from '../../shared/cars';
+import type { Rival } from './rivals';
 import { ladder, type QualityName } from '../render/quality';
 
 export type Action = 'throttle' | 'brake' | 'left' | 'right' | 'handbrake' | 'nitro' | 'shiftUp' | 'shiftDown' | 'recover' | 'camera' | 'lookBack';
@@ -24,6 +25,10 @@ export interface Settings {
   fpsCap: number;
   keys: Record<Action, string[]>;
   best: Record<string, number>;
+  /** The commentator: a voice with captions, captions alone, or nothing; and how loud the voice is. */
+  commentary: 'voice' | 'text' | 'off'; voice: number;
+  /** Rival book (game/rivals.ts). */
+  rivals?: Record<string, Rival>;
   /** Shortcuts this player has driven, by track: they appear on the map from then on. */
   found: Record<string, number[]>;
   races: number; wins: number; onboarded: boolean; /** Asked for a driver name once (answered or skipped). */ named?: boolean; /** Seconds with the game open and on screen. */ playTime?: number; stars: Record<string, number>;
@@ -38,7 +43,7 @@ export const save = { suffix: '' };
 const defaults = (): Settings => ({
   name: `Driver ${Math.floor(100 + Math.random() * 900)}`, car: CARS[0].id, paint: PAINTS[0].id,
   quality: 'auto', units: 'kmh', master: 0.8, engine: 0.8, effects: 0.9, shake: 0.7, speedBlur: true,
-  deadZone: 0.12, padSensitivity: 1, keySensitivity: 1, padCurve: 1.45, rumble: 0.8, gearbox: 'auto', fpsCap: 0, keys: structuredClone(DEFAULT_KEYS), best: {}, found: {}, races: 0, wins: 0, onboarded: false, stars: {}, credits: 500, upgrades: { ...STOCK }, version: 6,
+  deadZone: 0.12, padSensitivity: 1, keySensitivity: 1, padCurve: 1.45, rumble: 0.8, gearbox: 'auto', fpsCap: 0, keys: structuredClone(DEFAULT_KEYS), best: {}, commentary: 'voice', voice: 1, found: {}, races: 0, wins: 0, onboarded: false, stars: {}, credits: 500, upgrades: { ...STOCK }, version: 6,
 });
 export function loadSettings(): Settings {
   const d = defaults();

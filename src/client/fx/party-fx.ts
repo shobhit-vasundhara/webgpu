@@ -5,6 +5,8 @@ import type { CarView } from '../car/view';
 import type { World } from '../world';
 import { reflected } from '../world';
 import type { Particles } from './particles';
+import { RoadPaint } from './road-paint';
+import { TrapsView } from './traps-view';
 
 /** Colour of side 1 and side 2 in each mode that has sides, for the 3D view and the page alike. */
 export const SIDE_COLOR: Record<string, [string, string]> = { cops: ['#4f9bff', '#ffb52e'], team: ['#ff7a2f', '#4f9bff'] };
@@ -18,6 +20,8 @@ interface Kit { root: THREE.Group; bar?: THREE.Group; red?: THREE.Mesh; blue?: T
 export class PartyFx {
   private kits = new Map<number, Kit>(); private bomb = new THREE.Group(); private glow = uniform(0); private spark = new THREE.Vector3();
   private beam: THREE.Mesh; private ring: THREE.Mesh; private ringAt = 9; private t = 0; private trash: { dispose(): void }[] = [];
+
+  private road?: RoadPaint; private traps?: TrapsView;
 
   constructor(world: World, private views: CarView[], private party: PartyState, private fx: Particles) {
     const keep = <T extends { dispose(): void }>(x: T) => { this.trash.push(x); return x; }, mesh = (g: THREE.BufferGeometry, m: THREE.Material) => new THREE.Mesh(keep(g), keep(m));
@@ -49,12 +53,14 @@ export class PartyFx {
         v.model.chassis.add(root); if (world.reflects) reflected(root); this.kits.set(v.car.id, kit);
       }
     }
+    if (party.mode === 'paint' && party.paint) this.road = new RoadPaint(world, party.paint);
+    if (party.mode === 'bomb' || party.mode === 'knockout') this.traps = new TrapsView(world, party.traps);
     if (world.reflects) { reflected(this.bomb); reflected(this.ring); }
   }
 
   /** `left`: seconds on the fuse. `beat`: 1 at each tick of the bomb, fading to 0. */
-  update(dt: number, left: number, beat: number, holder = this.party.holder, watched?: CarView) {
-    this.t += dt; const { party } = this;
+  update(dt: number, left: number, beat: number, holder = this.party.holder, watched?: CarView, tick = 0) {
+    this.t += dt; const { party } = this; this.road?.update(); this.traps?.update(dt, tick);
     for (const [id, k] of this.kits) {
       const side = party.cars.get(id)?.team ?? 0;
       if (k.bar && k.sack) {
@@ -80,7 +86,7 @@ export class PartyFx {
     const w = v.car.body.linvel(); this.fx.blast(v.pos.x, v.pos.y, v.pos.z, w.x, w.z);
     this.ring.position.set(v.pos.x, v.pos.y - 0.1, v.pos.z); this.ringAt = 0; this.ring.visible = true;
   }
-  dispose() { this.bomb.removeFromParent(); this.ring.removeFromParent(); for (const k of this.kits.values()) k.root.removeFromParent(); for (const x of this.trash) x.dispose(); }
+  dispose() { this.road?.dispose(); this.traps?.dispose(); this.bomb.removeFromParent(); this.ring.removeFromParent(); for (const k of this.kits.values()) k.root.removeFromParent(); for (const x of this.trash) x.dispose(); }
 }
 const UP = new THREE.Vector3(0, 1, 0);
 const paint = (m: THREE.Mesh, c: number, k: number) => (m.material as THREE.MeshBasicNodeMaterial).color.set(c).multiplyScalar(k);

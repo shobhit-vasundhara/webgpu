@@ -5,6 +5,7 @@ import { F_RECOVER, NEUTRAL, type DriverInput } from './input';
 import { CANISTER, SURGE_TIME } from './items';
 import { clamp, clamp01, rotate, vec } from './math';
 import { newSurface, type Track } from './track';
+import { springTraps, type Trap } from './traps';
 import { inertia, newTelemetry, newVehicleState, OUT_TIME, SPIN_TIME, stepVehicle, type Telemetry, type VehicleState } from './vehicle';
 
 const here = newSurface();
@@ -68,6 +69,8 @@ export class RaceSim {
   startTick = Infinity;
   /** Online: whoever has finished drives on, but passes through the others, so nobody's race is spoiled. Server and client alike. */
   finishedGhosts = false;
+  /** Party modes only: what players who are out have put on the road. Empty in a race or a drift. */
+  traps: Trap[] = [];
 
   constructor(readonly track: Track, readonly laps: number, readonly rules: Readonly<Rules> = DEFAULT_RULES) {
     this.world = new RAPIER.World(vec(0, -GRAVITY, 0));
@@ -130,6 +133,7 @@ export class RaceSim {
       if (c.level && !locked) this.carry(c);
       if (c.tel.bonus) c.bonus = { kind: c.tel.bonus, tick: this.tick };
     }
+    if (this.traps.length) springTraps(this.traps, this.cars, this.track, this.tick);
     if (this.rules.contact) this.spins();
     this.world.step();
     this.tick++;

@@ -16,7 +16,7 @@ export const PlayerState = schema({
   /** This player's own handling changes from their admin panel (JSON, checked by the server). Only their car uses them. */
   tune: t.string(),
   /** Party modes (party.ts): side, bumps left, tick this player went out, robbers busted. In the lobby `team` is the side asked for. */
-  team: t.uint8(), lives: t.uint8(), out: t.uint32(), tags: t.uint8(),
+  team: t.uint8(), lives: t.uint8(), out: t.uint32(), tags: t.uint8(), score: t.uint16(),
 }, 'PlayerState');
 export type PlayerState = SchemaType<typeof PlayerState>;
 export type Phase = 'lobby' | 'loading' | 'race' | 'results';
@@ -30,6 +30,8 @@ export const RoomState = schema({
   items: t.boolean(), contact: t.boolean(),
   /** Party modes: the host's length in seconds, the bomb's carrier (255 for none), when the clock ends, when it was decided and for which side. */
   span: t.uint16(), holder: t.uint8(), due: t.uint32(), over: t.uint32(), won: t.uint8(),
+  /** What players who are out have put on the road (traps.ts), and after a secret mission who had which (missions.ts, JSON). */
+  traps: t.string(), reveal: t.string(),
   players: t.map(PlayerState),
 }, 'RoomState');
 export type RoomState = SchemaType<typeof RoomState>;
@@ -37,7 +39,7 @@ export type RoomState = SchemaType<typeof RoomState>;
 export interface JoinOptions { name?: string; car?: string; paint?: string; track?: string; tune?: unknown }
 
 // --- Binary race traffic ---------------------------------------------------
-export const MSG_INPUT = 'i', MSG_SNAPSHOT = 's';
+export const MSG_INPUT = 'i', MSG_SNAPSHOT = 's', MSG_PAINT = 'p';
 
 /** Inputs for consecutive ticks starting at `first`. */
 export function encodeInputs(first: number, list: DriverInput[]): Uint8Array {

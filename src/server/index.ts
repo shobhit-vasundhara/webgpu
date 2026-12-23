@@ -9,6 +9,7 @@ import { DEFAULT_PORT, ROOM_NAME } from '../shared/constants';
 import { ipOf, logPlayer, word } from './log';
 import { RaceRoom } from './room';
 import { ChatRoom } from './chat';
+import { ghostRoutes } from './ghosts';
 import { CHAT_ROOM, cleanStatus } from '../shared/chat';
 
 const port = Number(process.env.PORT ?? DEFAULT_PORT);
@@ -70,6 +71,7 @@ app.get('/gifs', async (q, r) => {
     r.type('json').send(body);
   } catch { r.status(502).json({ error: 'giphy unreachable' }); }
 });
+ghostRoutes(app);
 app.post('/online/bye', (q, r) => { drop(String(q.query.id ?? ''), 'closed the page'); r.set('Access-Control-Allow-Origin', '*').end(); });
 app.get('/online', (q, r) => {
   sweep();

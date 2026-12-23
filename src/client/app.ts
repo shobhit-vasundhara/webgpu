@@ -1,4 +1,11 @@
-import { isParty, MODE_INFO, needsContact, placing, teamScore, teamWinner, type PartyState } from '../shared/party';
+import { isParty, MODE_INFO, needsContact, placing, secondsLeft, teamScore, teamWinner, type PartyCar, type PartyState } from '../shared/party';
+import type { Beaten, GhostLap } from '../shared/ghost';
+import { missionScore, missionText, type Reveal } from '../shared/missions';
+import { POINTS } from '../shared/series';
+import { Commentator } from './game/commentator';
+import { fetchLap, keepBest, sendLap } from './game/laps';
+import { meet, nemesis, rivalOf, story, type Meeting } from './game/rivals';
+import { GuessPanel } from './ui/guess';
 import { NEUTRAL } from '../shared/input';
 import type { Mode } from '../shared/series';
 import { partyGoal, partyNote, PartyShow, sideColor, sideName, sideTint } from './game/party-show';
@@ -30,7 +37,7 @@ import { Assets } from './render/assets';
 import { Engine } from './render/engine';
 import { ladder, onWindows } from './render/quality';
 import { AdminPanel } from './ui/admin';
-import { clock, h } from './ui/dom';
+import { clock, h, ordinal } from './ui/dom';
 import { finale } from './ui/finale';
 import { Coach } from './ui/coach';
 import { Hud, type Goal } from './ui/hud';
@@ -66,7 +73,7 @@ const SHOT: Record<Screen, Shot> = { menu: 'menu', solo: 'side', online: 'lobby'
 /** How long the finale has the screen before the results open, seconds. */
 const FINALE = 4.6;
 const STEADY = 30; // frames a second, on hardware that cannot hold 60
-interface Race { session: Session; view: RaceView; hud: Hud; done: boolean; top: number; drift: number; hits: number; hitAt: number; style: Style; show?: PartyShow; reacts?: Reactions; coach?: Coach; event?: CareerEvent; credits: number; finale: number; lost: boolean }
+interface Race { session: Session; view: RaceView; hud: Hud; done: boolean; top: number; drift: number; hits: number; hitAt: number; style: Style; show?: PartyShow; reacts?: Reactions; coach?: Coach; event?: CareerEvent; credits: number; finale: number; lost: boolean; talk: Commentator; /** Secret mission: guessing what the others had. */ guess?: GuessPanel; /** The lap being raced against, and the one that beat it. */ ghost?: GhostLap; beaten?: number; /** Sections under the results, made once. */ more?: HTMLElement[] }
 
 /** Game flow: boot, menus, races. Subsystems never talk to each other directly; they meet here. */
 export class App {
@@ -85,7 +92,7 @@ export class App {
   private assets!: Assets; private world?: World; private worldQuality = ''; private stage?: Stage; private race?: Race; private lobbyScreen?: screens.LobbyScreen; private perf!: Perf; private recorder!: PerfRecorder;
   private last = 0; private paused = false; private loading = h('div.loading'); screen: Screen = 'menu'; private page = h('div.page'); private toastEl = h('div.toast', { role: 'status' }); private raceNo = -1; private connected = true; private busy: Promise<void> = Promise.resolve();
 
-  constructor(private canvas: HTMLCanvasElement, private ui: HTMLElement) { presence.name = this.settings.name; setInterval(() => this.placeCheck(), 1000); }
+  constructor(private canvas: HTMLCanvasElement, private ui: HTMLElement) { presence.name = this.settings.name; setInterval(() => { this.placeCheck(); this.tellBeaten(); }, 1000); }
 
   async boot() {
     this.ui.append(this.page, this.adminPanel.el, this.chatDock.el, this.invite.el, this.joins.el, this.toastEl, this.loading); this.wireInvites(); this.showLoading('Starting engine', 0);
@@ -103,14 +110,16 @@ export class App {
     this.recorder = new PerfRecorder(this.engine, () => { const r = this.race; return { screen: r ? 'race' : this.screen, track: this.track, race: !!r, online: !!r?.session.online, speed: r?.view.local.car.tel.speed ?? 0, cars: r?.session.sim.cars.length ?? 0, quality: this.engine.quality.name, fpsCap: this.settings.fpsCap, physicsMs: r?.session.physicsMs ?? 0, chosen: this.settings.quality, tier: this.settings.tier, scale: this.engine.scale }; }, () => this.settings.name);
     this.ui.append(this.recorder.el);
     await this.openWorld(this.track); if (auto && !known) await this.calibrate();
-    const code = q.get('room'), resumed = await this.lobby.resume();
-    if (resumed) this.enterRoom(resumed); else if (code) this.go('online', code.toUpperCase().slice(0, 5)); else this.go(this.settings.onboarded ? 'menu' : 'welcome');
+    let ghost = ''; const code = q.get('room'), resumed = await this.lobby.resume();
+    if (resumed) this.enterRoom(resumed); else if (q.get('ghost')) { this.go('menu'); ghost = q.get('ghost')!; } else if (code) this.go('online', code.toUpperCase().slice(0, 5)); else this.go(this.settings.onboarded ? 'menu' : 'welcome');
     // Only players still on the made-up 'Driver 123' name are asked; anyone who already chose a name keeps it.
     // Total play time: counts only while the tab is on screen, saved every 15 s.
     let tick = performance.now(); setInterval(() => { const now = performance.now(); if (!document.hidden) { this.settings.playTime = (this.settings.playTime ?? 0) + Math.min(30, (now - tick) / 1000); this.save(); } tick = now; }, 15000);
     if (!this.settings.named && /^Driver \d{3}$/.test(this.settings.name)) askName(this);
     if (/^(localhost|127\.)/.test(location.hostname)) void fetch('/health').then((r) => r.json()).then((j) => { this.lan = j.lan ?? []; }).catch(() => undefined);
     this.hideLoading(); this.last = performance.now(); this.engine.renderer.setAnimationLoop(() => this.frame()); void this.fetchCars();
+    // A lap from a friend's link: straight onto the road, once a new player has given a name.
+    if (ghost) { const go = () => { if (document.querySelector('.lic-wrap')) setTimeout(go, 300); else void this.raceGhost(ghost); }; go(); }
     this.hardwareTip(windows);
     if (q.has('gpucheck')) { this.tuning = true; const { quality, tier } = this.settings; void gpuCheck(this.engine, async (n) => {
       this.settings.quality = n; this.engine.setQuality(n); await this.openWorld(this.track); this.hideLoading(); return this.world!.scene;
@@ -269,26 +278,57 @@ export class App {
     const party = !e && isParty(this.mode) ? this.mode : undefined, rivalCount = e?.rivals ?? (this.mode === 'drift' ? 0 : party ? this.rivals || 3 : this.rivals);
     await this.startRace(new LocalSession(this.track, { name, car, paint }, rivalCount, e?.difficulty ?? this.difficulty, e?.laps, party ? ROOM_TUNE : up, party ? ROOM_TUNE : rivals, party && { mode: party, span: this.span[party] ?? MODE_INFO[party].span?.usual ?? 0, turn: this.turn++ }));
   }
+  /** Racing somebody's lap: alone on the road with their ghost, three tries, over as soon as it is beaten. */
+  async raceGhost(id: string) {
+    if (this.lobby.room) { this.toast('Leave the room first, then race the ghost'); return; }
+    this.endRace(); this.showLoading('Fetching the ghost', 0.2); const g = await fetchLap(id);
+    if (!g) { this.toast('That lap could not be found'); return this.toMenu('menu'); }
+    return this.startGhost(g);
+  }
+  private async startGhost(g: GhostLap) {
+    this.event = undefined; history.replaceState(null, '', location.pathname); await this.openWorld(g.track);
+    const { name, paint, upgrades: up } = this.settings, car = unlocked(this.settings, this.settings.car) ? this.settings.car : 'm4';
+    const session = new LocalSession(this.track, { name, car, paint }, 0, 0.75, 3, up, up); session.runUp(380); await this.startRace(session, g);
+  }
+  /** The lap just driven, ready to send. */
+  private lapOf(r: Race): GhostLap | undefined {
+    const b = r.view.laps.best, me = r.session.racers.find((x) => x.id === r.session.localId); if (!b || !me) return;
+    return { id: '', name: this.settings.name, car: me.car, paint: me.paint, track: r.session.sim.track.def.id, time: b.time, data: b.data };
+  }
+  /** Puts a lap on the server and its link in the chat and on the clipboard. */
+  async shareLap(g: GhostLap): Promise<{ ok: boolean; text: string }> {
+    const id = await sendLap(g); if (!id) return { ok: false, text: 'Not sent. Try again' };
+    const link = screens.lapLink(this, id), told = this.chat.say(`Beat my ${clock(g.time)} at ${getTrack(g.track).def.name}: ${link}`), copied = await screens.copyText(link);
+    return { ok: true, text: told ? (copied ? 'In chat, link copied' : 'Sent to the chat') : copied ? 'Link copied' : 'Lap saved' };
+  }
+  /** News that somebody beat a shared lap waits until the player is not racing. */
+  private beatenNews: Beaten[] = [];
+  private tellBeaten() { if (!this.beatenNews.length || this.race || this.invite.open || document.hidden || this.loading.classList.contains('on') || document.querySelector('.lic-wrap')) return; const b = this.beatenNews.shift()!; this.invite.beaten(b, () => void this.raceGhost(b.ghost)); }
   startEvent(e: CareerEvent) { this.event = e; return this.startSolo(); }
   startQuick() { this.event = undefined; return this.startSolo(); }
   /** Best next thing to do, one press from the menu. */
   continueCareer() { return this.startEvent(nextEvent(this.settings)); }
   get flown() { return this.stage?.flown ?? 0; }
-  private async startRace(session: Session) {
+  private async startRace(session: Session, ghost?: GhostLap) {
     this.showLoading('Forming the grid', 0.9); this.endRace();
     this.stage?.dispose(); this.stage = undefined;
-    const view = await RaceView.create(this.engine, this.assets, session, this.settings, this.world, this.customCar), event = session.online ? undefined : this.event, style = new Style(session, view.local.car);
-    const quickDrift = !event && !session.online && this.mode === 'drift', room = session.online ? this.lobby.room?.state : undefined;
+    const view = await RaceView.create(this.engine, this.assets, session, this.settings, this.world, this.customCar, ghost), event = session.online ? undefined : this.event, style = new Style(session, view.local.car);
+    const quickDrift = !event && !ghost && !session.online && this.mode === 'drift', room = session.online ? this.lobby.room?.state : undefined;
     const goal: Goal = event
       ? { title: event.name, text: brief(event), live: event.mode === 'drift' ? () => `Drift ${Math.round(style.drift + style.live)} / ${event.goals.find((g) => style.drift < g) ?? event.goals[2]}` : event.mode === 'time' ? () => `Target ${event.goals.slice().reverse().find((g) => (session.sim.tick - session.sim.startTick) * DT < g) ?? 'missed'}${' s'}` : undefined }
+      : ghost ? { title: ghost.name === this.settings.name ? 'Your own ghost' : `${ghost.name}’s ghost`, text: `Beat ${clock(ghost.time)}. Three laps, three tries.`,
+        live: () => { const d = view.ghost?.gap; return session.sim.cars[0].progress.lap && d !== undefined ? `${d > 0 ? '+' : '−'}${Math.abs(d).toFixed(2)}` : `${clock(ghost.time)} to beat`; }, tone: () => { const d = view.ghost?.gap; return !session.sim.cars[0].progress.lap || d === undefined ? '' : d > 0 ? 'bad' : 'good'; } }
       : room ? roomGoal(room, session, style)
       : session.party ? partyGoal(session)
       : quickDrift ? { title: 'Drift run', text: 'Chain slides for style points. No rivals, no clock.', live: () => `${Math.round(style.drift + style.live)} points` }
       : { title: 'Quick race', text: session.sim.cars.length > 1 ? `Beat ${session.sim.cars.length - 1} rivals to the line.` : 'Set your best lap.' };
+    const foe = nemesis(this.settings, session.racers.filter((x) => x.id !== session.localId).map((x) => ({ name: x.name, bot: !x.human }))); if (foe) goal.story = story(foe);
     const hud = new Hud(view, this.settings, style, goal, () => this.setPaused(true)), coach = this.settings.onboarded && this.settings.races ? undefined : new Coach(this.settings, this.input.padName ? 'pad' : matchMedia('(pointer:coarse)').matches ? 'touch' : 'keys', () => undefined, session.sim.rules.items, session.sim.cars.length > 1 && session.sim.rules.contact);
     const show = session.party && new PartyShow(view, this.audio, () => this.settings.keys); if (show) { hud.el.append(show.el); show.onHit = () => this.input.rumble(0.9, 0.8, 260); }
     const reacts = session.online ? new Reactions((n) => this.lobby.room?.send('react', n), (code) => Object.values(this.settings.keys).some((k) => k.includes(code))) : undefined;
     if (coach) hud.el.append(coach.el); if (matchMedia('(pointer:coarse)').matches) hud.el.append(touchPad(this.input)); this.world!.items.reset(); this.world!.items.setPickups(session.sim.rules.items);
+    const talk = new Commentator(session, this.settings, this.audio); hud.el.append(talk.el);
+    if (ghost) view.laps.onLap = (t) => { const r = this.race; if (!r || r.session !== session || t >= ghost.time || r.beaten) return; r.beaten = t; view.local.car.progress.finish = session.sim.tick - session.sim.startTick; };
     style.onEvent = (t, p, k) => hud.pop(t, p, k); style.onItem = (k, g) => { this.audio.pickup(k === 'pad'); this.world?.items.take(g); };
     style.onKnock = (c) => { view.knock(c.id); this.audio.knock(); this.input.rumble(0.9, 0.8, 260); };
     style.onShortcut = (k) => {
@@ -298,7 +338,7 @@ export class App {
     };
     hud.onBeep = (go) => this.audio.beep(go); hud.onLap = () => this.audio.lap();
     view.update(1 / 60, false); await this.engine.warm(this.world!.scene);
-    this.race = { session, view, hud, done: false, top: 0, drift: 0, hits: 0, hitAt: 0, style, show, reacts, coach, event, credits: 0, finale: 0, lost: false }; this.paused = false; this.input.enabled = true; this.last = performance.now(); this.retune();
+    this.race = { session, view, hud, done: false, top: 0, drift: 0, hits: 0, hitAt: 0, style, show, reacts, coach, event, credits: 0, finale: 0, lost: false, talk, ghost }; this.paused = false; this.input.enabled = true; this.last = performance.now(); this.retune();
     this.chatDock.race = true; this.joins.clear();
     this.audio.startRace(view.local, view.views); this.page.replaceChildren(hud.el); if (reacts) this.ui.append(reacts.el); (document.activeElement as HTMLElement)?.blur?.(); this.hideLoading();
   }
@@ -317,7 +357,7 @@ export class App {
     this.ui.classList.add('replaying'); this.ui.append(el);
   }
   private replayButton() { const r = this.race; return r?.view.replay.ready ? h('button.again', { onclick: () => this.replay(r) }, r.view.replay.moment!.kind === 'finish' ? 'Watch the finish' : 'Watch the last moment') : null; }
-  private endRace() { if (!this.race) return; this.race.view.replay.stop(); this.race.show?.dispose(); this.race.reacts?.dispose(); this.chatDock.race = false; this.page.classList.remove('over'); this.ui.querySelector('.finale')?.remove(); this.audio.stopRace(); this.race.view.dispose(true); this.race.session.dispose(); this.race = undefined; this.paused = false; this.world?.items.setPickups(true); }
+  private endRace() { if (!this.race) return; this.race.view.replay.stop(); this.race.talk.dispose(); this.race.show?.dispose(); this.race.reacts?.dispose(); this.chatDock.race = false; this.page.classList.remove('over'); this.ui.querySelector('.finale')?.remove(); this.audio.stopRace(); this.race.view.dispose(true); this.race.session.dispose(); this.race = undefined; this.paused = false; this.world?.items.setPickups(true); }
   private async toMenu(s: Screen) { this.endRace(); await this.openWorld(this.track); this.hideLoading(); this.go(s); }
 
   private setPaused(p: boolean) {
@@ -326,30 +366,51 @@ export class App {
     const online = r.session.online, b = (t: string, f: () => void, c = 'ghost') => h('button.' + c, { onclick: f }, t);
     this.page.replaceChildren(r.hud.el, h('section.panel.paused', {}, h('header', {}, h('h1', {}, 'Paused'), online && h('p', {}, 'The race goes on without you.')), b('Resume', () => this.setPaused(false), 'primary'), h('div.pause-gear', {}, ...screens.gearbox(this)),
       b('Admin: tune handling (T)', () => { if (this.adminPanel.el.hidden) this.adminPanel.toggle(); this.setPaused(false); }),
-      !online && b('Restart', () => void this.startSolo()), b('Settings', () => this.page.replaceChildren(r.hud.el, screens.settings(this, () => this.setPaused(true)))), b(online ? 'Leave race' : 'Quit to menu', () => { if (online) this.leaveRoom(); else void this.toMenu('menu'); })));
+      !online && b('Restart', () => void (r.ghost ? this.startGhost(r.ghost) : this.startSolo())), b('Settings', () => this.page.replaceChildren(r.hud.el, screens.settings(this, () => this.setPaused(true)))), b(online ? 'Leave race' : 'Quit to menu', () => { if (online) this.leaveRoom(); else void this.toMenu('menu'); })));
   }
 
   private showResults(rows: screens.ResultRow[], buttons: HTMLElement[], award?: HTMLElement, newStars = 0, table?: HTMLElement, head?: screens.Headline) {
     const r = this.race!, s = this.settings, k = s.units === 'kmh' ? 3.6 : 2.23694, first = !r.done; r.done = true;
     // A drift round is classified on score: a drifter caught by the finish window still drove it.
     const classified = (x?: screens.ResultRow) => !!(x?.time || x?.score || x?.note);
-    if (first) { s.races++; s.onboarded = true; if (head ? head.won : rows[0]?.me && classified(rows[0]) && rows.length > 1) s.wins++; const b = r.hud.bestLap, id = this.track; if (b && (!s.best[id] || b < s.best[id])) s.best[id] = b; const me = rows.findIndex((x) => x.me); r.credits = classified(rows[me]) ? prize(rows.length > 1 ? me + 1 : 0, newStars, r.style.total) : 0; s.credits += r.credits; this.save(); }
+    if (first) { s.races++; s.onboarded = true; if (head ? head.won : rows[0]?.me && classified(rows[0]) && rows.length > 1) s.wins++; const b = r.hud.bestLap, id = this.track; if (b && (!s.best[id] || b < s.best[id])) s.best[id] = b; const me = rows.findIndex((x) => x.me); r.credits = classified(rows[me]) ? prize(rows.length > 1 ? me + 1 : 0, newStars, r.style.total) : 0; s.credits += r.credits; if (rows.length > 1) { const met = meet(s, this.meetings(r, rows.map((x) => x.id ?? -1))); if (met.length) (r.more ??= []).push(screens.rivalLines(met)); }
+      const lap = this.lapOf(r); if (lap && !(r.session.party && MODE_INFO[r.session.party.mode].timed)) { keepBest(lap); (r.more ??= []).unshift(screens.dare(this, lap, r.beaten && r.ghost!.name !== s.name ? `${r.ghost!.name} gets a message, with your ghost to beat back.` : undefined)); }
+      r.guess?.hide(); this.save(); }
     const stats: [string, string][] = [...(r.hud.bestLap ? [['Best lap', clock(r.hud.bestLap)] as [string, string]] : []), ['Top speed', `${Math.round(r.top * k)} ${s.units === 'kmh' ? 'km/h' : 'mph'}`], ['Drifting', r.drift.toFixed(1) + ' s'], ['Style points', r.style.total.toLocaleString('en')], ['Contacts', String(r.hits)]];
     // No button takes the focus: the drift key and pad button would press it while the player drives on.
     // A pause menu that was open gives way to the results, so it must give the controls back as well.
     this.paused = false; this.input.enabled = true; (document.activeElement as HTMLElement)?.blur?.(); this.page.classList.add('over');
     const again = this.replayButton(), m = r.view.replay.moment; if (r.reacts) r.reacts.open = true;
-    this.page.replaceChildren(r.hud.el, screens.results(rows, stats, buttons, { award, table, live: true, top: head, credits: r.credits, replay: again }));
+    this.page.replaceChildren(r.hud.el, screens.results(rows, stats, buttons, { award, table, live: true, top: head, credits: r.credits, replay: again, more: r.more }));
     // A finish worth seeing twice plays by itself: a real photo finish, or how a party game was decided.
     if (first && again && (m!.kind === 'party' || (m!.gap > 0 && m!.gap < 0.6 && this.lobby.room?.state.mode !== 'drift'))) this.replay(r);
+  }
+  /** Who came out ahead of whom, for the rival book. `order`: car numbers, best first. Sides only count against the other side. */
+  private meetings(r: Race, order: number[]): Meeting[] {
+    const { session } = r, g = session.party, me = session.localId, mine = order.indexOf(me), out: Meeting[] = []; if (mine < 0) return out;
+    // A busted robber wears the cops' colours by the end, but was caught as a robber.
+    const side = (id: number) => { const p = g?.cars.get(id); return !p ? 0 : g!.mode === 'cops' && p.out ? 2 : p.team; }, caught = (id: number) => !!g?.cars.get(id)?.out;
+    for (const x of session.racers) {
+      const at = order.indexOf(x.id); if (x.id === me || at < 0) continue; let won = mine < at;
+      if (g?.mode === 'cops') { if (side(x.id) === side(me)) continue; won = side(me) === 1 ? caught(x.id) : !caught(me); }
+      else if (g?.mode === 'team') { if (side(x.id) === side(me)) continue; const sides = order.map((id) => side(id)); won = teamWinner(sides, teamScore(sides)) === side(me); }
+      out.push({ name: x.name, bot: !x.human, won });
+    }
+    return out;
+  }
+  /** The longest losing run this race has just ended, for the finale. */
+  private revenge(r: Race): string {
+    const g = r.session.party, { sim } = r.session, order = (g && MODE_INFO[g.mode].timed ? placing(sim, g) : sim.ranking()).map((c) => c.id);
+    const top = this.meetings(r, order).filter((m) => m.won).map((m) => rivalOf(this.settings, m.name, m.bot)).filter((x) => !!x && x.run <= -2).sort((a, b) => a!.run - b!.run)[0];
+    return top ? `${top.name}, after ${-top.run} losses in a row` : '';
   }
   /** The local car has just crossed the line. */
   private celebrate(r: Race) {
     const { sim } = r.session, me = r.view.local.car, room = r.session.online ? this.lobby.room?.state : undefined;
     const ranked = sim.cars.length > 1 && (r.event ? r.event.mode === 'race' : room ? room.mode !== 'drift' : this.mode !== 'drift'); // a drift battle is settled by its score
-    const place = ranked ? sim.ranking().indexOf(me) + 1 : 0, own = r.show?.verdict();
+    const place = ranked ? sim.ranking().indexOf(me) + 1 : 0, own = r.ghost ? this.ghostVerdict(r) : r.show?.verdict();
     r.finale = performance.now() + FINALE * 1000; r.lost = place > 3 && !own; if (this.paused) this.setPaused(false);
-    this.ui.append(finale(place, FINALE, own)); this.audio.finale(place > 3 && !own);
+    this.ui.append(finale(place, FINALE, own, ranked ? this.revenge(r) : '')); this.audio.finale(own ? r.ghost !== undefined && !own.won : place > 3);
   }
   /** Headline of the results of a party mode. */
   private headline(r: Race): screens.Headline | undefined {
@@ -362,17 +423,45 @@ export class App {
   /** A party game was decided on its own clock: the big words, and online the results follow from the server. */
   private partyOver(r: Race) {
     const v = r.show!.verdict(); r.finale = performance.now() + FINALE * 1000; if (this.paused) this.setPaused(false);
-    this.ui.append(finale(v.place, FINALE, v)); this.audio.finale(!v.won);
+    this.ui.append(finale(v.place, FINALE, v, this.revenge(r))); this.audio.finale(!v.won);
   }
   private finishParty(r: Race) {
     const { sim, racers, party: g } = r.session, me = r.session.localId;
-    const rows = placing(sim, g!).map((c) => { const x = racers.find((q) => q.id === c.id)!; return { name: x.name, car: getCar(x.car).name, time: 0, note: partyNote(g!, g!.cars.get(c.id)!, sim.startTick), tint: sideTint(g!, c.id), me: c.id === me }; });
+    const rows = placing(sim, g!).map((c) => { const x = racers.find((q) => q.id === c.id)!; return { name: x.name, car: getCar(x.car).name, time: 0, id: c.id, note: partyNote(g!, g!.cars.get(c.id)!, sim.startTick, sim.track.length), tint: sideTint(g!, c.id), me: c.id === me }; });
     this.showResults(rows, [h('button.primary', { onclick: () => void this.startSolo() }, 'Play again'), h('button.ghost', { onclick: () => void this.toMenu('solo') }, 'Change setup'), h('button.ghost', { onclick: () => void this.toMenu('menu') }, 'Main menu')], undefined, 0, undefined, this.headline(r));
   }
+  private ghostVerdict(r: Race) {
+    const g = r.ghost!, best = r.view.laps.best?.time ?? 0, whose = g.name === this.settings.name ? 'your own ghost' : g.name;
+    return r.beaten ? { word: 'Ghost beaten', won: true, line: `${(g.time - r.beaten).toFixed(3)} s faster than ${whose}.`, place: 1 } : { word: 'Not today', won: false, line: best ? `${(best - g.time).toFixed(3)} s short of ${whose}.` : 'No full lap on the clock.', place: 2 };
+  }
+  private finishGhost(r: Race) {
+    const g = r.ghost!, me = r.session.racers[0], lap = this.lapOf(r), v = this.ghostVerdict(r), s = this.settings;
+    if (r.beaten && lap && g.name !== s.name) void sendLap({ ...lap, beat: g.id });
+    const rows = [{ name: `${g.name}’s ghost`, car: getCar(g.car).name, time: g.time, me: false }, { name: me.name, car: getCar(me.car).name, time: lap?.time ?? 0, me: true, id: 0 }].sort((a, b) => (a.time || 1e9) - (b.time || 1e9));
+    this.showResults(rows, [h('button.primary', { onclick: () => void this.startGhost(g) }, r.beaten ? 'Race it again' : 'Try again'), h('button.ghost', { onclick: () => void this.toMenu('menu') }, 'Main menu')], undefined, 0, undefined, { title: v.word, line: v.line, won: v.won });
+  }
+  /** Secret mission, at the finish: what each driver was up to, best score first. */
+  private missionRows(all: Reveal[], who: (slot: number) => { name: string; car: string } | undefined, me: number): screens.ResultRow[] {
+    const pts = (r: Reveal) => missionScore(r, r.road ? POINTS[r.road - 1] ?? 0 : 0);
+    return [...all].sort((a, b) => pts(b) - pts(a) || (a.road || 99) - (b.road || 99)).map((r) => ({ name: who(r.slot)?.name ?? 'Driver', car: '', time: 0, me: r.slot === me, id: r.slot, note: `${pts(r)} pts`,
+      job: { text: missionText(r.mission, (id) => who(id)?.name ?? 'somebody'), ok: r.ok, more: [r.road ? `${ordinal(r.road)} on the road` : 'did not finish', r.right ? `${r.right} right ${r.right === 1 ? 'guess' : 'guesses'}` : ''].filter(Boolean).join(', ') } }));
+  }
+  private missionHead(rows: screens.ResultRow[]): screens.Headline { const k = rows.findIndex((x) => x.me), j = rows[k]?.job; return { title: k === 0 ? 'Winner' : `${ordinal(k + 1)} place`, line: j ? `${j.ok ? 'Mission done' : 'Mission failed'}: ${j.text.charAt(0).toLowerCase()}${j.text.slice(1)}` : '', won: k === 0 }; }
+  private finishMission(r: Race) {
+    const s = r.session as LocalSession, rows = this.missionRows(s.reveal(), (id) => s.racers.find((x) => x.id === id), s.localId);
+    this.showResults(rows, [h('button.primary', { onclick: () => void this.startSolo() }, 'Play again'), h('button.ghost', { onclick: () => void this.toMenu('solo') }, 'Change setup'), h('button.ghost', { onclick: () => void this.toMenu('menu') }, 'Main menu')], undefined, 0, undefined, this.missionHead(rows));
+  }
+  /** Opens the guessing once the player's own race is run, or everybody's is. */
+  private guessing(r: Race) {
+    const { session } = r, { mission: desk, party: g } = session; if (!desk || !g) return;
+    if (!r.guess) { r.guess = new GuessPanel(desk, session.racers, session.localId, session.online ? undefined : () => this.finishMission(r)); r.hud.el.append(r.guess.el); }
+    if (this.paused) this.setPaused(false); r.guess.show(); r.guess.update(g.over ? secondsLeft(g, session.sim.tick) : undefined);
+  }
   private finishSolo(r: Race) {
+    if (r.ghost) return this.finishGhost(r);
     r.style.update(0);
     const { sim, racers } = r.session;
-    const rows = sim.ranking().map((c) => { const x = racers.find((q) => q.id === c.id)!; return { name: x.name, car: getCar(x.car).name, time: c.progress.finish * DT, tint: r.session.party && sideTint(r.session.party, c.id), me: c.id === 0 }; });
+    const rows = sim.ranking().map((c) => { const x = racers.find((q) => q.id === c.id)!; return { name: x.name, car: getCar(x.car).name, time: c.progress.finish * DT, id: c.id, tint: r.session.party && sideTint(r.session.party, c.id), me: c.id === 0 }; });
     // Rivals still on track get an estimate from their remaining distance instead of a false DNF.
     const now = (sim.tick - sim.startTick) * DT, total = sim.laps * sim.track.length;
     sim.ranking().forEach((c, i) => { if (!rows[i].time) rows[i].time = now + (total - sim.distance(c)) / Math.max(30, sim.distance(c) / now); });
@@ -388,7 +477,7 @@ export class App {
   // --- Rooms ---------------------------------------------------------------
   private get join() { const { name, car, paint } = this.settings; return { name, car, paint, track: this.track, tune: this.admin.overrides(car) }; }
   private wireInvites() {
-    this.chat.onInvite = (i) => this.invite.show(i);
+    this.chat.onInvite = (i) => this.invite.show(i); this.chat.onBeaten = (b) => { this.beatenNews.push(b); this.tellBeaten(); }; this.chatDock.onGhost = (id) => void this.raceGhost(id);
     this.chat.onInvited = (to, ok) => this.lobbyScreen?.invitedBack(to, ok);
     this.chat.onWho = () => { this.lobbyScreen?.refresh(); this.joins.update(this.chat.who, this.settings.name, this.home()); };
   }
@@ -431,12 +520,13 @@ export class App {
           const wait = (this.race?.finale ?? 0) - performance.now(); if (wait > 0) await new Promise((r) => setTimeout(r, wait)); if (s.phase !== 'results' || this.lobby.room !== room) return;
           phase = 'results'; const host = s.host === room.sessionId, drift = s.mode === 'drift', series = s.rounds > 1, more = s.round < s.rounds;
           const list = ([...s.players.entries()] as [string, PlayerState][]).sort((a, b) => a[1].place - b[1].place);
-          const rows = list.map(([id, p]) => ({ name: p.name, car: getCar(p.car).name, time: p.time, score: drift ? p.style : undefined, note: isParty(s.mode) && MODE_INFO[s.mode].timed ? partyNote({ mode: s.mode } as PartyState, p, s.startTick) : undefined, tint: this.race?.session.party && sideTint(this.race.session.party, p.slot), me: id === room.sessionId }));
+          const all = s.mode === 'mission' && s.reveal ? JSON.parse(s.reveal) as Reveal[] : undefined, bySlot = (n: number) => { const p = list.find(([, x]) => x.slot === n)?.[1]; return p && { name: p.name, car: p.car }; };
+          const rows: screens.ResultRow[] = all ? this.missionRows(all, bySlot, s.players.get(room.sessionId)?.slot ?? -1) : list.map(([id, p]) => ({ id: p.slot, name: p.name, car: getCar(p.car).name, time: p.time, score: drift ? p.style : undefined, note: isParty(s.mode) && MODE_INFO[s.mode].timed ? partyNote({ mode: s.mode } as PartyState, p as unknown as PartyCar, s.startTick, getTrack(s.track).length) : undefined, tint: this.race?.session.party && sideTint(this.race.session.party, p.slot), me: id === room.sessionId }));
           const next = !series ? 'Rematch' : more ? `Next: round ${s.round + 1} of ${s.rounds}` : 'New series';
           const table = series ? screens.standings(list.map(([, p]) => p), s.players.get(room.sessionId), s.round, s.rounds) : undefined;
           const buttons = [host ? h('button.primary', { onclick: () => room.send('rematch') }, next) : h('p.hint', {}, series && more ? 'The host starts the next round.' : 'The host can start a rematch.'), h('button.ghost', { onclick: () => this.leaveRoom() }, 'Leave room')];
           // Back from a page reload with the race already over: there is a result to show, but no car to drive.
-          if (this.race) this.showResults(rows, buttons, undefined, 0, table, this.headline(this.race)); else { this.page.replaceChildren(screens.results(rows, [], buttons, { table })); this.hideLoading(); }
+          if (this.race) this.showResults(rows, buttons, undefined, 0, table, all ? this.missionHead(rows) : this.headline(this.race)); else { this.page.replaceChildren(screens.results(rows, [], buttons, { table })); this.hideLoading(); }
         }
       } catch (e) { if (this.lobby.room === room) { console.error(e); this.toast('Something went wrong joining the race'); this.leaveRoom(); } } finally { busy = false; }
     };
@@ -502,10 +592,10 @@ export class App {
         this.feel(r.view.local.car);
         const me = r.view.local, i = Math.max(0, me.car.state.hint), tick = me.car;
         if (!tick.progress.finish) { r.top = Math.max(r.top, tick.tel.speed); if (tick.state.drift) r.drift += dt; }
-        this.audio.update(me, this.engine.camera, this.world!.sky[i], dt, false); r.style.update(dt); this.world!.items.update(dt); r.coach?.update(dt, me.car, r.session.sim.tick > r.session.sim.startTick); r.view.update(dt, this.input.lookBack); this.lights(r); r.hud.update(dt, this.lobby.rtt, this.connected); r.show?.update(dt);
+        this.audio.update(me, this.engine.camera, this.world!.sky[i], dt, false); r.style.update(dt); this.world!.items.update(dt); r.coach?.update(dt, me.car, r.session.sim.tick > r.session.sim.startTick); r.view.update(dt, this.input.lookBack); this.lights(r); r.hud.update(dt, this.lobby.rtt, this.connected); r.show?.update(dt); r.talk.update(dt);
         if (r.show && !r.done && r.session.party!.over && MODE_INFO[r.session.party!.mode].timed) { if (!r.finale) this.partyOver(r); else if (!r.session.online && now > r.finale) this.finishParty(r); }
         if (r.reacts && !r.done) r.reacts.open = r.view.watched !== me;
-        if (tick.progress.finish && !r.done) { if (!r.finale) this.celebrate(r); else if (!r.session.online && now > r.finale) this.finishSolo(r); }
+        if (tick.progress.finish && !r.done) { if (!r.finale) this.celebrate(r); else if (now > r.finale) { if (r.session.mission) this.guessing(r); else if (!r.session.online) this.finishSolo(r); } } else if (!r.done && r.session.mission && r.session.party!.over) this.guessing(r);
       } else this.audio.update(r.view.local, this.engine.camera, 1, dt, true);
     } else this.stage?.update(dt);
     // Colour drains from the picture while a lost race sinks in. Done here, as a filter on the page would cost a full-screen pass.

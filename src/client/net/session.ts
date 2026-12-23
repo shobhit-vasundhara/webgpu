@@ -4,12 +4,15 @@ import { withTune } from '../../shared/tuning';
 import { DT } from '../../shared/constants';
 import { NEUTRAL, type DriverInput } from '../../shared/input';
 import { clamp } from '../../shared/math';
-import { decodeSnapshot, encodeInputs, MSG_INPUT, MSG_SNAPSHOT, type PlayerState, type RoomState, type Snapshot } from '../../shared/protocol';
+import { decodeSnapshot, encodeInputs, MSG_INPUT, MSG_PAINT, MSG_SNAPSHOT, type PlayerState, type RoomState, type Snapshot } from '../../shared/protocol';
 import { applyRoles, isParty, lapsFor, needsContact, newPartyCar, type PartyCar, type PartyState } from '../../shared/party';
 import type { Mode } from '../../shared/series';
 import { RaceSim, type SimCar } from '../../shared/sim';
 import { getTrack } from '../../shared/tracks';
-import type { Racer, Session } from '../game/session';
+import { PaintMap } from '../../shared/paint';
+import type { Mission } from '../../shared/missions';
+import { unpackTraps, type TrapKind } from '../../shared/traps';
+import type { MissionDesk, Racer, Session } from '../game/session';
 
 const HISTORY = 256, TARGET_MARGIN = 3, MAX_REPLAY = 45;
 interface Offset { x: number; y: number; z: number }
@@ -33,7 +36,11 @@ export class NetSession implements Session {
       this.racers.push({ id: p.slot, name: p.name, car: p.car, paint: p.paint, human: true });
       this.sim.addCar(p.slot, p.car, isParty(s.mode) ? p.grid : i, ROOM_TUNE); this.offsets.set(p.slot, { x: 0, y: 0, z: 0 });
     });
-    if (isParty(s.mode)) this.party = { mode: s.mode, holder: -1, due: 0, over: 0, won: 0, cars: new Map() };
+    if (isParty(s.mode)) this.party = { mode: s.mode, holder: -1, due: 0, over: 0, won: 0, cars: new Map(), traps: [], paint: s.mode === 'paint' ? new PaintMap(this.sim.track) : undefined };
+    if (s.mode === 'mission') this.mission = { options: [], have: 0, ok: false, guesses: new Map(), guess: (slot, n) => { this.mission!.guesses.set(slot, n); room.send('guess', { slot, n }); } };
+    this.offs = [room.onMessage(MSG_PAINT, (b: Uint8Array) => this.party?.paint?.apply(b)),
+      room.onMessage('mission', (m: { mine: Mission; options: [number, Mission[]][] }) => { if (this.mission) Object.assign(this.mission, { mine: m.mine, options: m.options }); }),
+      room.onMessage('have', (m: { have: number; ok: boolean }) => { if (this.mission) Object.assign(this.mission, m); })];
     this.syncParty(); this.syncTunes();
     this.off = room.onMessage(MSG_SNAPSHOT, (b: Uint8Array) => {
       const snap = decodeSnapshot(b);
@@ -43,10 +50,15 @@ export class NetSession implements Session {
   }
   /** The referee's state, as the server last sent it. */
   readonly party?: PartyState;
+  /** Secret mission: this player's own, sent to nobody else. */
+  readonly mission?: MissionDesk; private offs: (() => void)[] = [];
+  drop(kind: TrapKind, target: number) { this.room.send('drop', { kind, target }); }
+  private trapsWas = '';
   private syncParty() {
     const g = this.party, s = this.room.state; if (!g || (s.phase !== 'loading' && s.phase !== 'race' && s.phase !== 'results')) return;
     g.holder = s.holder === 255 ? -1 : s.holder; g.due = s.due; g.over = s.over; g.won = s.won;
-    s.players.forEach((p: PlayerState) => { let c: PartyCar | undefined = g.cars.get(p.slot); if (!c) g.cars.set(p.slot, (c = newPartyCar())); c.team = p.team; c.lives = p.lives; c.out = p.out; c.tags = p.tags; });
+    if (s.traps !== this.trapsWas || this.party!.traps.some((t) => t.hit)) { this.trapsWas = s.traps; unpackTraps(s.traps, g.traps, this.sim.tick); }
+    s.players.forEach((p: PlayerState) => { let c: PartyCar | undefined = g.cars.get(p.slot); if (!c) g.cars.set(p.slot, (c = newPartyCar())); c.team = p.team; c.lives = p.lives; c.out = p.out; c.tags = p.tags; c.score = p.score; });
     applyRoles(this.sim, g);
   }
   offset(c: SimCar) { return this.offsets.get(c.id)!; }
@@ -140,5 +152,5 @@ export class NetSession implements Session {
   }
   rtt = 60;
   private rttTicks() { return this.rtt / 1000 / DT; }
-  dispose() { this.off(); this.sim.dispose(); }
+  dispose() { this.off(); for (const f of this.offs) f(); this.sim.dispose(); }
 }

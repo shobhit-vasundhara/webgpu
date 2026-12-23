@@ -23,7 +23,7 @@ await Promise.all(all.map((x) => x.p.screenshot({ path: `${dir}/mp_${x.name.repl
 const stats = () => host.p.evaluate(() => document.querySelector('.perf').textContent); log('\n' + await stats());
 const g = guests[0], before = await g.p.textContent('.hud .time'); await g.p.reload(); await g.p.waitForSelector('.hud', { timeout: 28000 }); await drive(g); await g.p.waitForTimeout(1500); log('reload mid-race:', before, 'then', await g.p.textContent('.hud .time'));
 await g.p.waitForTimeout(30000); log('\n' + await stats());
-await Promise.all(all.map((x) => x.p.waitForSelector('.results', { timeout: 260000 }))); const boards = await Promise.all(all.map((x) => x.p.evaluate(() => [...document.querySelectorAll('.results li')].map((l) => l.innerText.replace(/\s+/g, ' ')).join(' | '))));
+await Promise.all(all.map((x) => x.p.waitForSelector('.results', { timeout: 260000 }))); const boards = await Promise.all(all.map((x) => x.p.evaluate(() => [...document.querySelectorAll('.results .order li')].map((l) => l.innerText.replace(/\s+/g, ' ')).join(' | '))));
 boards.forEach((b, i) => log(all[i].name, b)); await host.p.waitForTimeout(900); await host.p.screenshot({ path: `${dir}/mp_results.jpg`, type: 'jpeg' }); if (new Set(boards).size !== 1) throw Error('results differ');
 await host.click('Rematch'); await Promise.all(all.map((x) => x.p.waitForSelector('.codebar', { timeout: 30000 }))); log('rematch lobby reached by all');
 await g.click('Leave room'); await g.p.waitForSelector('.menu'); await host.p.waitForFunction((n) => document.querySelectorAll('.drivers li').length === n, +players - 1); log('leave seen by host'); for (const x of all) { x.stop?.(); await x.b.close(); }

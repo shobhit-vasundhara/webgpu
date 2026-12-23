@@ -37,7 +37,7 @@ export class AiDriver {
   private stuck = 0;
   /** Where on the road this car started, across it, and how far along: the grid box it keeps until the field strings out. */
   private gridLat = NaN; private gridAt = 0;
-  constructor(readonly car: SimCar, readonly line: RacingLine, /** 0..1 */ readonly skill: number, private bias = 0) {}
+  constructor(readonly car: SimCar, readonly line: RacingLine, /** 0..1 */ readonly skill: number, /** Metres to the left of the racing line this driver prefers. Party modes steer by it. */ public bias = 0) {}
 
   drive(sim: RaceSim, leaderDistance: number): DriverInput {
     const { car, line } = this, { track } = line, n = track.count;

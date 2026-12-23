@@ -2,6 +2,7 @@ import { Room, matchMaker, type AuthContext, type Client } from '@colyseus/core'
 import { CHAT_MAX, cleanColor, cleanStatus, type ChatStatus, type ChatInvite, type ChatLine, type ChatWho } from '../shared/chat';
 import { MAX_PLAYERS } from '../shared/constants';
 import { TRACKS } from '../shared/tracks';
+import { news, newsFor } from './ghosts';
 import { logPlayer, word } from './log';
 
 /** The last lines, kept across rooms so a quiet server still greets newcomers with what was said. Memory only. */
@@ -18,14 +19,14 @@ export class ChatRoom extends Room {
   private who = new Map<string, Who>();
 
   onCreate() {
-    this.maxMessagesPerSecond = 10;
+    this.maxMessagesPerSecond = 10; news.onNew = (name) => this.deliver(name);
     this.onMessage('say', (c: Client, v: unknown) => this.say(c, v));
     this.onMessage('clear', (c: Client) => this.clear(c));
     this.onMessage('invite', (c: Client, v: { to?: unknown; room?: unknown }) => this.invite(c, v));
     // The player's name, colour and where they are (menus, lobby, race), after any of them changes.
     this.onMessage('me', (c: Client, v: { name?: unknown; c?: unknown; s?: unknown }) => {
       const w = this.who.get(c.sessionId); if (!w) return;
-      const n = word(v?.name, 16); if (n) w.name = n; w.c = cleanColor(v?.c, w.name); w.s = cleanStatus(v?.s); this.roll();
+      const n = word(v?.name, 16); if (n && n !== w.name) { w.name = n; this.deliver(n); } w.c = cleanColor(v?.c, w.name); w.s = cleanStatus(v?.s); this.roll();
     });
   }
   /** `direct`: this very machine, not through the host's proxy. Same rule as the owner's online count. */
@@ -36,7 +37,12 @@ export class ChatRoom extends Room {
   onJoin(c: Client, o: { name?: unknown; c?: unknown; s?: unknown }, auth?: { ip?: string; direct?: boolean }) {
     const name = word(o?.name, 16) || 'Driver';
     this.who.set(c.sessionId, { name, c: cleanColor(o?.c, name), s: cleanStatus(o?.s), ip: auth?.ip, said: [], invited: [], direct: !!auth?.direct });
-    c.send('history', history); this.roll();
+    c.send('history', history); this.roll(); this.deliver(name);
+  }
+  /** Tells a player that somebody beat a lap they shared, on every tab they have open; kept for later when they have none. */
+  private deliver(name: string) {
+    const to = this.clients.filter((c) => this.who.get(c.sessionId)?.name.toLowerCase() === name.toLowerCase()); if (!to.length) return;
+    for (const n of newsFor(name)) for (const c of to) c.send('beaten', n);
   }
   onLeave(c: Client) { this.who.delete(c.sessionId); this.roll(); }
   /** The host of a friends room asks a player to join it. Only the room's host may (checked against the room

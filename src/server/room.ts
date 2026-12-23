@@ -4,9 +4,11 @@ import { tuneFor, withTune } from '../shared/tuning';
 import { COUNTDOWN_TICKS, DT, MAX_PLAYERS, SNAPSHOT_EVERY } from '../shared/constants';
 import { DriftMeter } from '../shared/drift-meter';
 import { NEUTRAL, type DriverInput } from '../shared/input';
-import { decodeInputs, encodeSnapshot, MSG_INPUT, MSG_SNAPSHOT, PlayerState, RoomState, type CarSnapshot, type JoinOptions, type Phase } from '../shared/protocol';
-import { awardParty, EPILOGUE, gridFor, isParty, lapsFor, MODE_INFO, needsContact, Party, pickSides, placing, teamScore, teamWinner } from '../shared/party';
+import { decodeInputs, encodeSnapshot, MSG_INPUT, MSG_PAINT, MSG_SNAPSHOT, PlayerState, RoomState, type CarSnapshot, type JoinOptions, type Phase } from '../shared/protocol';
+import { GUESS_TIME, missionScore, type Reveal } from '../shared/missions';
+import { awardMission, awardParty, EPILOGUE, gridFor, isParty, lapsFor, MODE_INFO, needsContact, Party, pickSides, placing, teamScore, teamWinner } from '../shared/party';
 import { award, driftOrder, MODES, resetSeries, SERIES, type Mode } from '../shared/series';
+import { TRAP_INFO, type TrapKind } from '../shared/traps';
 import { initPhysics, RaceSim, STATE_FLOATS, type SimCar } from '../shared/sim';
 import { DEFAULT_TRACK, getTrack, TRACKS } from '../shared/tracks';
 import { logPlayer } from './log';
@@ -88,7 +90,18 @@ export class RaceRoom extends Room<{ state: RoomState }> {
     },
     reset: (client: Client) => { if (this.isHost(client) && this.phase === 'lobby') this.newSeries(); },
     start: (client: Client) => { if (this.isHost(client) && this.phase === 'lobby') this.startLoading(client); },
-    loaded: (client: Client, race: unknown) => { const p = this.me(client); if (p && race === this.state.race) p.loaded = true; },
+    loaded: (client: Client, race: unknown) => { const p = this.me(client); if (p && race === this.state.race) { p.loaded = true; this.brief(client); } },
+    // Out of a party game: something nasty for the car this player rides along with.
+    drop: (client: Client, v: { kind?: unknown; target?: unknown }) => {
+      const p = this.me(client), k = v?.kind; if (!p || this.phase !== 'race' || !this.party || !this.sim || !Number.isInteger(k) || !TRAP_INFO[k as number]) return;
+      this.party.drop(this.sim, p.slot, k as TrapKind, Number(v.target));
+    },
+    // Secret mission: which of the three this player thinks somebody had. Open once their own race is run.
+    guess: (client: Client, v: { slot?: unknown; n?: unknown }) => {
+      const d = this.drivers.find((x) => x.sessionId === client.sessionId); if (!d || this.phase !== 'race' || !this.party?.book || !(d.car.progress.finish || this.state.over)) return;
+      const slot = Number(v?.slot), n = Number(v?.n); if (slot === d.car.id || !this.party.book.given.has(slot) || !(n >= 0 && n < 3)) return;
+      let mine = this.guesses.get(client.sessionId); if (!mine) this.guesses.set(client.sessionId, (mine = new Map())); mine.set(slot, n);
+    },
     kick: (client: Client, id: unknown) => {
       if (this.isHost(client) && (this.phase === 'lobby' || this.phase === 'loading') && id !== client.sessionId) this.remove(id, 4100);
     },
@@ -97,6 +110,14 @@ export class RaceRoom extends Room<{ state: RoomState }> {
   };
 
   private reactedAt = new Map<string, number>();
+  /** Secret mission: the picks of each player, by session and then by slot. */
+  private guesses = new Map<string, Map<number, number>>();
+  /** What only this player may know, and the road as painted so far: sent once their race is up, and again after a reload. */
+  private brief(client: Client) {
+    const d = this.drivers.find((x) => x.sessionId === client.sessionId), book = this.party?.book; if (!d) return;
+    if (book) client.send('mission', { mine: book.given.get(d.car.id), options: book.options(d.car.id) });
+    const all = this.party?.paint?.take(true); if (all) client.send(MSG_PAINT, all);
+  }
   /** Removed players get no reconnection window, so nobody waits for them. */
   private removed = new Set<string>();
   private remove(id: unknown, code: number) {
@@ -150,7 +171,7 @@ export class RaceRoom extends Room<{ state: RoomState }> {
     let slot = 0; while (used.has(slot)) slot++;
     Object.assign(p, {
       slot, name: cleanName(o?.name), car: CARS.find((c) => c.id === o?.car)?.id ?? CARS[0].id, paint: PAINTS.find((c) => c.id === o?.paint)?.id ?? PAINTS[0].id,
-      ready: false, connected: true, loaded: false, place: 0, time: 0, ping: 0, style: 0, points: 0, wins: 0, gained: 0, team: 0, lives: 0, out: 0, tags: 0,
+      ready: false, connected: true, loaded: false, place: 0, time: 0, ping: 0, style: 0, points: 0, wins: 0, gained: 0, team: 0, lives: 0, out: 0, tags: 0, score: 0,
     });
     p.tune = tuneFor(p.car, o?.tune);
     this.state.players.set(client.sessionId, p);
@@ -207,6 +228,7 @@ export class RaceRoom extends Room<{ state: RoomState }> {
     this.drivers = order.map(([sessionId, p], i) =>
       ({ sessionId, car: sim.addCar(p.slot, p.car, p.grid, ROOM_TUNE), inputs: new Map(), last: NEUTRAL, lastTick: 0, from: -1, drift: new DriftMeter() }));
     // Each player's own admin changes, on their car only.
+    this.guesses.clear(); if (mode === 'mission') this.party!.deal(sim);
     order.forEach(([, p], i) => { if (p.tune) sim.retune(this.drivers[i].car, withTune(getCar(p.car), p.tune)); });
     this.loadingSince = Date.now(); this.firstFinish = 0;
     this.state.startTick = 0; this.state.race++; this.state.phase = 'loading';
@@ -250,18 +272,46 @@ export class RaceRoom extends Room<{ state: RoomState }> {
     // Drift is judged here, on the authoritative simulation, the same way the HUD judges it.
     if (sim.tick >= sim.startTick) for (const d of this.drivers) { if (!d.car.progress.finish) d.drift.update(d.car, DT); else if (d.drift.slide) d.drift.bank(); }
     if (sim.tick % SNAPSHOT_EVERY === 0) { this.syncParty(); this.sendSnapshot(sim); }
+    if (sim.tick % 6 === 0) { const wet = this.party?.paint?.take(); if (wet) this.broadcast(MSG_PAINT, wet); }
+    if (sim.tick % 15 === 0 && this.phase === 'race' && this.party?.book) this.tellProgress(sim);
     if (sim.tick % 15 === 0 && this.phase === 'race') { if (this.party && MODE_INFO[this.party.mode].timed) this.scoreParty(sim, this.party); else this.score(sim); }
   }
 
   private clearParty() {
-    const s = this.state; s.holder = 255; s.due = 0; s.over = 0; s.won = 0;
-    s.players.forEach((p: PlayerState) => { p.lives = 0; p.out = 0; p.tags = 0; });
+    const s = this.state; s.holder = 255; s.due = 0; s.over = 0; s.won = 0; s.traps = ''; s.reveal = '';
+    s.players.forEach((p: PlayerState) => { p.lives = 0; p.out = 0; p.tags = 0; p.score = 0; });
   }
   /** Copies the referee's view of the game into the room state, so every screen shows the same. */
   private syncParty() {
     const g = this.party, s = this.state; if (!g) return;
     s.holder = g.holder < 0 ? 255 : g.holder; s.due = g.due; s.over = g.over; s.won = g.won;
-    s.players.forEach((p: PlayerState) => { const c = g.cars.get(p.slot); if (c) { p.team = c.team; p.lives = c.lives; p.out = c.out; p.tags = c.tags; } });
+    const traps = g.packed(); if (s.traps !== traps) s.traps = traps;
+    s.players.forEach((p: PlayerState) => { const c = g.cars.get(p.slot); if (c) { p.team = c.team; p.lives = c.lives; p.out = c.out; p.tags = c.tags; p.score = c.score; } });
+  }
+  /** Each player hears how their own mission is going, and nothing about anybody else's. */
+  private told = new Map<string, string>();
+  private tellProgress(sim: RaceSim) {
+    const book = this.party!.book!;
+    for (const d of this.drivers) {
+      const have = book.have(sim, d.car.id), ok = book.ok(sim, d.car.id), key = `${this.state.race} ${have} ${ok}`; if (this.told.get(d.sessionId) === key) continue;
+      this.told.set(d.sessionId, key); this.clients.find((c) => c.sessionId === d.sessionId)?.send('have', { have, ok });
+    }
+  }
+  /** Secret mission: the race is run and everybody guesses. True once all have, or the time for it is up. */
+  private guessed(sim: RaceSim): boolean {
+    const g = this.party!; if (!g.over) { g.over = sim.tick; g.due = sim.tick + Math.round(GUESS_TIME / DT); }
+    const slots = this.drivers.map((d) => d.car.id); let waiting = 0;
+    for (const d of this.drivers) { const p = this.state.players.get(d.sessionId) as PlayerState | undefined, mine = this.guesses.get(d.sessionId); if (p?.connected && slots.some((s) => s !== d.car.id && !mine?.has(s))) waiting++; }
+    return !waiting || sim.tick >= g.due;
+  }
+  private revealMissions(sim: RaceSim, field: PlayerState[]) {
+    const book = this.party!.book!, all: Reveal[] = field.map((p, i) => {
+      const d = this.drivers.find((x) => x.car.id === p.slot)!; let right = 0;
+      for (const [slot, list] of book.options(p.slot)) { const n = this.guesses.get(d.sessionId)?.get(slot); if (n !== undefined && list[n]?.kind === book.given.get(slot)!.kind) right++; }
+      return { slot: p.slot, mission: book.given.get(p.slot)!, ok: book.done(sim, p.slot), road: p.time > 0 ? i + 1 : 0, right };
+    });
+    awardMission(field, (p) => all.find((r) => r.slot === p.slot), missionScore).forEach((p, i) => { p.place = i + 1; });
+    this.state.reveal = JSON.stringify(all); this.syncParty(); this.finish();
   }
   /** Places and the end of a game that runs on its own clock. */
   private scoreParty(sim: RaceSim, g: Party) {
@@ -299,6 +349,7 @@ export class RaceRoom extends Room<{ state: RoomState }> {
     const drift = this.state.mode === 'drift', order = drift ? driftOrder(field) : field;
     if (drift) order.forEach((p, i) => { p.place = i + 1; });
     if (!rank.length || !racing || (this.firstFinish && sim.tick - this.firstFinish > FINISH_WINDOW) || sim.tick > RACE_LIMIT) {
+      if (this.party?.book) { if (!field.length || this.guessed(sim)) this.revealMissions(sim, field); return; }
       // Points land in the same patch as the phase change, so every results screen opens on the final table.
       if (this.party) {
         const sides = field.map((p) => p.team), won = (this.party.won = teamWinner(sides, teamScore(sides, (i) => field[i].time > 0)));

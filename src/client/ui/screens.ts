@@ -13,6 +13,9 @@ import { DEFAULT_KEYS, type Action, type Settings } from '../game/settings';
 import { ladder, type QualityName } from '../render/quality';
 import * as net from '../net/client';
 import { SPONSORS } from '../sponsors';
+import type { GhostLap } from '../../shared/ghost';
+import { bestLap } from '../game/laps';
+import { rivalList, rivalOf, story, telling, verdict, type Change, type Rival } from '../game/rivals';
 import { clock, h, ordinal, outline, svg } from './dom';
 
 const back = (app: App, to: () => void) => h('button.back', { onclick: () => { app.audio.ui('back'); to(); } }, 'Back');
@@ -20,7 +23,7 @@ const head = (t: string, sub?: string) => h('header', {}, h('h1', {}, t), sub &&
 const trackMap = (id: string) => { const t = getTrack(id); return svg('svg', { viewBox: '-6 -6 112 112', class: 'shape' }, svg('path', { d: outline(t.px, t.pz).path })) as unknown as HTMLElement; };
 const segmented = <T extends string | number>(items: [T, string][], value: T, set: (v: T) => void) => h('div.seg', { role: 'group' }, items.map(([v, label]) => h(v === value ? 'button.on' : 'button', { ariaPressed: String(v === value), onclick: (e: Event) => { for (const b of (e.currentTarget as HTMLElement).parentElement!.children) { b.classList.toggle('on', b === e.currentTarget); b.setAttribute('aria-pressed', String(b === e.currentTarget)); } set(v); } }, label)));
 
-const MODE_ICON: Record<Mode, string> = {"race": "M5 3v18M5 4h13l-3 4 3 4H5", "drift": "M4 19c2-9 7-13 16-14M9 20c1-6 4-9 10-10", "team": "M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM16 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 20c0-4 2-6 5-6s4 1 4 3c0-2 1-3 4-3s5 2 5 6", "knockout": "M4 7h10M4 12h7M4 17h4M15 13l6 6M21 13l-6 6", "bomb": "M11 21a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM14 8l2-3c1-2 3-2 4 0M21 7l1 1M21 3l1-1", "cops": "M12 3l8 3v6c0 5-3 8-8 10-5-2-8-5-8-10V6zM9 12l2 2 4-5"};
+const MODE_ICON: Record<Mode, string> = {"race": "M5 3v18M5 4h13l-3 4 3 4H5", "drift": "M4 19c2-9 7-13 16-14M9 20c1-6 4-9 10-10", "team": "M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM16 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 20c0-4 2-6 5-6s4 1 4 3c0-2 1-3 4-3s5 2 5 6", "knockout": "M4 7h10M4 12h7M4 17h4M15 13l6 6M21 13l-6 6", "bomb": "M11 21a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM14 8l2-3c1-2 3-2 4 0M21 7l1 1M21 3l1-1", "paint": "M4 4h13v5H4zM17 6h3v5h-9v3M9.5 14h3v7h-3z", "mission": "M3 6h18v13H3zM3 7l9 7 9-7M12 17h.01", "cops": "M12 3l8 3v6c0 5-3 8-8 10-5-2-8-5-8-10V6zM9 12l2 2 4-5"};
 /** One card per mode: a drawn icon, the name and the idea in a few words. Without `set` it shows the pick alone. */
 const modePicker = (value: Mode, set?: (m: Mode) => void) => h('div.modes', { role: 'group', ariaLabel: 'Mode' }, (set ? MODES : [value]).map((m) => h(m === value ? 'button.on' : 'button', { disabled: !set, ariaPressed: String(m === value), onclick: () => set?.(m) },
   svg('svg', { viewBox: '0 0 24 24' }, svg('path', { d: MODE_ICON[m] })) as unknown as HTMLElement, h('b', {}, MODE_INFO[m].name), h('span', {}, MODE_INFO[m].text))));
@@ -152,7 +155,7 @@ export function online(app: App, code = '') {
 
 /** Share sheet first, then the Clipboard API, then the legacy copy command - a LAN invite link is
  *  served from an insecure origin, where navigator.clipboard does not exist at all. */
-async function copyText(text: string): Promise<boolean> {
+export async function copyText(text: string): Promise<boolean> {
   if (navigator.share && matchMedia('(pointer:coarse)').matches) {
     try { await navigator.share({ title: 'Apex Horizon', url: text }); } catch { /* cancelling the sheet isn't a failure */ }
     return true;
@@ -166,6 +169,19 @@ async function copyText(text: string): Promise<boolean> {
     return ok;
   } catch { return false; }
 }
+
+/** Where friends can open this game: on the host's own computer that is its address on the network, not "localhost". */
+const shareBase = (app: App) => `${/^(localhost|127\.)/.test(location.hostname) && app.lan.length ? `http://${app.lan[0]}${location.port ? `:${location.port}` : ''}` : location.origin}${location.pathname}`;
+export const lapLink = (app: App, id: string) => `${shareBase(app)}?ghost=${id}`;
+/** Sends a lap to friends: a link in the chat and on the clipboard. */
+export function dareButton(app: App, lap: () => GhostLap, label = 'Challenge friends') {
+  return h<HTMLButtonElement>('button.dare-go', { onclick: async (e: Event) => { const b = e.currentTarget as HTMLButtonElement; b.disabled = true; b.textContent = 'Sending'; const r = await app.shareLap(lap()); b.textContent = r.text; b.disabled = r.ok; b.classList.toggle('sent', r.ok); } }, label);
+}
+/** Under the results: the lap just driven, and what can be done with it. */
+export const dare = (app: App, lap: GhostLap, line = 'Friends can race its ghost, even when you are away.') => h('section.dare', {}, h('div', {}, h('b', {}, `Your lap, ${clock(lap.time)}`), h('span', {}, line)), dareButton(app, () => lap));
+/** Under the results: what this race did to the record against each rival. */
+export const rivalLines = (list: Change[]) => h('section.rivals', {}, h('h3', {}, 'Rival book'), h('ul', {}, telling(list).map((c) => h(c.won ? 'li.won' : 'li', {}, h('b', {}, c.now.name), h('span', {}, verdict(c)), h('em', {}, `${c.now.w}–${c.now.l}`)))));
+const record = (r?: Rival) => (!r ? '' : r.w > r.l ? `You lead ${r.w}–${r.l}` : r.w < r.l ? `Leads you ${r.l}–${r.w}` : `Level ${r.w}–${r.l}`);
 
 export class LobbyScreen {
   readonly el = h('section.panel.lobby'); private notice = h('p.error', { role: 'alert' }); private last = '';
@@ -228,7 +244,7 @@ export class LobbyScreen {
       sec(table ? (midSeries ? `Standings after round ${s.round} of ${s.rounds}` : 'Final standings') : 'Drivers', h('span.count', {}, `${list.length}/${MAX_PLAYERS}`),
         h(table ? 'ol.drivers.series' : 'ol.drivers', {}, list.map(([id, p]) => h(`li${p.connected ? '' : '.off'}${id === this.me ? '.you' : ''}`, {},
           h('i', { style: `background:#${PAINTS.find((x) => x.id === p.paint)!.color.toString(16).padStart(6, '0')}` }),
-          h('div.who', {}, h('b', {}, p.name + (id === this.me ? ' (you)' : '')), h('small', {}, getCar(p.car).name, ' · ', p.connected ? `${Math.round(p.ping / 10) * 10} ms` : 'Reconnecting')),
+          h('div.who', {}, h('b', {}, p.name + (id === this.me ? ' (you)' : '')), h('small', {}, getCar(p.car).name, ' · ', p.connected ? `${Math.round(p.ping / 10) * 10} ms` : 'Reconnecting', id !== this.me && rivalOf(this.app.settings, p.name) ? h('span.h2h', {}, ` · ${record(rivalOf(this.app.settings, p.name))}`) : null)),
           team && p.team > 0 && h('span.side', { style: `background:${SIDE_COLOR.team[p.team - 1]}` }, info.sides![p.team - 1]),
           table && h('strong.pts', {}, `${p.points} pts`),
           h(p.ready || id === s.host ? 'em.ok' : 'em', {}, id === s.host ? 'Host' : p.ready ? 'Ready' : 'Not ready'),
@@ -365,9 +381,10 @@ export function garage(app: App) {
 }
 
 export function profile(app: App) {
-  const s = app.settings, best = Object.values(TRACKS).map((t) => h('tr', {}, h('td', {}, t.name), h('td', {}, clock(s.best[t.id] ?? 0))));
+  const s = app.settings, best = Object.values(TRACKS).map((t) => { const lap = bestLap(t.id); return h('tr', {}, h('td', {}, t.name), h('td', {}, clock(s.best[t.id] ?? 0)), h('td', {}, lap ? dareButton(app, () => ({ ...lap, name: s.name }), 'Challenge') : '')); }), book = rivalList(s).slice(0, 12);
   return h('section.panel', {}, back(app, () => app.go('menu')), head('Profile'), h('label.row', {}, 'Driver name', h('input', { value: s.name, maxLength: 16, onchange: (e: Event) => { s.name = (e.target as HTMLInputElement).value.trim() || s.name; app.save(); } })),
-    h('div.nums', {}, h('div', {}, h('b', {}, String(s.races)), h('span', {}, 'Races')), h('div', {}, h('b', {}, String(s.wins)), h('span', {}, 'Wins'))), h('table', {}, h('caption', {}, 'Best laps'), h('tbody', {}, best)));
+    h('div.nums', {}, h('div', {}, h('b', {}, String(s.races)), h('span', {}, 'Races')), h('div', {}, h('b', {}, String(s.wins)), h('span', {}, 'Wins'))), h('table', {}, h('caption', {}, 'Best laps'), h('tbody', {}, best)),
+    h('section.book', {}, h('h3', {}, 'Rival book'), book.length ? h('ul', {}, book.map((r) => h('li', {}, h('div', {}, h('b', {}, r.name, r.bot && h('small', {}, 'Bot')), h('span', {}, story(r) || record(r))), h('p', { ariaLabel: `Last ${r.log.length} races` }, [...r.log].map((c) => h(c === 'W' ? 'i.w' : 'i', { title: c === 'W' ? 'Won' : 'Lost' }))), h('em', {}, `${r.w}–${r.l}`)))) : h('p.hint', {}, 'Race somebody, and every meeting is written down here.')));
 }
 
 const ACTIONS: Record<Action, string> = { throttle: 'Accelerate', brake: 'Brake / reverse', left: 'Steer left', right: 'Steer right', handbrake: 'Drift (double-tap to spin)', nitro: 'Nitro', shiftUp: 'Shift up (manual)', shiftDown: 'Shift down (manual)', recover: 'Recover car', camera: 'Change camera', lookBack: 'Look back' };
@@ -381,7 +398,8 @@ export function settings(app: App, close: () => void) {
       h('div.row', {}, 'Quality', segmented<Settings['quality']>([['auto', 'Auto'], ...ladder.names.map((n, i): [QualityName, string] => [n, ladder.labels[i]])], s.quality, (v) => { s.quality = v; app.save(); app.applyQuality(); })), h('p.hint', {}, `Running ${ladder.labels[ladder.names.indexOf(app.engine.quality.name)].toLowerCase()} on ${app.engine.backend}. Shadows and scenery density update when the next track loads.`),
       h('div.row', {}, 'Frame rate', segmented([[0, 'Max'], [120, '120'], [60, '60'], [30, '30']], s.fpsCap, (v) => { s.fpsCap = v; app.save(); })), h('p.hint', {}, 'Max runs as fast as your display allows. With Auto quality, a computer too slow for a smooth 60 is held at an even 30. Graphics stay the same in menus and races.'),
       h('div.row', {}, 'Nitro blur', segmented([[1, 'On'], [0, 'Off']], +s.speedBlur, (v) => { s.speedBlur = !!v; app.save(); })), num('shake', 'Camera shake', 0, 1), h('div.row', {}, 'Speed units', segmented([['kmh', 'km/h'], ['mph', 'mph']], s.units, (v) => { s.units = v; app.save(); }))]
-      : tab === 'Sound' ? [num('master', 'Master', 0, 1), num('engine', 'Engines', 0, 1), num('effects', 'Effects', 0, 1)]
+      : tab === 'Sound' ? [num('master', 'Master', 0, 1), num('engine', 'Engines', 0, 1), num('effects', 'Effects', 0, 1),
+        h('div.row', {}, 'Commentator', segmented<Settings['commentary']>([['voice', 'Voice'], ['text', 'Captions'], ['off', 'Off']], s.commentary, (v) => { s.commentary = v; app.save(); })), num('voice', 'Commentator volume', 0, 1), h('p.hint', {}, 'Calls the race with the names of the drivers. The voice is one already on this computer, so nothing is sent anywhere. Captions show what it says.')]
       : tab === 'Controls' ? [...gearbox(app), h('p.hint', {}, 'Launch: press the throttle just before GO.'), ...(Object.keys(ACTIONS) as Action[]).map((a) => h('div.row', {}, ACTIONS[a], h('button.key', { onclick: (e: Event) => bind(e.currentTarget as HTMLElement, a) }, s.keys[a].map(keyName).join('  or  ')))),
         num('keySensitivity', 'Keyboard steering', 0.5, 1), num('padSensitivity', 'Gamepad steering', 0.5, 1.5), num('deadZone', 'Stick dead zone', 0, 0.4), num('padCurve', 'Stick response curve', 1, 2.6), num('rumble', 'Vibration', 0, 1), h('p.hint', {}, `${app.input.padName ? `Connected: ${app.input.padName}. ` : ''}Gamepad: triggers drive, A drifts, B nitro, bumpers shift gears in manual, Y camera, Back recovers.`), h('button.ghost', { onclick: () => { s.keys = structuredClone(DEFAULT_KEYS); app.save(); draw(); } }, 'Reset keys')]
       : [...CARS.filter((c) => c.credit).map((c) => h('p', {}, c.credit!)), h('p', {}, 'Monza Parco GP track layout traced from OpenStreetMap data, © OpenStreetMap contributors, Open Database Licence (openstreetmap.org/copyright).'), h('p', {}, 'Car based on “Car Concept” by Eric Chadwick, Darmstadt Graphics Group, and Unity Fan. CC BY 4.0, via Khronos glTF Sample Assets. Modified: logos removed, parts merged, levels of detail and aero parts added.'), h('p', {}, 'From Sketchfab by way of the Objaverse set, all CC BY 4.0, modified (parts merged, levels of detail added): “BMW M3 Need for speed Most Wanted” by memoov, “Porsche 911 GT3” by ChevroletSS, “Mazda RX-7” by wallon, “Audi RS5” by WillisChiejina, “Tesla Roadster 2020” by metarex.4d, “2020 Lamborghini Sián FKP 37” by Hari Prasath R, “Lamborghini Aventador SVJ SDC” by SDC PERFORMANCE, “Koenigsegg Agera RS” by RongstadJ, “F1 2021 McLaren MCL35M” by Excalibur.'), h('p', {}, '“BMW M4 Competition M Package” by SRT Performance, CC BY 4.0. “(FREE) Porsche 911 Carrera 4S” by Karol Miklas (Lionsharp Studios), CC BY-SA 4.0; our modified version is shared under the same licence. “FREE 1975 Porsche 911 (930) Turbo” by Karol Miklas (Lionsharp Studios), CC BY 4.0. “Nissan GTR R35” by Ciasny, CC BY 4.0. “BMW E36 M3” by Martin Trafas (Bexxie), “Custom Uras S14” by DRIVER-FIRE, “Toyota Mark II (JZX100) Drift” by Mona x Supercars “Aston Martin F1 AMR23 2023” by Redgrund and “Lightning McQueen” by DinseyPixarCarsModels, all CC BY 4.0. “Harlow’s Chevrolet Corvette Stingray NFS Unbound” by Ddiaz Design, CC BY-NC-SA 4.0. All via Sketchfab. Modified: repainted, parts removed and merged, levels of detail added. BMW, Porsche, Nissan, Toyota, Aston Martin and Chevrolet names and designs, and Lightning McQueen (Disney/Pixar), belong to their owners, who are not affiliated with this game.'), h('p', {}, 'Skies, ground textures, plants and rocks from Poly Haven, CC0.'), h('p', {}, 'Built with three.js, Rapier and Colyseus. Typeface: Saira, SIL Open Font License.')];
@@ -395,13 +413,14 @@ export function settings(app: App, close: () => void) {
 }
 
 /** `score` set: a drift round, ranked and shown on style score instead of time. */
-export interface ResultRow { name: string; car: string; time: number; score?: number; /** Shown in place of a time, in modes that have none. */ note?: string; /** Colour of the side it played for. */ tint?: string; me: boolean }
+export interface ResultRow { name: string; car: string; time: number; score?: number; /** Shown in place of a time, in modes that have none. */ note?: string; /** Colour of the side it played for. */ tint?: string; me: boolean;
+  /** Number of the car. */ id?: number; /** Secret mission: what it was, and how it went. */ job?: { text: string; ok: boolean; more: string } }
 /** Party modes: what the results say on top, and whether this player is on the winning side. */
 export interface Headline { title: string; line: string; won: boolean; /** Colour of the side that won. */ tint?: string }
 /** What else the results can show, each part only when there is something to say. */
-export interface ResultExtras { award?: HTMLElement; table?: HTMLElement; /** Over the car still being driven. */ live?: boolean; top?: Headline; credits?: number; /** Plays the finish again in slow motion. */ replay?: HTMLElement | null }
+export interface ResultExtras { award?: HTMLElement; table?: HTMLElement; /** Over the car still being driven. */ live?: boolean; top?: Headline; credits?: number; /** Plays the finish again in slow motion. */ replay?: HTMLElement | null; /** More sections, under the order. */ more?: HTMLElement[] }
 /** The list scrolls when a full field needs more room than there is; the headline and the buttons always stay in view. */
-export function results(rows: ResultRow[], stats: [string, string][], buttons: HTMLElement[], { award, table, live, top, credits, replay }: ResultExtras = {}) {
+export function results(rows: ResultRow[], stats: [string, string][], buttons: HTMLElement[], { award, table, live, top, credits, replay, more }: ResultExtras = {}) {
   const place = rows.findIndex((r) => r.me) + 1, mine = rows[place - 1], lead = rows[0]?.time, drift = mine?.score !== undefined;
   const pts = (n = 0) => `${n.toLocaleString('en')} pts`;
   // On a small screen the player's own row may start below the edge of the list.
@@ -411,8 +430,8 @@ export function results(rows: ResultRow[], stats: [string, string][], buttons: H
       credits ? h('div.earned', {}, h('b', {}, `+${credits.toLocaleString('en')}`), h('span', {}, 'credits')) : null),
     h('div.scroll', {}, award,
       h('section.order', {}, h('div.order-head', {}, h('h3', {}, rows.length < 2 ? 'Your run' : mine?.note ? 'Final order' : 'Finishing order'), replay),
-        h('ol', {}, rows.map((r, i) => h(r.me ? 'li.me' : 'li', { style: `animation-delay:${i * 60}ms` }, h('b', {}, String(i + 1)), h('div', {}, h('strong', {}, r.name), h('span', {}, r.tint && h('i.dot', { style: `background:${r.tint}` }), r.car)), h('em', {}, r.note ?? (drift ? pts(r.score) : r.time ? (i ? `+${(r.time - lead).toFixed(3)}` : clock(r.time)) : 'DNF')))))),
-      table, stats.length ? h('dl', {}, stats.map(([k, v]) => h('div', {}, h('dt', {}, k), h('dd', {}, v)))) : null),
+        h('ol', {}, rows.map((r, i) => h(r.me ? 'li.me' : 'li', { style: `animation-delay:${i * 60}ms` }, h('b', {}, String(i + 1)), h('div', {}, r.job ? h('strong', {}, r.name, h('small', {}, r.job.more)) : h('strong', {}, r.name), r.job ? h('span.job', {}, h(r.job.ok ? 'i.yes' : 'i.no', { ariaLabel: r.job.ok ? 'Done' : 'Failed' }), r.job.text) : h('span', {}, r.tint && h('i.dot', { style: `background:${r.tint}` }), r.car)), h('em', {}, r.note ?? (drift ? pts(r.score) : r.time ? (i ? `+${(r.time - lead).toFixed(3)}` : clock(r.time)) : 'DNF')))))),
+      table, more, stats.length ? h('dl', {}, stats.map(([k, v]) => h('div', {}, h('dt', {}, k), h('dd', {}, v)))) : null),
     h('div.actions', {}, buttons));
 }
 

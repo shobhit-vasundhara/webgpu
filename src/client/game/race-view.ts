@@ -13,6 +13,8 @@ import { buildWorld, reflected, type World } from '../world';
 import { ChaseCamera } from './camera';
 import { PartyFx } from '../fx/party-fx';
 import { Replay } from './replay';
+import type { GhostLap } from '../../shared/ghost';
+import { GhostCar, LapRecorder } from './laps';
 import type { Session } from './session';
 import type { Settings } from './settings';
 
@@ -23,7 +25,7 @@ export class RaceView {
   private lamp?: SpotLight;
   private fx: Particles; private skids = new Skids();
 
-  static async create(engine: Engine, assets: Assets, session: Session, settings: Settings, cached?: World, customCar?: File | null) {
+  static async create(engine: Engine, assets: Assets, session: Session, settings: Settings, cached?: World, customCar?: File | null, ghost?: GhostLap) {
     const world = cached ?? (await buildWorld(session.sim.track, engine.renderer, assets, engine.quality));
     const models = await Promise.all(session.racers.map((r) => (customCar && r.id === session.localId ? CarModel.createCustom(customCar, getCar(r.car), r.paint) : CarModel.create(assets, r.car, r.paint, r.id === session.localId))));
     const v = new RaceView(engine, world, session, settings);
@@ -35,10 +37,13 @@ export class RaceView {
       world.scene.add(models[i].root); v.views.push(new CarView(c, models[i]));
     });
     if (session.party) v.party = new PartyFx(world, v.views, session.party, v.fx);
-    session.onTick = () => { for (const x of v.views) x.capture(); };
+    v.laps = new LapRecorder(session.sim, session.sim.cars.find((c) => c.id === session.localId)!); if (ghost) v.ghost = await GhostCar.create(assets, ghost, session.sim, world.scene);
+    session.onTick = () => { for (const x of v.views) x.capture(); v.laps.tick(); };
     session.onRebase = () => { for (const x of v.views) x.rebase(); };
     return v;
   }
+  /** Keeps the best lap driven, to send to a friend, and the lap being raced against, if any. */
+  laps!: LapRecorder; ghost?: GhostCar;
   /** Party modes only: the bomb, light bars and so on. */
   party?: PartyFx;
   /** Keeps the last seconds of the race and plays back the finish. */
@@ -69,6 +74,7 @@ export class RaceView {
   update(dt: number, lookBack: boolean) {
     const me = this.watched, cam = this.engine.camera, { fx } = this.engine;
     for (const v of this.views) { const on = (v.model.root.visible = v.car.active && !this.gone(v.car)); if (on) v.update(dt, this.session.alpha, this.session.offset?.(v.car), this.world, this.fx, this.skids, v === me || v.pos.distanceToSquared(me.pos) < 120 ** 2); }
+    this.ghost?.update(dt, this.local.car, this.session.alpha);
     if (this.lamp) { this.lamp.position.set(0, 0.35, 2.3).applyQuaternion(me.rot).add(me.pos); this.lamp.target.position.set(0, -0.6, 24).applyQuaternion(me.rot).add(me.pos); this.lamp.target.updateMatrixWorld(); }
     this.fx.update(this.replay.playing ? dt * 0.3 : dt);
     const vel = me.car.body.linvel();
@@ -82,7 +88,7 @@ export class RaceView {
     for (const v of this.views) v.car.tel.impact = 0;
   }
   dispose(keepWorld = false) {
-    this.party?.dispose();
+    this.party?.dispose(); this.ghost?.dispose();
     for (const v of this.views) v.model.dispose();
     this.lamp?.target.removeFromParent(); this.lamp?.removeFromParent(); this.lamp?.dispose();
     this.fx.dispose(); this.skids.dispose(); this.wind.dispose();

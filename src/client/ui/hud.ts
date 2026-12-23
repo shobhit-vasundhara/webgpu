@@ -12,6 +12,10 @@ const REV = 28;
 /** What the race is about: the intro card, a live line under it, and for a drift battle the order and score column of the board. */
 export interface Goal {
   title: string; text: string; live?: () => string;
+  /** Ahead or behind, as the colour of the live line. */
+  tone?: () => 'good' | 'bad' | '';
+  /** From the rival book: a line on the intro card. */
+  story?: string;
   /** Board order, best first. Default: race position. */
   order?: () => SimCar[];
   /** Board column for each car. Default: time gap to the local car. */
@@ -34,7 +38,7 @@ export class Hud {
   private pos = h('b'); private of = h('span'); private lap = h('b'); private lapOf = h('span'); private time = h('div.time'); private best = h('div.sub'); private speed = h('b'); private gear = h('i'); private revs = h('div.revs', {}, Array.from({ length: REV }, () => h('i')));
   private nitro = h('i'); private nitroBox = h('div.nitro', {}, this.nitro); private gates = h('i'); private count = h('div.count'); private msg = h('div.msg'); private net = h('div.net'); private board = h('ol.board'); private drift = h('div.drift');
   private goal: Goal; private brief = h('div.brief'); private pops = h('div.pops'); private turn = h('div.turn'); private goalEl = h('div.goal'); private score = h('b', {}, '0');
-  private cuts: Element[] = []; private tags: NameTags;
+  private ghostDot?: Element; private cuts: Element[] = []; private tags: NameTags;
   private lastCount = 99; private lapNo = 0; private lapStart = 0; private lapBest = 0; private wrong = 0; private flash = 0; private boardAt = 0; private over = false;
 
   constructor(private view: RaceView, private settings: Settings, private style: Style, goal: Goal, onPause: () => void) {
@@ -53,10 +57,11 @@ export class Hud {
       if (!mine) { dot.setAttribute('style', `fill:#${(PAINTS.find((p) => p.id === r.paint) ?? PAINTS[0]).color.toString(16).padStart(6, '0')}`); if (r.human) { const label = svg('text', { x: 6.5, y: 2.6 }); label.textContent = r.name; g.append(label); } }
       this.dots.set(r.id, g); s.append(g);
     }
-    this.goal = goal; this.brief.append(h('b', {}, goal.title), h('span', {}, goal.text), h('small', {}, goal.timed ? t.def.name : `${t.def.name}, ${(t.length * sim0.laps / 1000).toFixed(1)} km`));
+    if (view.ghost) { this.ghostDot = svg('circle', { r: 4, class: 'rival', style: 'fill:#5fe3ff' }); s.append(this.ghostDot); }
+    this.goal = goal; this.brief.append(h('b', {}, goal.title), h('span', {}, goal.text), goal.story ? h('em', {}, goal.story) : '', h('small', {}, goal.timed ? t.def.name : `${t.def.name}, ${(t.length * sim0.laps / 1000).toFixed(1)} km`));
     this.rows = session.racers.map(() => { const li = h('li', {}, h('b'), h('span'), h('em')); this.board.append(li); return li; });
     this.tags = new NameTags(view, goal.tint);
-    this.el = h(goal.timed ? 'div.hud.nolaps' : 'div.hud', {}, this.tags.el, h('div.tl', {}, h('div.place', {}, this.pos, this.of), this.board), h('div.tr', {}, h('div.lap', {}, h('label', {}, 'Lap'), this.lap, this.lapOf), h('div.gates', {}, this.gates), this.time, this.best, this.net),
+    this.el = h(goal.timed ? 'div.hud.nolaps' : view.ghost ? 'div.hud.alone' : 'div.hud', {}, this.tags.el, h('div.tl', {}, h('div.place', {}, this.pos, this.of), this.board), h('div.tr', {}, h('div.lap', {}, h('label', {}, 'Lap'), this.lap, this.lapOf), h('div.gates', {}, this.gates), this.time, this.best, this.net),
       h('div.bl', {}, s as unknown as HTMLElement), h('div.br', {}, h('div.dial', {}, this.gear, this.speed, h('span', {}, settings.units === 'kmh' ? 'km/h' : 'mph')), this.revs, h('div.nrow', {}, h('label', {}, 'Nitro'), this.nitroBox)),
       this.count, this.drift, this.msg, this.brief, this.pops, this.turn, this.goalEl, h('div.score', {}, this.score, h('span', {}, 'style')), h('button.pause', { onclick: onPause, ariaLabel: 'Pause', tabIndex: -1 }, h('i'), h('i')));
   }
@@ -81,6 +86,7 @@ export class Hud {
     this.nitro.style.transform = `scaleX(${st.nitro.toFixed(3)})`; this.nitroBox.classList.toggle('burn', !!st.boosting);
     for (const c of sim.cars) { const p = c.body.translation(), [x, y] = this.map.at(p.x, p.z), d = this.dots.get(c.id); d?.setAttribute('transform', `translate(${x.toFixed(1)} ${y.toFixed(1)})`); d?.setAttribute('display', c.active && !this.view.gone(c) ? 'inline' : 'none'); }
 
+    if (this.ghostDot) { const g = this.view.ghost!.root, [x, y] = this.map.at(g.position.x, g.position.z); this.ghostDot.setAttribute('transform', `translate(${x.toFixed(1)} ${y.toFixed(1)})`); this.ghostDot.setAttribute('display', g.visible ? 'inline' : 'none'); }
     this.boardAt -= dt;
     if (this.boardAt < 0) {
       this.boardAt = 0.25; const mine = sim.distance(me);
@@ -94,16 +100,16 @@ export class Hud {
     const left = Math.ceil((sim.startTick - sim.tick) / TICK_RATE);
     if (Number.isFinite(left) && left !== this.lastCount && left <= 3) { if (left > 0 || this.lastCount === 1) { this.onBeep?.(left <= 0); this.set(this.count, left > 0 ? String(left) : 'GO'); this.count.className = left > 0 ? 'count n' + (left % 2) : 'count go'; } else if (left < 0) this.set(this.count, ''); this.lastCount = left; }
     if (pr.lap > this.lapNo) {
-      const t = race - this.lapStart; if (this.lapNo > 0) { this.lapBest = this.lapBest ? Math.min(this.lapBest, t) : t; this.set(this.best, `Best lap ${clock(this.lapBest)}`); if (!this.goal.timed) { this.say(pr.lap === sim.laps ? 'Final lap' : `Lap ${clock(t)}`); this.onLap?.(); } }
+      const t = this.view.laps.last || race - this.lapStart; if (this.lapNo > 0) { this.lapBest = this.lapBest ? Math.min(this.lapBest, t) : t; this.set(this.best, `Best lap ${clock(this.lapBest)}`); if (!this.goal.timed && !pr.finish) { this.say(pr.lap === sim.laps ? 'Final lap' : `Lap ${clock(t)}`); this.onLap?.(); } }
       this.lapNo = pr.lap; this.lapStart = race;
     }
     // The last lap ends at the line, not at the start of another one.
-    if (pr.finish && !this.over) { this.over = true; const t = pr.finish * DT - this.lapStart; if (!this.lapBest || t < this.lapBest) { this.lapBest = t; this.set(this.best, `Best lap ${clock(t)}`); } }
+    if (pr.finish && !this.over) { this.over = true; const t = pr.finish * DT - this.lapStart > 8 ? this.view.laps.last || pr.finish * DT - this.lapStart : 0; if (t > 8 && (!this.lapBest || t < this.lapBest)) { this.lapBest = t; this.set(this.best, `Best lap ${clock(t)}`); } }
     const i = Math.max(0, st.hint), v = me.body.linvel(), along = v.x * sim.track.tx[i] + v.z * sim.track.tz[i];
     this.wrong = along < -5 && st.gear > 0 && !pr.finish && !this.goal.free ? this.wrong + dt : 0; this.flash = Math.max(0, this.flash - dt);
     this.set(this.msg, !connected ? 'Connection lost. Reconnecting' : this.wrong > 0.8 ? 'Wrong way' : this.flash > 0 ? this.cache.get(this.msg) ?? '' : ''); this.msg.classList.toggle('bad', !connected || this.wrong > 0.8);
     const live = Math.round(this.style.live); if (live > 15) this.set(this.drift, `Drift ${live}`); this.drift.classList.toggle('on', live > 15);
-    this.set(this.score, (this.style.total + live).toLocaleString('en')); this.set(this.goalEl, race > 0 ? this.goal.live?.() ?? '' : ''); this.brief.classList.toggle('off', race > -3.1);
+    this.set(this.score, (this.style.total + live).toLocaleString('en')); this.set(this.goalEl, race > 0 ? this.goal.live?.() ?? '' : ''); if (this.goal.tone) { const c = `goal ${this.goal.tone()}`; if (this.goalEl.className !== c) this.goalEl.className = c; } this.brief.classList.toggle('off', race > -3.1);
     // Corner warning, early enough to brake.
     let bend = 0; const speed = Math.abs(me.tel.speed), t = sim.track; for (let d = 25; d < 35 + speed * 2.2; d += 6) { const c = t.curvature[(i + Math.round(d / t.step)) % t.count]; if (Math.abs(c) > Math.abs(bend)) bend = c; }
     const sharp = Math.abs(bend) * speed * speed > 21 && Math.abs(bend) > 0.009 && race > 0 && !pr.finish && !(this.goal.free && along < 0) && !me.benched; this.turn.className = `turn${sharp ? ' on' : ''}${this.turn.classList.contains('left') ? ' left' : ''}${Math.abs(bend) > 0.017 ? ' tight' : ''}`; if (sharp) this.turn.classList.toggle('left', bend > 0);

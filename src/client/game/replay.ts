@@ -35,7 +35,7 @@ export class Replay {
     const shot = this.spare.pop() ?? { t: 0, holder: -1, p: new Float32Array(views.length * 8) }; shot.t = t; shot.holder = party?.holder ?? -1;
     views.forEach((v, i) => shot.p.set([v.pos.x, v.pos.y, v.pos.z, v.rot.x, v.rot.y, v.rot.z, v.rot.w, +v.model.root.visible], i * 8)); this.shots.push(shot);
     const line = sim.cars.filter((c) => c.progress.finish).sort((x, y) => x.progress.finish - y.progress.finish);
-    if (!this.moment && party?.over && party.mode !== 'team') {
+    if (!this.moment && party?.over && party.mode !== 'team' && party.mode !== 'paint' && party.mode !== 'mission') {
       const lost = [...party.cars].filter(([, p]) => p.out).sort((x, y) => y[1].out - x[1].out)[0], win = [...party.cars].find(([, p]) => !p.out);
       const who = party.mode === 'cops' && party.won === 2 ? [...party.cars].find(([, p]) => p.team === 2) : lost; this.moment = { at: party.over * DT, kind: 'party', cars: [who?.[0] ?? 0, win?.[0] ?? 0], gap: 0 };
     } else if (line[0] && (!this.moment || this.moment.kind === 'finish')) {

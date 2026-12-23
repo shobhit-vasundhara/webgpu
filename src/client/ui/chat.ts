@@ -1,6 +1,7 @@
 import { CHAT_COLORS, CHAT_MAX, colorFor, gifOf, type ChatLine, type ChatStatus } from '../../shared/chat';
 import type { GifHit, GlobalChat } from '../net/chat';
 import { online } from '../net/client';
+import { ghostOf } from '../../shared/ghost';
 import { h, svg } from './dom';
 
 const clock = (t: number) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -40,6 +41,8 @@ export class ChatDock {
   private titleFlash = 0; private title = document.title;
   /** Someone mentioned this player: the app plays a sound. */
   onMention?: () => void;
+  /** A shared lap in the chat was clicked. */
+  onGhost?: (id: string) => void;
   /** GIFs this player closed, by line id: closing one hides it here only. */
   private closed = new Set<number>();
   private pill = h<HTMLButtonElement>('button.pill', { ariaExpanded: 'false', onclick: () => this.toggle() });
@@ -211,9 +214,10 @@ export class ChatDock {
 
   private line(l: ChatLine) {
     const cls = `li${l.name === this.me() ? '.mine' : ''}${l.name !== this.me() && this.mentionsMe(l) ? '.you' : ''}`;
-    const gif = gifOf(l.text), rest = gif ? l.text.replace(gif.link, '').trim() : l.text, feed = this.inRace && !this.open;
+    const gif = gifOf(l.text), lap = ghostOf(l.text), link = gif?.link ?? lap?.link, rest = link ? l.text.replace(link, '').trim() : l.text, feed = this.inRace && !this.open;
     const li = h(cls, { title: clock(l.t) }, h('b', { style: `color:${colorOf(l.c, l.name)}` }, l.name), ' ', h('span', {}, ...this.text(rest)), gif && feed ? h('em.gif-tag', {}, 'GIF') : '');
     if (gif && !feed) li.append(this.closed.has(l.id) ? h('button.gif-closed', { type: 'button', onclick: () => { this.closed.delete(l.id); li.replaceWith(this.line(l)); } }, 'GIF hidden · show') : this.gif(l, gif.src));
+    if (lap && !feed) li.append(h('button.lap-card', { type: 'button', disabled: this.inRace, onclick: () => { this.toggle(false); this.onGhost?.(lap.id); } }, h('i'), h('span', {}, h('b', {}, 'Race this ghost'), h('small', {}, this.inRace ? 'After this race' : `Beat ${l.name === this.me() ? 'your own' : `${l.name}’s`} lap`))));
     // The race feed lets each line fade on its own; an open chat keeps them all.
     if (this.inRace && !this.open) { const left = FEED_MS - (Date.now() - l.t); if (left <= 0) li.classList.add('gone'); else li.style.animationDelay = `${-(FEED_MS - left)}ms`; }
     return li;

@@ -1,5 +1,6 @@
 import { Client, type Room } from '@colyseus/sdk';
 import { CHAT_ROOM, cleanColor, type ChatStatus, type ChatInvite, type ChatLine, type ChatWho } from '../../shared/chat';
+import type { Beaten } from '../../shared/ghost';
 import { serverUrl } from './client';
 
 /** One GIF in the picker: a small moving preview and its size. */
@@ -16,6 +17,8 @@ export class GlobalChat {
   onSlow?: () => void;
   /** Someone invited this player to their friends room. */
   onInvite?: (i: ChatInvite) => void;
+  /** Somebody beat a lap this player shared. */
+  onBeaten?: (b: Beaten) => void;
   /** Answer to an invite this player sent: ok false when that player is not online. */
   onInvited?: (to: string, ok: boolean) => void;
   /** Fires when the online list changes. */
@@ -36,6 +39,7 @@ export class GlobalChat {
       room.onMessage('line', (l: ChatLine) => { this.lines.push(l); if (this.lines.length > 60) this.lines.shift(); this.onChange?.(l); });
       room.onMessage('who', (w: ChatWho[]) => { this.who = Array.isArray(w) ? w : []; this.onWho?.(); });
       room.onMessage('invite', (i: ChatInvite) => this.onInvite?.(i));
+      room.onMessage('beaten', (b: Beaten) => this.onBeaten?.(b));
       room.onMessage('invited', (r: { to: string; ok: boolean }) => this.onInvited?.(r.to, r.ok));
       room.onMessage('slow', () => this.onSlow?.());
       room.onMessage('cleared', () => { this.lines = []; this.onChange?.(); });
