@@ -13,6 +13,12 @@ export function serverUrl() {
 }
 /** Players online now, or -1 until the server answers and for everyone but the owner. The home screen shows it in any `.online-count` element. */
 export let online = -1;
+/** Whether friend rooms deal random cars, for the owner's switch in the admin panel. Only the owner is told. */
+export let randomCars = true;
+/** Owner only: switches it for every friend room. Resolves to whether the server took it. */
+export async function setRandomCars(on: boolean) {
+  try { const r = await fetch(`${serverUrl()}/rules/random-cars?${new URLSearchParams({ on: on ? '1' : '0', name: presence.name })}`, { method: 'POST' }); if (r.ok) randomCars = (await r.json()).random; return r.ok; } catch { return false; }
+}
 /** Who is online, for the tooltip on the count. */
 export let players: { name: string; device: string; os: string; s?: string }[] = [];
 /** The app sets this so the count can list this player by name, and where they are. */
@@ -39,7 +45,7 @@ export function pingNow() { void ping(); }
 async function ping() {
   if (document.hidden) return;
   const q = new URLSearchParams({ id: me, name: presence.name, device, os, s: presence.s });
-  try { const r = await (await fetch(`${serverUrl()}/online?${q}`, { cache: 'no-store' })).json(); online = r.n; players = r.list ?? []; } catch { online = -1; players = []; }
+  try { const r = await (await fetch(`${serverUrl()}/online?${q}`, { cache: 'no-store' })).json(); online = r.n; players = r.list ?? []; if (typeof r.random === 'boolean') randomCars = r.random; } catch { online = -1; players = []; }
   show();
 }
 setTimeout(ping, 1000); setInterval(ping, 20000); addEventListener('pagehide', () => navigator.sendBeacon(`${serverUrl()}/online/bye?id=${me}`)); document.addEventListener('visibilitychange', () => { if (!document.hidden) ping(); });

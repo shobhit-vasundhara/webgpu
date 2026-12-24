@@ -70,10 +70,11 @@ export function cleanTuning(raw: unknown): Tuning {
   return { cars, camera: pick(CAMERA_KNOBS, t.camera) };
 }
 
-/** One player's own handling changes for one vehicle, checked and clamped, as the text a room stores. Empty for none. */
-export function tuneFor(car: string, raw: unknown): string {
-  const c = cleanTuning({ cars: { [car]: raw } }).cars[car];
-  return c ? JSON.stringify(c) : '';
+/** One player's own handling changes for one vehicle, checked and clamped, as the text a room stores. Empty for none.
+ *  `feel` keeps only how the steering reacts, for rooms where every car must be equally quick. */
+export function tuneFor(car: string, raw: unknown, feel = false): string {
+  const c = cleanTuning({ cars: { [car]: raw } }).cars[car], kept = c && feel ? pick(CAR_KNOBS.Steering, c) : c;
+  return kept && Object.keys(kept).length ? JSON.stringify(kept) : '';
 }
 /** A vehicle's spec with a player's stored changes on top. The server and every client build it the same way. */
 export function withTune(spec: CarSpec, json: string): CarSpec {

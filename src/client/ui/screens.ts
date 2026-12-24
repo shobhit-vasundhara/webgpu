@@ -216,7 +216,7 @@ export class LobbyScreen {
     const table = s.rounds > 1 && s.round > 0, midSeries = table && s.round < s.rounds;
     const list = ([...s.players.entries()] as [string, PlayerState][]).sort((a, b) => (table ? b[1].points - a[1].points || b[1].wins - a[1].wins : 0) || a[1].slot - b[1].slot), mine = s.players.get(this.me) as PlayerState | undefined, host = s.host === this.me;
     // Re-render only on change, so focus and hover survive the patch stream.
-    const sig = JSON.stringify([this.picking, this.filter, this.app.chat.who.map((w) => w.name + w.c + w.s), [...this.invited], s.host, s.track, s.laps, s.mode, s.span, s.rounds, s.round, s.items, s.contact, this.app.lan[0], list.map(([id, p]) => [id, p.name, p.car, p.paint, p.ready, p.connected, p.points, p.team, Math.round(p.ping / 10)])]); this.state = s; if (sig === this.last || !mine) return; this.last = sig;
+    const sig = JSON.stringify([this.picking, this.filter, this.app.chat.who.map((w) => w.name + w.c + w.s), [...this.invited], s.host, s.track, s.laps, s.mode, s.span, s.rounds, s.round, s.items, s.contact, s.random, this.app.lan[0], list.map(([id, p]) => [id, p.name, p.car, p.paint, p.ready, p.connected, p.points, p.team, Math.round(p.ping / 10)])]); this.state = s; if (sig === this.last || !mine) return; this.last = sig;
     const send = (type: string, v?: unknown) => this.app.lobby.room?.send(type, v), drift = s.mode === 'drift', mode = s.mode as Mode, info = MODE_INFO[mode], team = mode === 'team';
     const onOff = (v: boolean, set: (on: boolean) => void) => host ? segmented([[1, 'On'], [0, 'Off']], +v, (n) => set(!!n)) : h('span', {}, v ? 'On' : 'Off');
     const round = s.round >= s.rounds ? 1 : s.round + 1, go = s.rounds > 1 ? `Start round ${round} of ${s.rounds}` : drift ? 'Start drift battle' : isParty(mode) ? `Start ${info.name}` : 'Start race';
@@ -250,6 +250,7 @@ export class LobbyScreen {
           h(p.ready || id === s.host ? 'em.ok' : 'em', {}, id === s.host ? 'Host' : p.ready ? 'Ready' : 'Not ready'),
           host && id !== this.me ? h('button.kick', { onclick: () => this.app.lobby.room?.send('kick', id), ariaLabel: `Remove ${p.name}`, title: `Remove ${p.name}` }, '\u00d7') : h('span.nokick')))),
         !table && open > 0 ? h('p.seats', {}, list.length < 2 ? `Share the code or link. ${open} seats open.` : `${open} ${open === 1 ? 'seat' : 'seats'} open`) : false),
+      s.random && sec('Your car', h('span.count', {}, 'Random'), h('p.dealt', {}, getCar(mine.car).name), h('p.hint', {}, 'Everyone gets a random top car. All drive equally fast, so the best driver wins. New cars after every race.')),
       sec('Mode', !host && h('span.count', {}, 'Host picks'), modePicker(mode, host ? (v) => send('mode', v) : undefined), info.how && h('p.hint', {}, info.how),
         team && h('div.rules', {}, h('div.row', {}, 'Your team', segmented<number>([[0, 'Any'], [1, info.sides![0]], [2, info.sides![1]]], mine.team, (v) => send('team', v))))),
       sec('Track', !host && h('span.count', {}, 'Host picks'), host ? trackPicker(this.app, s.track, (id) => this.app.lobby.room?.send('track', id)) : trackPicker(this.app, s.track)),
@@ -260,7 +261,7 @@ export class LobbyScreen {
         h('div.row', {}, 'Pickups', onOff(s.items, (on) => send('rules', { items: on }))),
         h('div.row', {}, 'Collisions', needsContact(mode) ? h('span', {}, 'Always on here') : onOff(s.contact, (on) => send('rules', { contact: on })))))),
       h('div.actions', {}, host ? h('button.primary', { disabled: few || waiting > 0, onclick: () => send('start') }, few ? 'Waiting for friends to join' : waiting ? `Waiting for ${waiting} to ready up` : go)
-        : h(mine.ready ? 'button.ghost' : 'button.primary', { onclick: () => send('ready', !mine.ready) }, mine.ready ? 'Cancel ready' : 'Ready'), h('button.ghost', { onclick: () => this.app.go('garage') }, 'Change car')), this.notice);
+        : h(mine.ready ? 'button.ghost' : 'button.primary', { onclick: () => send('ready', !mine.ready) }, mine.ready ? 'Cancel ready' : 'Ready'), !s.random && h('button.ghost', { onclick: () => this.app.go('garage') }, 'Change car')), this.notice);
     const scroller = this.el.querySelector('.lobby-scroll'); if (scroller) scroller.scrollTop = scrollTop;
     if (focus >= 0) this.el.querySelectorAll('button')[focus]?.focus({ preventScroll: true });
   }

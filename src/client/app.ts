@@ -81,7 +81,7 @@ export class App {
   readonly chat = new GlobalChat(() => ({ name: this.settings.name, c: this.settings.chatColor, s: this.status() })); readonly chatDock = new ChatDock(this.chat, () => this.settings.name, (code) => Object.values(this.settings.keys).some((k) => k.includes(code)));
   readonly joins = new JoinToasts();
   readonly invite = new InviteCard((code) => this.acceptInvite(code), () => this.lobby.room?.roomId);
-  readonly admin = new Admin(); readonly adminPanel = new AdminPanel(this.admin, () => this.settings.car, () => !!this.lobby.room);
+  readonly admin = new Admin(); readonly adminPanel = new AdminPanel(this.admin, () => this.car, () => !!this.lobby.room, () => !!this.dealt);
   /** A player's own .glb, swapped in locally for their own car only; never saved, never sent to other players. */
   customCar: File | null = null; customCarError = '';
   engine!: Engine; event?: CareerEvent; lan: string[] = []; track = DEFAULT_TRACK; rivals = 5; difficulty = 0.75;
@@ -192,7 +192,7 @@ export class App {
     // In a room the change goes to the server, which applies it to this player's car only and passes it to every
     // client's prediction. Sent at most every 150 ms, with the last value always sent, so a slider drag stays smooth.
     let sendAt = 0, queued = 0;
-    const share = () => { queued = 0; sendAt = performance.now(); this.lobby.room?.send('tune', this.admin.overrides(this.settings.car)); };
+    const share = () => { queued = 0; sendAt = performance.now(); this.lobby.room?.send('tune', this.admin.overrides(this.car)); };
     this.admin.onChange = () => { this.retune(); if (!this.lobby.room || queued) return; const wait = 150 - (performance.now() - sendAt); if (wait <= 0) share(); else queued = window.setTimeout(share, wait); };
     addEventListener('keydown', (e) => { if (e.code === 'KeyT' && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && !(e.target as HTMLElement).closest?.('input:not([type=range]),select') && !Object.values(this.settings.keys).some((k) => k.includes('KeyT'))) this.adminPanel.toggle(); });
     this.input.onAction = (a) => { if (!this.race) { if (a === 'pause' && this.screen !== 'menu' && this.screen !== 'lobby') this.page.querySelector<HTMLButtonElement>('.back')?.click(); return; } if (a === 'camera') this.race.view.camera.cycle(); else if (!this.race.done) this.setPaused(!this.paused); };
@@ -244,14 +244,27 @@ export class App {
       this.world = await buildWorld(getTrack(id), this.engine.renderer, this.assets, this.engine.quality); this.worldQuality = this.engine.quality.name;
     }
     if (!this.stage) {
-      this.stage = new Stage(this.engine, this.assets, this.world, id === 'coastal' ? 0.128 : 0.06); await this.stage.show(this.settings.car, this.settings.paint); this.stage.setShot(SHOT[this.screen]); this.stage.update(0.1);
+      this.stage = new Stage(this.engine, this.assets, this.world, id === 'coastal' ? 0.128 : 0.06); await this.showCar(); this.stage.setShot(SHOT[this.screen]); this.stage.update(0.1);
       this.showLoading('Preparing graphics', 0.9); await this.engine.warm(this.world.scene); this.engine.resize();
     }
   }
   async setTrack(id: string) { if (id === this.track && this.world?.track.def.id === id) return; await this.openWorld(id); this.hideLoading(); }
   applyQuality() { const q = this.settings.quality; this.engine.auto = q === 'auto'; this.engine.scale = 1; if (q === 'auto') this.settings.tier = undefined; this.engine.setQuality(q === 'auto' ? this.engine.guess() : q); if (q === 'auto') void this.remeasure(); }
   save() { saveSettings(this.settings); this.chat.sync(); presence.name = this.settings.name; }
-  saveCar() { this.save(); this.fetchBeside(this.settings.car); this.adminPanel.follow(); void this.stage?.show(this.settings.car, this.settings.paint); this.lobby.room?.send('car', { car: this.settings.car, paint: this.settings.paint, tune: this.admin.overrides(this.settings.car) }); }
+  /** The car a friend room dealt this player, if it deals them (shared/friend-cars.ts). */
+  private get dealt(): string | undefined { const r = this.lobby.room; return r?.state.random ? r.state.players.get(r.sessionId)?.car : undefined; }
+  /** The car this player drives: the dealt one, or their own choice. */
+  private get car() { return this.dealt ?? this.settings.car; }
+  /** Parks that car on the stage. An imported model stands in for the player's own choice only. */
+  private showCar() { this.stage?.useCustom(this.dealt ? null : this.customCar); return this.stage?.show(this.car, this.settings.paint); }
+  private hadCar = '';
+  /** A new car was dealt, or the owner changed the rule: show it, and send how this player likes its steering. */
+  private followDeal() {
+    if (this.car === this.hadCar) return; this.hadCar = this.car;
+    this.adminPanel.follow(); void this.showCar(); this.lobby.room?.send('tune', this.admin.overrides(this.car));
+    if (this.dealt && this.screen === 'garage') this.go('lobby'); // the owner switched it on while this player was choosing
+  }
+  saveCar() { this.save(); this.fetchBeside(this.settings.car); this.adminPanel.follow(); void this.showCar(); this.lobby.room?.send('car', { car: this.settings.car, paint: this.settings.paint, tune: this.admin.overrides(this.settings.car) }); }
   /** Local-only: everyone else, and the server, still see the stock car for this slot. */
   async setCustomCar(file: File | null) {
     this.customCarError = '';
@@ -312,7 +325,7 @@ export class App {
   private async startRace(session: Session, ghost?: GhostLap) {
     this.showLoading('Forming the grid', 0.9); this.endRace();
     this.stage?.dispose(); this.stage = undefined;
-    const view = await RaceView.create(this.engine, this.assets, session, this.settings, this.world, this.customCar, ghost), event = session.online ? undefined : this.event, style = new Style(session, view.local.car);
+    const view = await RaceView.create(this.engine, this.assets, session, this.settings, this.world, this.dealt ? null : this.customCar, ghost), event = session.online ? undefined : this.event, style = new Style(session, view.local.car);
     const quickDrift = !event && !ghost && !session.online && this.mode === 'drift', room = session.online ? this.lobby.room?.state : undefined;
     const goal: Goal = event
       ? { title: event.name, text: brief(event), live: event.mode === 'drift' ? () => `Drift ${Math.round(style.drift + style.live)} / ${event.goals.find((g) => style.drift < g) ?? event.goals[2]}` : event.mode === 'time' ? () => `Target ${event.goals.slice().reverse().find((g) => (session.sim.tick - session.sim.startTick) * DT < g) ?? 'missed'}${' s'}` : undefined }
@@ -509,7 +522,7 @@ export class App {
         if (s.phase === 'lobby') {
           if (phase !== 'lobby') { phase = 'lobby'; if (this.race) { this.endRace(); } await this.openWorld(s.track); this.hideLoading(); this.lobbyScreen!.render(s); this.go('lobby'); }
           if (s.track !== this.track) { await this.openWorld(s.track); this.hideLoading(); }
-          this.lobbyScreen!.render(s);
+          this.followDeal(); this.lobbyScreen!.render(s);
         } else if ((s.phase === 'loading' || s.phase === 'race') && this.raceNo !== s.race) {
           phase = s.phase; this.raceNo = s.race; await this.openWorld(s.track);
           const n = new NetSession(room); n.rtt = this.lobby.rtt || 60; await this.startRace(n); room.send('loaded', s.race);
@@ -547,7 +560,7 @@ export class App {
       h('ul.drivers', {}, list.map(([id, p]) => { const ok = p.loaded && p.connected; return h('li', {}, h('b', {}, p.name), h(ok ? 'em.ok' : 'em', {}, ok ? 'Ready' : p.connected ? 'Loading' : 'Reconnecting'), !ok && p.connected && s.host === room.sessionId && id !== room.sessionId && h('button.kick', { onclick: () => room.send('kick', id) }, 'Remove')); })),
       h('button.ghost', { onclick: () => this.leaveRoom() }, 'Leave room'));
   }
-  leaveRoom() { void this.lobby.leave(); this.lobbyScreen = undefined; history.replaceState(null, '', location.pathname); void this.toMenu('menu'); }
+  leaveRoom() { void this.lobby.leave(); this.lobbyScreen = undefined; this.hadCar = ''; void this.showCar(); this.adminPanel.follow(); history.replaceState(null, '', location.pathname); void this.toMenu('menu'); }
 
   // --- Frame ---------------------------------------------------------------
   /** Display refresh interval, as the median of recent animation-frame gaps; frames skipped by the cap still count. */

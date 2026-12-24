@@ -655,3 +655,4 @@ td .dare-go{padding:6px 12px;font-size:13px}.lobby .h2h{color:#ffc23d}
 /* A shared lap in the chat. */
 .chat .lap-card{display:flex;align-items:center;gap:11px;margin:6px 0 2px;padding:9px 14px 9px 11px;border-radius:9px;background:rgb(139 233 255/.13);color:#8be9ff;text-align:left;pointer-events:auto;transition:background .15s}.chat .lap-card:not(:disabled):hover{background:rgb(139 233 255/.24)}
 .chat .lap-card i{width:26px;height:26px;background:currentColor;clip-path:path('M4 25V11a9 9 0 0 1 18 0v14l-3-3-3 3-3-3-3 3-3-3zM9 9v4h3V9zM14 9v4h3V9z')}.chat .lap-card b{display:block;font-size:14px;line-height:1.25}.chat .lap-card small{display:block;font-size:12px;color:rgb(246 241 234/.7)}
+.lobby .dealt{margin:6px 0 2px;font-size:21px;font-weight:700;line-height:1.2}

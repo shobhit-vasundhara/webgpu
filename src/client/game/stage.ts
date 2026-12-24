@@ -27,6 +27,8 @@ export class Stage {
   }
   /** Swaps in a player-supplied .glb for the parked car; pass null to go back to the stock model. */
   setCustom(file: File | null) { this.custom = file; this.key = ''; }
+  /** The same, but leaves the car alone when nothing changes. */
+  useCustom(file: File | null) { if (file !== this.custom) this.setCustom(file); }
   async show(car: string, paint: string) {
     if (this.key !== car) {
       const mine = ++this.token; this.key = car;

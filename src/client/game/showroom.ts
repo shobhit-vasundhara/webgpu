@@ -1,4 +1,5 @@
 import type { CarSpec } from '../../shared/cars';
+export { carClass, rating } from '../../shared/cars';
 
 /** How the garage presents each vehicle: maker, where it comes from, how rare it is. Looks only, never the driving. */
 export type Origin = 'jdm' | 'euro' | 'usa' | 'india';
@@ -61,14 +62,6 @@ export function showcase(c: CarSpec): Showcase {
   const [brand, ...rest] = c.name.split(' ');
   return { brand, model: rest.join(' ') || c.name, origin: 'euro', rarity: 'street' };
 }
-
-/** Performance index, 100..999, from the garage bars: the one number that says where a car sits in the field. */
-export function rating(c: CarSpec) {
-  const s = c.stats, score = 0.35 * s.speed + 0.3 * s.acceleration + 0.25 * s.handling + 0.1 * s.nitro;
-  // Spread so the slowest street car sits near 420 and the open-wheeler near the top.
-  return Math.round(Math.min(999, Math.max(100, 420 + (score - 0.804) * 3240)));
-}
-export const carClass = (r: number) => (r >= 900 ? 'X' : r >= 780 ? 'S' : r >= 640 ? 'A' : r >= 500 ? 'B' : r >= 350 ? 'C' : 'D');
 
 export const FILTERS: [string, string, (c: CarSpec) => boolean][] = [
   ['all', 'All', () => true],

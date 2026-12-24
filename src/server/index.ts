@@ -8,6 +8,7 @@ import express from 'express';
 import { DEFAULT_PORT, ROOM_NAME } from '../shared/constants';
 import { ipOf, logPlayer, word } from './log';
 import { RaceRoom } from './room';
+import { randomCars, setRandomCars } from './rules';
 import { ChatRoom } from './chat';
 import { ghostRoutes } from './ghosts';
 import { CHAT_ROOM, cleanStatus } from '../shared/chat';
@@ -72,6 +73,14 @@ app.get('/gifs', async (q, r) => {
   } catch { r.status(502).json({ error: 'giphy unreachable' }); }
 });
 ghostRoutes(app);
+/** The owner: this machine itself, or the owner's driver name. */
+const isOwner = (q: express.Request) => (!q.headers['x-forwarded-for'] && /^(::1|(::ffff:)?127\.0\.0\.1)$/.test(q.socket.remoteAddress ?? '')) || word(q.query.name, 16).toLowerCase() === 'shobhit';
+// The owner's switch in the admin panel: whether friend rooms deal random cars or let everyone pick.
+app.post('/rules/random-cars', (q, r) => {
+  r.set('Access-Control-Allow-Origin', '*');
+  if (!isOwner(q) || (q.query.on !== '0' && q.query.on !== '1')) { r.status(403).end(); return; }
+  setRandomCars(q.query.on === '1'); logPlayer('random cars', word(q.query.name, 16), ipOf(q), randomCars() ? 'on' : 'off'); r.json({ random: randomCars() });
+});
 app.post('/online/bye', (q, r) => { drop(String(q.query.id ?? ''), 'closed the page'); r.set('Access-Control-Allow-Origin', '*').end(); });
 app.get('/online', (q, r) => {
   sweep();
@@ -82,12 +91,11 @@ app.get('/online', (q, r) => {
     if (!old) logPlayer('game joined', v.name, v.ip, `${v.device} ${v.os}`.trim());
     else if (old.name !== v.name) logPlayer('game renamed', v.name, v.ip, `was="${old.name || 'no name yet'}"`);
   }
-  // Only the owner sees who is online: this machine itself, or the owner's driver name. Everyone else gets -1, which hides the count.
-  const direct = !q.headers['x-forwarded-for'] && /^(::1|(::ffff:)?127\.0\.0\.1)$/.test(q.socket.remoteAddress ?? '');
+  // Only the owner sees who is online. Everyone else gets -1, which hides the count.
   r.set('Access-Control-Allow-Origin', '*').set('Cache-Control', 'no-store');
-  if (!direct && word(q.query.name, 16).toLowerCase() !== 'shobhit') { r.json({ n: -1, list: [] }); return; }
+  if (!isOwner(q)) { r.json({ n: -1, list: [] }); return; }
   const list = [...seen.values()].slice(0, 30).map(({ name, device, os, s }) => ({ name, device, os, s }));
-  r.json({ n: seen.size, list });
+  r.json({ n: seen.size, list, random: randomCars() });
 });
 
 // In production one process serves both the game files and the sockets.

@@ -28,6 +28,8 @@ export const RoomState = schema({
   rounds: t.uint8(), round: t.uint8(),
   /** House rules, see Rules in sim.ts. */
   items: t.boolean(), contact: t.boolean(),
+  /** The server deals the cars (friend-cars.ts) and nobody can pick one. Set by the owner, never changed during a race. */
+  random: t.boolean(),
   /** Party modes: the host's length in seconds, the bomb's carrier (255 for none), when the clock ends, when it was decided and for which side. */
   span: t.uint16(), holder: t.uint8(), due: t.uint32(), over: t.uint32(), won: t.uint8(),
   /** What players who are out have put on the road (traps.ts), and after a secret mission who had which (missions.ts, JSON). */

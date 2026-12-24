@@ -1,6 +1,7 @@
 import { Room, matchMaker, type AuthContext, type Client } from '@colyseus/core';
-import { CARS, getCar, PAINTS, ROOM_TUNE } from '../shared/cars';
-import { tuneFor, withTune } from '../shared/tuning';
+import { CARS, PAINTS, ROOM_TUNE } from '../shared/cars';
+import { drawCars, roomSpec } from '../shared/friend-cars';
+import { tuneFor } from '../shared/tuning';
 import { COUNTDOWN_TICKS, DT, MAX_PLAYERS, SNAPSHOT_EVERY } from '../shared/constants';
 import { DriftMeter } from '../shared/drift-meter';
 import { NEUTRAL, type DriverInput } from '../shared/input';
@@ -12,6 +13,7 @@ import { TRAP_INFO, type TrapKind } from '../shared/traps';
 import { initPhysics, RaceSim, STATE_FLOATS, type SimCar } from '../shared/sim';
 import { DEFAULT_TRACK, getTrack, TRACKS } from '../shared/tracks';
 import { logPlayer } from './log';
+import { onRules, randomCars } from './rules';
 
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O or 1/I
 const RECONNECT_SECONDS = 30, LOADING_LIMIT = 4 * 60_000, FINISH_WINDOW = 40 * 60, RACE_LIMIT = 12 * 60 * 60, IDLE_LIMIT = 20 * 60_000;
@@ -41,16 +43,17 @@ export class RaceRoom extends Room<{ state: RoomState }> {
     ready: (client: Client, v: unknown) => { const p = this.me(client); if (p && this.phase === 'lobby') p.ready = v === true; },
     car: (client: Client, v: { car?: string; paint?: string; tune?: unknown }) => {
       const p = this.me(client); if (!p || this.phase !== 'lobby') return;
-      if (CARS.some((c) => c.id === v?.car)) p.car = v.car!;
       if (PAINTS.some((c) => c.id === v?.paint)) p.paint = v.paint!;
-      p.tune = tuneFor(p.car, v?.tune);
+      if (CARS.some((c) => c.id === v?.car)) this.own.set(client.sessionId, { car: v.car!, tune: v.tune });
+      if (this.state.random) return; // remembered for when the owner lets everyone pick again
+      p.car = this.own.get(client.sessionId)!.car; p.tune = tuneFor(p.car, v?.tune);
     },
     // The player's admin panel changed their own handling. Allowed mid-race: only their car changes, here and on every client.
     tune: (client: Client, v: unknown) => {
       const p = this.me(client); if (!p) return;
-      p.tune = tuneFor(p.car, v);
+      p.tune = tuneFor(p.car, v, this.state.random);
       const d = this.drivers.find((x) => x.sessionId === client.sessionId);
-      if (d && this.sim && p.car === d.car.spec.id) this.sim.retune(d.car, withTune(getCar(p.car), p.tune));
+      if (d && this.sim && p.car === d.car.spec.id) this.sim.retune(d.car, roomSpec(p.car, p.tune, this.state.random));
     },
     track: (client: Client, v: unknown) => {
       if (!this.isHost(client) || this.phase !== 'lobby' || typeof v !== 'string' || !Object.hasOwn(TRACKS, v)) return;
@@ -109,6 +112,23 @@ export class RaceRoom extends Room<{ state: RoomState }> {
     ping: (client: Client, v: unknown) => { const p = this.me(client); if (p && typeof v === 'number') p.ping = Math.max(0, Math.min(9999, Math.round(v))); },
   };
 
+  /** The car each player chose in their garage, by session: what they drive when cars are not dealt at random. */
+  private own = new Map<string, { car: string; tune: unknown }>();
+  /** Random cars: a new one for everybody, and never the one they had. */
+  private deal() {
+    const all = [...this.state.players.values()] as PlayerState[], cars = drawCars(all.map((p) => p.car));
+    all.forEach((p, i) => { p.car = cars[i]; p.tune = ''; });
+  }
+  /** The owner's rule reaches a room between races only, so nobody's car changes under them. */
+  private followRules() {
+    if (this.phase !== 'lobby' || this.state.random === randomCars()) return;
+    this.state.random = randomCars(); this.unready();
+    if (this.state.random) this.deal();
+    else this.state.players.forEach((p: PlayerState, id: string) => { const o = this.own.get(id)!; p.car = o.car; p.tune = tuneFor(o.car, o.tune); });
+    this.broadcast('notice', this.state.random ? 'Random cars are on. Everyone was given one.' : 'Random cars are off. Pick your own.');
+  }
+  private offRules?: () => void;
+
   private reactedAt = new Map<string, number>();
   /** Secret mission: the picks of each player, by session and then by slot. */
   private guesses = new Map<string, Map<number, number>>();
@@ -155,7 +175,7 @@ export class RaceRoom extends Room<{ state: RoomState }> {
     const track = typeof o.track === 'string' && Object.hasOwn(TRACKS, o.track) ? o.track : DEFAULT_TRACK;
     this.state.phase = 'lobby'; this.state.track = track; this.state.laps = TRACKS[track].laps; this.state.host = ''; this.state.startTick = 0; this.state.race = 0;
     this.state.mode = 'race'; this.state.rounds = 1; this.state.round = 0; this.state.items = true; this.state.contact = true;
-    this.state.span = 0; this.clearParty();
+    this.state.span = 0; this.state.random = randomCars(); this.offRules = onRules(() => this.followRules()); this.clearParty();
     this.onMessageBytes(MSG_INPUT, (c: Client, b: Uint8Array) => this.receiveInputs(c, b));
     this.setTimestep(() => this.update(), 1000 / 120);
   }
@@ -167,13 +187,14 @@ export class RaceRoom extends Room<{ state: RoomState }> {
 
   onJoin(client: Client, o: JoinOptions) {
     const used = new Set<number>(); this.state.players.forEach((p: PlayerState) => used.add(p.slot));
-    const p = new PlayerState() as PlayerState;
+    const p = new PlayerState() as PlayerState, car = CARS.find((c) => c.id === o?.car)?.id ?? CARS[0].id, taken = ([...this.state.players.values()] as PlayerState[]).map((x) => x.car);
+    this.own.set(client.sessionId, { car, tune: o?.tune });
     let slot = 0; while (used.has(slot)) slot++;
     Object.assign(p, {
-      slot, name: cleanName(o?.name), car: CARS.find((c) => c.id === o?.car)?.id ?? CARS[0].id, paint: PAINTS.find((c) => c.id === o?.paint)?.id ?? PAINTS[0].id,
+      slot, name: cleanName(o?.name), car: this.state.random ? drawCars([''], taken)[0] : car, paint: PAINTS.find((c) => c.id === o?.paint)?.id ?? PAINTS[0].id,
       ready: false, connected: true, loaded: false, place: 0, time: 0, ping: 0, style: 0, points: 0, wins: 0, gained: 0, team: 0, lives: 0, out: 0, tags: 0, score: 0,
     });
-    p.tune = tuneFor(p.car, o?.tune);
+    p.tune = this.state.random ? '' : tuneFor(p.car, o?.tune); // for a dealt car the client sends its steering once it knows which
     this.state.players.set(client.sessionId, p);
     if (!this.state.host) this.state.host = client.sessionId;
     this.idleSince = Date.now();
@@ -187,13 +208,13 @@ export class RaceRoom extends Room<{ state: RoomState }> {
   onReconnect(client: Client) { const p = this.me(client); if (p) p.connected = true; }
   onLeave(client: Client, code?: number) {
     logPlayer('room left', this.me(client)?.name ?? '', this.ips.get(client.sessionId), `room=${this.roomId} code=${code ?? 'none'}`);
-    this.ips.delete(client.sessionId); this.reactedAt.delete(client.sessionId);
+    this.ips.delete(client.sessionId); this.reactedAt.delete(client.sessionId); this.own.delete(client.sessionId);
     this.state.players.delete(client.sessionId);
     const d = this.drivers.find((x) => x.sessionId === client.sessionId);
     if (d && this.sim) { this.sim.removeCar(d.car.id); this.drivers.splice(this.drivers.indexOf(d), 1); }
     if (this.isHost(client)) this.passHost(client.sessionId);
   }
-  onDispose() { this.sim?.dispose(); }
+  onDispose() { this.offRules?.(); this.sim?.dispose(); }
 
   private passHost(from: string) {
     let next = '';
@@ -227,9 +248,9 @@ export class RaceRoom extends Room<{ state: RoomState }> {
     }
     this.drivers = order.map(([sessionId, p], i) =>
       ({ sessionId, car: sim.addCar(p.slot, p.car, p.grid, ROOM_TUNE), inputs: new Map(), last: NEUTRAL, lastTick: 0, from: -1, drift: new DriftMeter() }));
-    // Each player's own admin changes, on their car only.
+    // Each player's own admin changes, on their car only, and the shared numbers of dealt cars.
     this.guesses.clear(); if (mode === 'mission') this.party!.deal(sim);
-    order.forEach(([, p], i) => { if (p.tune) sim.retune(this.drivers[i].car, withTune(getCar(p.car), p.tune)); });
+    order.forEach(([, p], i) => { if (p.tune || this.state.random) sim.retune(this.drivers[i].car, roomSpec(p.car, p.tune, this.state.random)); });
     this.loadingSince = Date.now(); this.firstFinish = 0;
     this.state.startTick = 0; this.state.race++; this.state.phase = 'loading';
   }
@@ -237,6 +258,7 @@ export class RaceRoom extends Room<{ state: RoomState }> {
   private toLobby() {
     this.state.players.forEach((p: PlayerState) => { p.ready = false; p.loaded = false; if (this.state.mode !== 'team') p.team = 0; });
     this.state.phase = 'lobby'; this.idleSince = Date.now(); void this.unlock();
+    if (this.state.random !== randomCars()) this.followRules(); else if (this.state.random) this.deal();
   }
 
   private update() {

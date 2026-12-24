@@ -207,6 +207,14 @@ export const CARS: CarSpec[] = [
 CARS.push(...(AUTO as CarSpec[]));
 export const getCar = (id: string) => CARS.find((c) => c.id === id) ?? CARS[0];
 
+/** Performance index, 100..999, from the garage bars: the one number that says where a car sits in the field. */
+export function rating(c: CarSpec) {
+  const s = c.stats, score = 0.35 * s.speed + 0.3 * s.acceleration + 0.25 * s.handling + 0.1 * s.nitro;
+  // Spread so the slowest street car sits near 420 and the open-wheeler near the top.
+  return Math.round(Math.min(999, Math.max(100, 420 + (score - 0.804) * 3240)));
+}
+export const carClass = (r: number) => (r >= 900 ? 'X' : r >= 780 ? 'S' : r >= 640 ? 'A' : r >= 500 ? 'B' : r >= 350 ? 'C' : 'D');
+
 export type UpgradeKind = 'engine' | 'grip' | 'nitro';
 export type Upgrades = Record<UpgradeKind, number>;
 export const MAX_UPGRADE = 5, STOCK: Upgrades = Object.freeze({ engine: 0, grip: 0, nitro: 0 });

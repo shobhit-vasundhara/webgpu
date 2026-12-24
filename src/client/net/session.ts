@@ -1,6 +1,6 @@
 import type { Room } from '@colyseus/sdk';
-import { getCar, ROOM_TUNE } from '../../shared/cars';
-import { withTune } from '../../shared/tuning';
+import { ROOM_TUNE } from '../../shared/cars';
+import { roomSpec } from '../../shared/friend-cars';
 import { DT } from '../../shared/constants';
 import { NEUTRAL, type DriverInput } from '../../shared/input';
 import { clamp } from '../../shared/math';
@@ -67,9 +67,9 @@ export class NetSession implements Session {
   private tunes = new Map<number, string>();
   private syncTunes() {
     this.room.state.players.forEach((p: PlayerState) => {
-      const was = this.tunes.get(p.slot) ?? '', c = this.sim.cars.find((x) => x.id === p.slot);
+      const random = this.room.state.random, was = this.tunes.get(p.slot) ?? (random ? undefined : ''), c = this.sim.cars.find((x) => x.id === p.slot);
       if (!c || p.tune === was || c.spec.id !== p.car) return;
-      this.tunes.set(p.slot, p.tune); this.sim.retune(c, withTune(getCar(p.car), p.tune));
+      this.tunes.set(p.slot, p.tune); this.sim.retune(c, roomSpec(p.car, p.tune, random));
     });
   }
 
